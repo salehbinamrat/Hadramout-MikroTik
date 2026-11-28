@@ -1944,6 +1944,107 @@ public sealed class DatabaseDurabilityTests
         else Assert.Throws<InvalidOperationException>(() => journal.ReadUncertainCreationScope(id));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [SupportedOSPlatform("windows")]
+    public void Um7RecoveryEvidenceIsImmutableAndCannotRearmOrInventAcknowledgement(bool indeterminate)
+    {
+        using var file = new TestFile();
+        using var before = new TestFile();
+        using var identical = new TestFile();
+        Guid id = SeedUm7SecretIntent(file.Path);
+        new UserManager7VoucherSecretStore(file.Path).Save(id, "synthetic"u8);
+        var journal = new UserManager7CreateClaimStore(file.Path);
+        using (var lease = journal.TryClaimForQualification(id)) Assert.NotNull(lease);
+        if (indeterminate) Assert.True(journal.TryMarkIndeterminate(id));
+        var scope = journal.ReadUncertainCreationScope(id);
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        using (var copy = before.OpenRaw()) c.BackupDatabase(copy);
+        Assert.False(journal.TryRecordRecoveryObservation(new(scope, null)));
+        Assert.Null(journal.ReadRecoveryEvidence(id));
+        var review = new UserManager7UncertainCreationReview(scope, new("*1", false));
+        Assert.True(journal.TryRecordRecoveryObservation(review));
+        Assert.False(journal.TryRecordRecoveryObservation(review));
+        Assert.Equal(new UserManager7StoredRecovery(scope.State, "*1"), journal.ReadRecoveryEvidence(id));
+        Assert.Equal(scope.State, journal.Read(id));
+        Assert.Null(journal.ReadAcknowledgement(id));
+        Assert.False(journal.TryRecordAcknowledgement(id, new(UserManager7CreateWireOutcome.Acknowledged, "*1")));
+        Assert.Null(journal.TryClaimForQualification(id));
+        Assert.Throws<InvalidOperationException>(() => journal.TryRecordRecoveryObservation(new(scope, new("*2", false))));
+        if (!indeterminate) Assert.True(journal.TryMarkIndeterminate(id));
+        Assert.Equal(new UserManager7StoredRecovery(scope.State, "*1"), journal.ReadRecoveryEvidence(id));
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        {
+            Assert.Throws<SqliteException>(() => Execute(c, "UPDATE um7_recovery_evidence SET RemoteId='*2';"));
+            Assert.Throws<SqliteException>(() => Execute(c, "DELETE FROM um7_recovery_evidence;"));
+            Assert.Throws<SqliteException>(() => Execute(c, "INSERT OR REPLACE INTO um7_recovery_evidence SELECT * FROM um7_recovery_evidence;"));
+            using var copy = identical.OpenRaw();
+            c.BackupDatabase(copy);
+        }
+        UserManager7CreateClaimStore.RequireEquivalentRecoveryForRestore(file.Path, identical.Path);
+        Assert.Throws<InvalidOperationException>(() => UserManager7CreateClaimStore.RequireEquivalentRecoveryForRestore(file.Path, before.Path));
+        Assert.Throws<InvalidOperationException>(() => UserManager7CreateClaimStore.RequireEquivalentRecoveryForRestore(before.Path, file.Path));
+    }
+
+    [Theory]
+    [InlineData("invalid-id")]
+    [InlineData("false-ack")]
+    [InlineData("wrong-scope")]
+    [InlineData("drift")]
+    [InlineData("state-changed")]
+    [InlineData("acknowledged")]
+    [SupportedOSPlatform("windows")]
+    public void Um7RecoveryEvidenceRejectsUntrustedOrStaleReview(string condition)
+    {
+        using var file = new TestFile();
+        Guid id = SeedUm7SecretIntent(file.Path);
+        new UserManager7VoucherSecretStore(file.Path).Save(id, "synthetic"u8);
+        var journal = new UserManager7CreateClaimStore(file.Path);
+        using (var lease = journal.TryClaimForQualification(id)) Assert.NotNull(lease);
+        var scope = journal.ReadUncertainCreationScope(id);
+        if (condition == "wrong-scope") scope = scope with { Intent = scope.Intent with { GroupName = "other" } };
+        if (condition == "drift")
+        {
+            using var c = DatabaseStore.OpenExisting(file.Path);
+            Execute(c, "UPDATE voucher_reservations SET Username='changed';");
+        }
+        if (condition == "state-changed") Assert.True(journal.TryMarkIndeterminate(id));
+        if (condition == "acknowledged")
+            Assert.True(journal.TryRecordAcknowledgement(id, new(UserManager7CreateWireOutcome.Acknowledged, "*1")));
+        var review = new UserManager7UncertainCreationReview(scope,
+            new(condition == "invalid-id" ? "bad" : "*1", condition == "false-ack"));
+        if (condition is "invalid-id" or "false-ack")
+            Assert.Throws<ArgumentException>(() => journal.TryRecordRecoveryObservation(review));
+        else Assert.Throws<InvalidOperationException>(() => journal.TryRecordRecoveryObservation(review));
+        Assert.Null(journal.ReadRecoveryEvidence(id));
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void Um7RecoveryEvidenceAndAcknowledgementRaceHasExactlyOneWinner()
+    {
+        using var file = new TestFile();
+        Guid id = SeedUm7SecretIntent(file.Path);
+        new UserManager7VoucherSecretStore(file.Path).Save(id, "synthetic"u8);
+        var journal = new UserManager7CreateClaimStore(file.Path);
+        using (var lease = journal.TryClaimForQualification(id)) Assert.NotNull(lease);
+        var review = new UserManager7UncertainCreationReview(journal.ReadUncertainCreationScope(id), new("*1", false));
+        bool recovered = false, acknowledged = false;
+        Parallel.Invoke(
+            () =>
+            {
+                try { recovered = new UserManager7CreateClaimStore(file.Path).TryRecordRecoveryObservation(review); }
+                catch (InvalidOperationException) when (journal.ReadAcknowledgement(id) is not null) { }
+            },
+            () => acknowledged = new UserManager7CreateClaimStore(file.Path)
+                .TryRecordAcknowledgement(id, new(UserManager7CreateWireOutcome.Acknowledged, "*2")));
+        Assert.NotEqual(recovered, acknowledged);
+        Assert.Equal(recovered, journal.ReadRecoveryEvidence(id) is not null);
+        Assert.Equal(acknowledged, journal.ReadAcknowledgement(id) is not null);
+        Assert.Null(journal.TryClaimForQualification(id));
+    }
+
     private static Guid SeedUm7SecretIntent(string path)
     {
         Guid id = SeedReservation(path, BackendKind.UserManager7);
@@ -1994,13 +2095,14 @@ public sealed class DatabaseDurabilityTests
     // guard in sync with new migrations; never silently leave a newer table behind.
     internal static void RecreateLegacyFixture(SqliteConnection c, int version)
     {
-        if (version is < 1 or > 15) throw new ArgumentOutOfRangeException(nameof(version));
-        Assert.Equal(16, DatabaseStore.CurrentSchemaVersion);
-        Assert.Equal(16L, Scalar(c, "PRAGMA user_version;"));
+        if (version is < 1 or > 16) throw new ArgumentOutOfRangeException(nameof(version));
+        Assert.Equal(17, DatabaseStore.CurrentSchemaVersion);
+        Assert.Equal(17L, Scalar(c, "PRAGMA user_version;"));
         using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "DROP TABLE um7_disabled_observations;";
+        cmd.CommandText = "DROP TRIGGER um7_recovery_exclude_ack; DROP TABLE um7_recovery_evidence;";
+        if (version < 16) cmd.CommandText += " DROP TABLE um7_disabled_observations;";
         if (version < 15) cmd.CommandText += " DROP TRIGGER um7_ack_exclude_indeterminate; DROP TABLE um7_create_acknowledgements;";
         if (version < 14) cmd.CommandText += " DROP TABLE um7_create_claims;";
         if (version < 13) cmd.CommandText += " DROP TABLE um7_voucher_secrets;";
@@ -2022,7 +2124,7 @@ public sealed class DatabaseDurabilityTests
 
         cmd.Transaction = null;
         cmd.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%';";
-        Assert.Equal(version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
+        Assert.Equal(version == 16 ? 20L : version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
         Assert.Equal((long)version, Scalar(c, "PRAGMA user_version;"));
     }
 
@@ -2042,6 +2144,7 @@ public sealed class DatabaseDurabilityTests
     [InlineData(13)]
     [InlineData(14)]
     [InlineData(15)]
+    [InlineData(16)]
     public void EveryLegacyFixtureHasOnlyItsOwnSchemaAndUpgrades(int version)
     {
         using var file = new TestFile();
