@@ -163,6 +163,37 @@ internal static class RouterOsReadRecovery
             (session, token) => session.ReadUserManager7ActiveSessionsAsync(username, timeout, token), cancellationToken);
     }
 
+    // Caller holds managed generation and quiesces configuration changes.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<UserManager7ReadbackEvidence> ReadBoundUm7DisabledCreationAsync(
+        string databasePath, Guid reservationId, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var journal = new UserManager7CreateClaimStore(databasePath);
+        var scope = journal.ReadAcknowledgedScope(reservationId);
+        var receipt = new UserManager7CreateWireReceipt(UserManager7CreateWireOutcome.Acknowledged,
+            scope.Acknowledgement.ReturnedId);
+        var observed = await ReadBoundAsync(databasePath, scope.Intent.RouterId, timeout,
+            (session, token) => session.ReadUserManager7DisabledCreationAsync(reservationId,
+                scope.Intent.Username, scope.Intent.GroupName, receipt, timeout, token),
+            cancellationToken, requiredPin: scope.Intent.LeafSha256).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (journal.ReadAcknowledgedScope(reservationId) != scope)
+            throw new InvalidOperationException("Local UM7 creation scope changed during readback.");
+        return new(scope, observed);
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static async Task<bool> RecordBoundUm7DisabledCreationAsync(string databasePath,
+        Guid reservationId, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        var evidence = await ReadBoundUm7DisabledCreationAsync(databasePath, reservationId, timeout,
+            cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new UserManager7CreateClaimStore(databasePath).TryRecordDisabledObservation(evidence);
+    }
+
     [SupportedOSPlatform("windows")]
     internal static Task<UserManager7CreatePreflightEvidence> ReadBoundUserManager7CreationPreflightAsync(
         string databasePath, Guid routerId, string username, string profileName, string groupName,

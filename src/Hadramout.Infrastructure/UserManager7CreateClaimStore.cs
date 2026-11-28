@@ -5,6 +5,8 @@ namespace Hadramout.Infrastructure;
 
 internal enum UserManager7CreateClaimState { DispatchStarted = 2, Indeterminate = 3 }
 internal sealed record UserManager7StoredAcknowledgement(string? ReturnedId);
+internal sealed record UserManager7ReadbackScope(UserManager7CreateIntent Intent, UserManager7StoredAcknowledgement Acknowledgement);
+internal sealed record UserManager7ReadbackEvidence(UserManager7ReadbackScope Scope, UserManager7DisabledCreationObservation? Observation);
 
 // Local qualification primitive only. No network I/O, no authorization or proof
 // of remote execution. An exclusive managed-generation lease is required for
@@ -144,6 +146,135 @@ internal sealed class UserManager7CreateClaimStore(string databasePath)
                 a.GetInt32(2) != 2 || b.GetInt32(2) != 2 || !Equals(a.GetValue(1), b.GetValue(1)))
                 throw Conflict();
             if (!a.IsDBNull(1) && !UserManager6Records.IsOpaqueRemoteId(a.GetString(1))) throw Conflict();
+        }
+    }
+
+    internal UserManager7ReadbackScope ReadAcknowledgedScope(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        return ReadAcknowledgedScope(c, tx, reservationId);
+    }
+
+    private static UserManager7ReadbackScope ReadAcknowledgedScope(SqliteConnection c, SqliteTransaction tx, Guid reservationId)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            SELECT i.ReservationId,i.BackendId,i.RouterId,i.BatchId,i.PlanId,i.Username,i.PlanName,
+                   i.LeafSha256,i.ProfileName,i.GroupName,a.RemoteId
+            FROM um7_create_intents i
+            JOIN um7_create_claims claim ON claim.ReservationId=i.ReservationId AND claim.State=2
+            JOIN um7_create_acknowledgements a ON a.ReservationId=i.ReservationId
+            JOIN um7_voucher_secrets secret ON secret.ReservationId=i.ReservationId
+            JOIN voucher_reservations v ON v.Id=i.ReservationId AND v.BackendId=i.BackendId AND v.BatchId=i.BatchId AND v.Username=i.Username
+            JOIN backends b ON b.Id=i.BackendId AND b.Kind=3 AND b.RouterId=i.RouterId
+            JOIN voucher_batches batch ON batch.Id=i.BatchId AND batch.BackendId=i.BackendId AND batch.PlanId=i.PlanId
+            JOIN plans p ON p.Id=i.PlanId AND p.BackendId=i.BackendId AND p.Name=i.PlanName
+            JOIN router_targets t ON t.RouterId=i.RouterId AND t.LeafSha256=i.LeafSha256
+            WHERE i.ReservationId=$id
+                AND NOT EXISTS (SELECT 1 FROM um6_create_journal j WHERE j.ReservationId=i.ReservationId);
+            """;
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) throw new InvalidOperationException("Valid bound UM7 acknowledgement required.");
+        var intent = new UserManager7CreateIntent(reader.GetGuid(0),reader.GetGuid(1),reader.GetGuid(2),
+            reader.GetGuid(3),reader.GetGuid(4),reader.GetString(5),reader.GetString(6),reader.GetString(7),
+            reader.GetString(8),reader.GetString(9));
+        UserManager6Records.ValidateKey(intent.Username, nameof(intent.Username));
+        UserManager6Records.ValidateKey(intent.GroupName, nameof(intent.GroupName));
+        UserManager6Records.ValidateKey(intent.ProfileName, nameof(intent.ProfileName));
+        string? returned = reader.IsDBNull(10) ? null : reader.GetString(10);
+        if (returned is not null && !UserManager6Records.IsOpaqueRemoteId(returned))
+            throw new InvalidDataException("Invalid retained UM7 acknowledgement.");
+        return new(intent, new(returned));
+    }
+
+    // A qualification caller supplies a positive observation obtained from the
+    // exact retained scope. This API is not an authentication boundary.
+    internal bool TryRecordDisabledObservation(UserManager7ReadbackEvidence evidence)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        var scope = evidence.Scope;
+        ValidateId(scope.Intent.ReservationId);
+        var observation = evidence.Observation;
+        if (observation is null) return false;
+        string? returned = scope.Acknowledgement.ReturnedId;
+        if (!UserManager6Records.IsOpaqueRemoteId(observation.RemoteId) ||
+            observation.ReturnedIdMatched != (returned is not null) ||
+            (returned is not null && returned != observation.RemoteId))
+            throw new ArgumentException("Matching UM7 observation required.", nameof(evidence));
+
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        if (ReadAcknowledgedScope(c, tx, scope.Intent.ReservationId) != scope)
+            throw new InvalidOperationException("UM7 creation scope changed during readback.");
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$id", scope.Intent.ReservationId);
+        cmd.CommandText = "SELECT RemoteId FROM um7_disabled_observations WHERE ReservationId=$id;";
+        if (cmd.ExecuteScalar() is string existing)
+        {
+            if (existing != observation.RemoteId) throw Conflict();
+            return false;
+        }
+        cmd.CommandText = "INSERT INTO um7_disabled_observations(ReservationId,RemoteId) VALUES($id,$remote);";
+        cmd.Parameters.AddWithValue("$remote", observation.RemoteId);
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+        return true;
+    }
+
+    internal string? ReadDisabledObservationId(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT RemoteId FROM um7_disabled_observations WHERE ReservationId=$id;";
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        var result = cmd.ExecuteScalar();
+        if (result is null) return null;
+        if (result is not string id || !UserManager6Records.IsOpaqueRemoteId(id))
+            throw new InvalidDataException("Invalid retained UM7 observation.");
+        return id;
+    }
+
+    internal static void RequireEquivalentDisabledObservationsForRestore(string currentPath, string candidatePath)
+    {
+        using var current = DatabaseBackup.OpenRaw(currentPath, SqliteOpenMode.ReadOnly);
+        using var candidate = DatabaseBackup.OpenRaw(candidatePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(current);
+        DatabaseBackup.RequireIdentity(candidate);
+        using var left = current.CreateCommand();
+        using var right = candidate.CreateCommand();
+        const string query = """
+            SELECT o.ReservationId,o.RemoteId,
+                CASE WHEN a.ReservationId IS NOT NULL AND claim.State=2
+                    AND (a.RemoteId IS NULL OR a.RemoteId=o.RemoteId) THEN 1 ELSE 0 END
+            FROM um7_disabled_observations o
+            LEFT JOIN um7_create_acknowledgements a ON a.ReservationId=o.ReservationId
+            LEFT JOIN um7_create_claims claim ON claim.ReservationId=o.ReservationId
+            ORDER BY o.ReservationId COLLATE BINARY;
+            """;
+        left.CommandText = query;
+        right.CommandText = query;
+        using var a = left.ExecuteReader();
+        using var b = right.ExecuteReader();
+        while (true)
+        {
+            bool hasA = a.Read(), hasB = b.Read();
+            if (hasA != hasB) throw Conflict();
+            if (!hasA) return;
+            if (a.GetString(0) != b.GetString(0) || a.GetInt32(2) != 1 || b.GetInt32(2) != 1 ||
+                !UserManager6Records.IsOpaqueRemoteId(a.GetString(1)) || a.GetString(1) != b.GetString(1))
+                throw Conflict();
         }
     }
 
