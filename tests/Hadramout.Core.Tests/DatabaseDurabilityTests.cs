@@ -2045,6 +2045,54 @@ public sealed class DatabaseDurabilityTests
         Assert.Null(journal.TryClaimForQualification(id));
     }
 
+    [Theory]
+    [InlineData("acknowledged")]
+    [InlineData("recovered")]
+    [InlineData("recovered-indeterminate")]
+    [InlineData("receipt-only")]
+    [InlineData("claim-only")]
+    [InlineData("drift")]
+    [SupportedOSPlatform("windows")]
+    public void Um7ProfileLinkScopeRequiresPositiveBoundCreationEvidence(string condition)
+    {
+        using var file = new TestFile();
+        Guid id = SeedUm7SecretIntent(file.Path);
+        new UserManager7VoucherSecretStore(file.Path).Save(id, "synthetic"u8);
+        var journal = new UserManager7CreateClaimStore(file.Path);
+        using (var lease = journal.TryClaimForQualification(id)) Assert.NotNull(lease);
+        bool recovery = condition is "recovered" or "recovered-indeterminate";
+        if (recovery)
+        {
+            if (condition == "recovered-indeterminate") Assert.True(journal.TryMarkIndeterminate(id));
+            Assert.True(journal.TryRecordRecoveryObservation(new(journal.ReadUncertainCreationScope(id), new("*1", false))));
+        }
+        else if (condition != "claim-only")
+        {
+            Assert.True(journal.TryRecordAcknowledgement(id, new(UserManager7CreateWireOutcome.Acknowledged, "*1")));
+            if (condition != "receipt-only")
+                Assert.True(journal.TryRecordDisabledObservation(new(journal.ReadAcknowledgedScope(id), new("*1", true))));
+        }
+        if (condition == "drift")
+        {
+            using var c = DatabaseStore.OpenExisting(file.Path);
+            Execute(c, "UPDATE voucher_reservations SET Username='changed';");
+        }
+        if (condition is "receipt-only" or "claim-only" or "drift")
+            Assert.Throws<InvalidOperationException>(() => journal.ReadProfileLinkScope(id));
+        else
+        {
+            var scope = journal.ReadProfileLinkScope(id);
+            Assert.Equal(id, scope.Intent.ReservationId);
+            Assert.Equal("*1", scope.RemoteId);
+            Assert.Equal("day", scope.Intent.ProfileName);
+            Assert.Equal(recovery, scope.FromRecovery);
+            Assert.Equal(condition == "recovered-indeterminate" ? UserManager7CreateClaimState.Indeterminate :
+                UserManager7CreateClaimState.DispatchStarted, scope.ClaimState);
+            Assert.Equal(scope, journal.ReadProfileLinkScope(id));
+            Assert.Null(journal.TryClaimForQualification(id));
+        }
+    }
+
     private static Guid SeedUm7SecretIntent(string path)
     {
         Guid id = SeedReservation(path, BackendKind.UserManager7);

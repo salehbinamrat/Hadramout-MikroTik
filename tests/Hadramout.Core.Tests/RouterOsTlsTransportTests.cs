@@ -2155,6 +2155,133 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         Assert.Equal(0L, stream.Position);
     }
 
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("assigned")]
+    [InlineData("late-assigned")]
+    [InlineData("service-off")]
+    [InlineData("profiles-off")]
+    [InlineData("account-absent")]
+    [InlineData("account-enabled")]
+    [InlineData("profile-absent")]
+    [InlineData("group-absent")]
+    [InlineData("policy-drift")]
+    [InlineData("profile-drift")]
+    [InlineData("group-drift")]
+    [InlineData("account-drift")]
+    [InlineData("v6")]
+    public async Task UserManager7ProfileLinkPreflightNeverWritesOrIgnoresVisibleAssignments(string condition)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        Guid reservation = Guid.Parse("aabbccdd-1122-3344-5566-778899aabbcc");
+        Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+        {
+            await PrepareProbePeerAsync(tls, token, condition == "v6" ? "6.49.19" : "7.21.1");
+            async Task Expect(string[] expected)
+            {
+                var request = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
+                Assert.Equal(expected, request.Select(word => Encoding.UTF8.GetString(word)).ToArray());
+            }
+            async Task Row(params string[] words) => await RouterOsWireCodec.WriteSentenceAsync(tls,
+                words.Select(word => (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(word)).ToArray(), token);
+            async Task Closed() => Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+            async Task Settings(bool second)
+            {
+                await Expect(["/user-manager/print", "=.proplist=enabled,use-profiles"]);
+                await Row("!re", condition == "service-off" ? "=enabled=no" : "=enabled=yes",
+                    condition == "profiles-off" || (second && condition == "policy-drift") ? "=use-profiles=no" : "=use-profiles=yes");
+                await Row("!done");
+            }
+            async Task Account(bool second)
+            {
+                await Expect(["/user-manager/user/print", "=.proplist=.id,name,group,disabled,comment", "?name=001"]);
+                if (condition != "account-absent")
+                {
+                    await Row("!re", second && condition == "account-drift" ? "=.id=*9" : "=.id=*1",
+                        "=name=001", "=group=voucher", condition == "account-enabled" ? "=disabled=no" : "=disabled=yes",
+                        "=comment=hmk-um7-create:aabbccdd112233445566778899aabbcc");
+                    if (condition == "account-enabled" || (second && condition == "account-drift")) return;
+                }
+                await Row("!done");
+            }
+            async Task Profile(bool second)
+            {
+                await Expect(["/user-manager/profile/print", "=.proplist=.id,name,validity,starts-when,override-shared-users", "?name=day"]);
+                if (condition != "profile-absent")
+                    await Row("!re", second && condition == "profile-drift" ? "=.id=*9" : "=.id=*2", "=name=day");
+                await Row("!done");
+            }
+            async Task Group(bool second)
+            {
+                await Expect(["/user-manager/user/group/print", "=.proplist=.id,name", "?name=voucher"]);
+                if (condition != "group-absent")
+                    await Row("!re", second && condition == "group-drift" ? "=.id=*9" : "=.id=*3", "=name=voucher");
+                await Row("!done");
+            }
+            async Task Assignments(bool second)
+            {
+                await Expect(["/user-manager/user-profile/print", "=.proplist=.id,user,profile,state,end-time", "?user=001"]);
+                if (condition == "assigned" || (second && condition == "late-assigned"))
+                    await Row("!re", "=.id=*4", "=user=001", "=profile=day", "=state=used");
+                await Row("!done");
+            }
+            if (condition == "v6") { await Closed(); return; }
+            await Settings(false);
+            if (condition is "service-off" or "profiles-off") { await Closed(); return; }
+            await Account(false);
+            if (condition == "account-enabled") return;
+            if (condition == "account-absent") { await Closed(); return; }
+            await Profile(false);
+            if (condition == "profile-absent") { await Closed(); return; }
+            await Group(false);
+            if (condition == "group-absent") { await Closed(); return; }
+            await Assignments(false);
+            if (condition == "assigned") { await Closed(); return; }
+            await Settings(true);
+            if (condition == "policy-drift") { await Closed(); return; }
+            await Profile(true);
+            if (condition == "profile-drift") { await Closed(); return; }
+            await Group(true);
+            if (condition == "group-drift") { await Closed(); return; }
+            await Account(true);
+            if (condition == "account-drift") return;
+            await Assignments(true);
+            await Closed();
+        });
+        async Task<UserManager7ProfileLinkPreflightEvidence> Read()
+        {
+            using var session = await ConnectSessionAsync(server, certificates);
+            var intent = new UserManager7CreateIntent(reservation, Guid.NewGuid(), Guid.NewGuid(),
+                Guid.NewGuid(), Guid.NewGuid(), "001", "day", new string('A',64), "day", "voucher");
+            return await session.ReadUm7ProfileLinkPreflightAsync(new(intent, UserManager7CreateClaimState.DispatchStarted, "*1", false));
+        }
+        try
+        {
+            if (condition == "v6") await Assert.ThrowsAsync<NotSupportedException>(Read);
+            else if (condition is "account-enabled" or "policy-drift" or "profile-drift" or "group-drift" or "account-drift")
+                await Assert.ThrowsAsync<InvalidDataException>(Read);
+            else
+            {
+                var evidence = await Read();
+                Assert.Equal(condition switch
+                {
+                    "assigned" or "late-assigned" => UserManager7ProfileLinkPreflightState.AssignmentsVisible,
+                    "service-off" => UserManager7ProfileLinkPreflightState.ServiceDisabled,
+                    "profiles-off" => UserManager7ProfileLinkPreflightState.ProfilesNotUsed,
+                    "account-absent" => UserManager7ProfileLinkPreflightState.AccountNotVisible,
+                    "profile-absent" => UserManager7ProfileLinkPreflightState.ProfileNotVisible,
+                    "group-absent" => UserManager7ProfileLinkPreflightState.GroupNotVisible,
+                    _ => UserManager7ProfileLinkPreflightState.NoVisibleConflict
+                }, evidence.State);
+                if (condition is "assigned" or "late-assigned") Assert.Single(evidence.Assignments!);
+                if (condition == "clear") Assert.Empty(evidence.Assignments!);
+            }
+        }
+        finally { await serve; }
+        Assert.False(server.HasPendingConnection);
+    }
+
     [Fact]
     public async Task UserManager6LookupNeverSendsLegacyMenuToV7()
     {
