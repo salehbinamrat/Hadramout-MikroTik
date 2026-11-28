@@ -144,6 +144,7 @@ public static class ManagedDatabase
         UserManager7CreateClaimStore.RequireEquivalentAcknowledgementsForRestore(currentPath, candidate);
         UserManager7CreateClaimStore.RequireEquivalentDisabledObservationsForRestore(currentPath, candidate);
         UserManager7CreateClaimStore.RequireEquivalentRecoveryForRestore(currentPath, candidate);
+        UserManager7ProfileLinkJournal.RequireEquivalentForRestore(currentPath, candidate);
         var statuses = RestoreCredentialInspector.Inspect(candidate);
         if (!allowUnavailableCredentials && statuses.Any(s => s.State == RestoreCredentialState.Unavailable))
             throw new InvalidOperationException("Restored credentials require explicit review before activation.");
