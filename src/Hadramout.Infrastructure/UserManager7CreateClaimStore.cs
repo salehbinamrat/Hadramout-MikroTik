@@ -8,6 +8,16 @@ internal sealed record UserManager7UncertainCreationScope(UserManager7CreateInte
 internal sealed record UserManager7UncertainCreationReview(UserManager7UncertainCreationScope Scope,
     UserManager7DisabledCreationObservation? Observation);
 internal sealed record UserManager7StoredRecovery(UserManager7CreateClaimState StateAtObservation, string RemoteId);
+internal sealed record UserManager7ProfileLinkScope(UserManager7CreateIntent Intent,
+    UserManager7CreateClaimState ClaimState, string RemoteId, bool FromRecovery);
+internal enum UserManager7ProfileLinkPreflightState
+{
+    ServiceDisabled, PolicyUnknown, ProfilesNotUsed, AccountNotVisible,
+    ProfileNotVisible, GroupNotVisible, AssignmentsVisible, NoVisibleConflict
+}
+internal sealed record UserManager7ProfileLinkPreflightEvidence(UserManager7ProfileLinkPreflightState State,
+    UserManager7Profile? Profile = null, UserManager7GroupIdentity? Group = null,
+    IReadOnlyList<UserManager7Assignment>? Assignments = null);
 internal sealed record UserManager7StoredAcknowledgement(string? ReturnedId);
 internal sealed record UserManager7ReadbackScope(UserManager7CreateIntent Intent, UserManager7StoredAcknowledgement Acknowledgement);
 internal sealed record UserManager7ReadbackEvidence(UserManager7ReadbackScope Scope, UserManager7DisabledCreationObservation? Observation);
@@ -284,6 +294,55 @@ internal sealed class UserManager7CreateClaimStore(string databasePath)
                 !UserManager6Records.IsOpaqueRemoteId(a.GetString(2)) || a.GetString(2) != b.GetString(2))
                 throw Conflict();
         }
+    }
+
+    // Require positive retained identity evidence; acknowledgement alone is not enough.
+    // This scope is not permission to link or activate a voucher.
+    internal UserManager7ProfileLinkScope ReadProfileLinkScope(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            SELECT i.ReservationId,i.BackendId,i.RouterId,i.BatchId,i.PlanId,i.Username,i.PlanName,
+                   i.LeafSha256,i.ProfileName,i.GroupName,claim.State,
+                   COALESCE(o.RemoteId,r.RemoteId), CASE WHEN r.ReservationId IS NOT NULL THEN 1 ELSE 0 END
+            FROM um7_create_intents i
+            JOIN um7_create_claims claim ON claim.ReservationId=i.ReservationId AND claim.State IN (2,3)
+            JOIN um7_voucher_secrets secret ON secret.ReservationId=i.ReservationId
+            JOIN voucher_reservations v ON v.Id=i.ReservationId AND v.BackendId=i.BackendId AND v.BatchId=i.BatchId AND v.Username=i.Username
+            JOIN backends b ON b.Id=i.BackendId AND b.Kind=3 AND b.RouterId=i.RouterId
+            JOIN voucher_batches batch ON batch.Id=i.BatchId AND batch.BackendId=i.BackendId AND batch.PlanId=i.PlanId
+            JOIN plans p ON p.Id=i.PlanId AND p.BackendId=i.BackendId AND p.Name=i.PlanName
+            JOIN router_targets t ON t.RouterId=i.RouterId AND t.LeafSha256=i.LeafSha256
+            LEFT JOIN um7_create_acknowledgements a ON a.ReservationId=i.ReservationId
+            LEFT JOIN um7_disabled_observations o ON o.ReservationId=i.ReservationId
+            LEFT JOIN um7_recovery_evidence r ON r.ReservationId=i.ReservationId
+            WHERE i.ReservationId=$id
+                AND NOT EXISTS (SELECT 1 FROM um6_create_journal j WHERE j.ReservationId=i.ReservationId)
+                AND ((o.ReservationId IS NOT NULL AND a.ReservationId IS NOT NULL AND claim.State=2
+                      AND (a.RemoteId IS NULL OR a.RemoteId=o.RemoteId) AND r.ReservationId IS NULL)
+                    OR (r.ReservationId IS NOT NULL AND a.ReservationId IS NULL AND o.ReservationId IS NULL
+                        AND (r.StateAtObservation=2 OR (r.StateAtObservation=3 AND claim.State=3))));
+            """;
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) throw new InvalidOperationException("Positive bound UM7 creation evidence required.");
+        var intent = new UserManager7CreateIntent(reader.GetGuid(0),reader.GetGuid(1),reader.GetGuid(2),
+            reader.GetGuid(3),reader.GetGuid(4),reader.GetString(5),reader.GetString(6),reader.GetString(7),
+            reader.GetString(8),reader.GetString(9));
+        UserManager6Records.ValidateKey(intent.Username, nameof(intent.Username));
+        UserManager6Records.ValidateKey(intent.GroupName, nameof(intent.GroupName));
+        UserManager6Records.ValidateKey(intent.ProfileName, nameof(intent.ProfileName));
+        string remote = reader.GetString(11);
+        if (!UserManager6Records.IsOpaqueRemoteId(remote))
+            throw new InvalidDataException("Invalid retained UM7 creation identity.");
+        return new(intent, (UserManager7CreateClaimState)reader.GetInt32(10), remote, reader.GetInt32(12)==1);
     }
 
     internal UserManager7ReadbackScope ReadAcknowledgedScope(Guid reservationId)

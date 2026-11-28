@@ -353,6 +353,14 @@ internal sealed class RouterOsSession : IDisposable
     {
         token.ThrowIfCancellationRequested();
         await RequireUserManager7FamilyAsync(stream, token).ConfigureAwait(false);
+        return await ReadUm7DisabledIdentityOnV7Async(stream, reservationId, username, groupName,
+            expectedId, token).ConfigureAwait(false);
+    }
+
+    private static async Task<UserManager7DisabledCreationObservation?> ReadUm7DisabledIdentityOnV7Async(
+        Stream stream, Guid reservationId, string username, string groupName, string? expectedId,
+        CancellationToken token)
+    {
         var rows = await ReadCommandAsync(stream,
             ["/user-manager/user/print"u8.ToArray(), "=.proplist=.id,name,group,disabled,comment"u8.ToArray(),
                 UserManager6Records.Query("name", username)],
@@ -360,6 +368,52 @@ internal sealed class RouterOsSession : IDisposable
                 words, reservationId, username, groupName, expectedId), 1, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         return rows.Count == 0 ? null : rows[0];
+    }
+
+    // A completed empty assignment read is not proof of full visibility.
+    // This read-only preflight never grants dispatch permission or infers entitlement.
+    internal Task<UserManager7ProfileLinkPreflightEvidence> ReadUm7ProfileLinkPreflightAsync(
+        UserManager7ProfileLinkScope scope, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var intent = scope.Intent;
+        if (intent.ReservationId == Guid.Empty || !UserManager6Records.IsOpaqueRemoteId(scope.RemoteId) ||
+            scope.ClaimState is not (UserManager7CreateClaimState.DispatchStarted or UserManager7CreateClaimState.Indeterminate) ||
+            (!scope.FromRecovery && scope.ClaimState != UserManager7CreateClaimState.DispatchStarted))
+            throw new ArgumentException("Valid positive UM7 creation scope required.", nameof(scope));
+        UserManager6Records.ValidateKey(intent.Username, nameof(intent.Username));
+        UserManager6Records.ValidateKey(intent.ProfileName, nameof(intent.ProfileName));
+        UserManager6Records.ValidateKey(intent.GroupName, nameof(intent.GroupName));
+        return WithReadSessionAsync<UserManager7ProfileLinkPreflightEvidence>(async (stream, token) =>
+        {
+            await RequireUserManager7FamilyAsync(stream, token).ConfigureAwait(false);
+            var settings = await ReadUm7ServiceSettingsCoreAsync(stream, token).ConfigureAwait(false);
+            if (settings.Enabled == false) return new(UserManager7ProfileLinkPreflightState.ServiceDisabled);
+            if (settings.Enabled != true || settings.UseProfiles is null)
+                return new(UserManager7ProfileLinkPreflightState.PolicyUnknown);
+            if (settings.UseProfiles == false) return new(UserManager7ProfileLinkPreflightState.ProfilesNotUsed);
+            var account = await ReadUm7DisabledIdentityOnV7Async(stream, intent.ReservationId,
+                intent.Username, intent.GroupName, scope.RemoteId, token).ConfigureAwait(false);
+            if (account is null) return new(UserManager7ProfileLinkPreflightState.AccountNotVisible);
+            var profile = await ReadUm7ProfileCoreAsync(stream, intent.ProfileName, token).ConfigureAwait(false);
+            if (profile is null) return new(UserManager7ProfileLinkPreflightState.ProfileNotVisible);
+            var group = await ReadUm7GroupCoreAsync(stream, intent.GroupName, token).ConfigureAwait(false);
+            if (group is null) return new(UserManager7ProfileLinkPreflightState.GroupNotVisible, profile);
+            var assignments = await ReadUm7AssignmentsCoreAsync(stream, intent.Username, token).ConfigureAwait(false);
+            if (assignments.Count != 0)
+                return new(UserManager7ProfileLinkPreflightState.AssignmentsVisible, profile, group, assignments);
+            if (await ReadUm7ServiceSettingsCoreAsync(stream, token).ConfigureAwait(false) != settings ||
+                await ReadUm7ProfileCoreAsync(stream, intent.ProfileName, token).ConfigureAwait(false) != profile ||
+                await ReadUm7GroupCoreAsync(stream, intent.GroupName, token).ConfigureAwait(false) != group ||
+                await ReadUm7DisabledIdentityOnV7Async(stream, intent.ReservationId, intent.Username,
+                    intent.GroupName, scope.RemoteId, token).ConfigureAwait(false) != account)
+                throw new InvalidDataException("UM7 profile link scope changed during read.");
+            assignments = await ReadUm7AssignmentsCoreAsync(stream, intent.Username, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return new(assignments.Count == 0 ? UserManager7ProfileLinkPreflightState.NoVisibleConflict :
+                UserManager7ProfileLinkPreflightState.AssignmentsVisible, profile, group, assignments);
+        }, timeout, cancellationToken);
     }
 
     internal Task<UserManager7CreatePreflightEvidence> ReadUserManager7CreationPreflightAsync(
