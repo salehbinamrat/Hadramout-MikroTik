@@ -184,6 +184,25 @@ internal static class RouterOsReadRecovery
         return new(scope, observed);
     }
 
+    // Caller holds managed generation and quiesces creation/configuration changes.
+    // Review only; no claim transition, receipt synthesis or observation persistence.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<UserManager7UncertainCreationReview> ReadBoundUm7UncertainCreationAsync(
+        string databasePath, Guid reservationId, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var journal = new UserManager7CreateClaimStore(databasePath);
+        var scope = journal.ReadUncertainCreationScope(reservationId);
+        var observed = await ReadBoundAsync(databasePath, scope.Intent.RouterId, timeout,
+            (session, token) => session.ReadUm7UncertainCreationAsync(scope, timeout, token),
+            cancellationToken, requiredPin: scope.Intent.LeafSha256).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (journal.ReadUncertainCreationScope(reservationId) != scope)
+            throw new InvalidOperationException("Local UM7 uncertain creation scope changed during review.");
+        return new(scope, observed);
+    }
+
     [SupportedOSPlatform("windows")]
     internal static async Task<bool> RecordBoundUm7DisabledCreationAsync(string databasePath,
         Guid reservationId, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
