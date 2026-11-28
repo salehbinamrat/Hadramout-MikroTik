@@ -4,6 +4,9 @@ using Microsoft.Data.Sqlite;
 namespace Hadramout.Infrastructure;
 
 internal enum UserManager7CreateClaimState { DispatchStarted = 2, Indeterminate = 3 }
+internal sealed record UserManager7UncertainCreationScope(UserManager7CreateIntent Intent, UserManager7CreateClaimState State);
+internal sealed record UserManager7UncertainCreationReview(UserManager7UncertainCreationScope Scope,
+    UserManager7DisabledCreationObservation? Observation);
 internal sealed record UserManager7StoredAcknowledgement(string? ReturnedId);
 internal sealed record UserManager7ReadbackScope(UserManager7CreateIntent Intent, UserManager7StoredAcknowledgement Acknowledgement);
 internal sealed record UserManager7ReadbackEvidence(UserManager7ReadbackScope Scope, UserManager7DisabledCreationObservation? Observation);
@@ -147,6 +150,44 @@ internal sealed class UserManager7CreateClaimStore(string databasePath)
                 throw Conflict();
             if (!a.IsDBNull(1) && !UserManager6Records.IsOpaqueRemoteId(a.GetString(1))) throw Conflict();
         }
+    }
+
+    // No receipt is invented: only a retained unacknowledged claim can be reviewed.
+    internal UserManager7UncertainCreationScope ReadUncertainCreationScope(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            SELECT i.ReservationId,i.BackendId,i.RouterId,i.BatchId,i.PlanId,i.Username,i.PlanName,
+                   i.LeafSha256,i.ProfileName,i.GroupName,claim.State
+            FROM um7_create_intents i
+            JOIN um7_create_claims claim ON claim.ReservationId=i.ReservationId AND claim.State IN (2,3)
+            JOIN um7_voucher_secrets secret ON secret.ReservationId=i.ReservationId
+            JOIN voucher_reservations v ON v.Id=i.ReservationId AND v.BackendId=i.BackendId AND v.BatchId=i.BatchId AND v.Username=i.Username
+            JOIN backends b ON b.Id=i.BackendId AND b.Kind=3 AND b.RouterId=i.RouterId
+            JOIN voucher_batches batch ON batch.Id=i.BatchId AND batch.BackendId=i.BackendId AND batch.PlanId=i.PlanId
+            JOIN plans p ON p.Id=i.PlanId AND p.BackendId=i.BackendId AND p.Name=i.PlanName
+            JOIN router_targets t ON t.RouterId=i.RouterId AND t.LeafSha256=i.LeafSha256
+            WHERE i.ReservationId=$id
+                AND NOT EXISTS (SELECT 1 FROM um7_create_acknowledgements a WHERE a.ReservationId=i.ReservationId)
+                AND NOT EXISTS (SELECT 1 FROM um6_create_journal j WHERE j.ReservationId=i.ReservationId);
+            """;
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) throw new InvalidOperationException("Valid unacknowledged UM7 claim required.");
+        var intent = new UserManager7CreateIntent(reader.GetGuid(0),reader.GetGuid(1),reader.GetGuid(2),
+            reader.GetGuid(3),reader.GetGuid(4),reader.GetString(5),reader.GetString(6),reader.GetString(7),
+            reader.GetString(8),reader.GetString(9));
+        UserManager6Records.ValidateKey(intent.Username, nameof(intent.Username));
+        UserManager6Records.ValidateKey(intent.GroupName, nameof(intent.GroupName));
+        UserManager6Records.ValidateKey(intent.ProfileName, nameof(intent.ProfileName));
+        return new(intent, (UserManager7CreateClaimState)reader.GetInt32(10));
     }
 
     internal UserManager7ReadbackScope ReadAcknowledgedScope(Guid reservationId)

@@ -1902,6 +1902,48 @@ public sealed class DatabaseDurabilityTests
         Assert.Null(journal.ReadDisabledObservationId(id));
     }
 
+    [Theory]
+    [InlineData("started")]
+    [InlineData("indeterminate")]
+    [InlineData("no-claim")]
+    [InlineData("acknowledged")]
+    [InlineData("drift")]
+    [SupportedOSPlatform("windows")]
+    public void Um7UncertainCreationScopeRequiresUnacknowledgedBoundClaim(string condition)
+    {
+        using var file = new TestFile();
+        Guid id = SeedUm7SecretIntent(file.Path);
+        new UserManager7VoucherSecretStore(file.Path).Save(id, "synthetic"u8);
+        var journal = new UserManager7CreateClaimStore(file.Path);
+        if (condition != "no-claim")
+        {
+            using var lease = journal.TryClaimForQualification(id);
+            Assert.NotNull(lease);
+        }
+        if (condition == "indeterminate") Assert.True(journal.TryMarkIndeterminate(id));
+        if (condition == "acknowledged")
+            Assert.True(journal.TryRecordAcknowledgement(id, new(UserManager7CreateWireOutcome.Acknowledged, null)));
+        if (condition == "drift")
+        {
+            using var c = DatabaseStore.OpenExisting(file.Path);
+            Execute(c, "UPDATE voucher_reservations SET Username='changed';");
+        }
+        if (condition is "started" or "indeterminate")
+        {
+            var scope = journal.ReadUncertainCreationScope(id);
+            Assert.Equal(id, scope.Intent.ReservationId);
+            Assert.Equal("001", scope.Intent.Username);
+            Assert.Equal("voucher", scope.Intent.GroupName);
+            Assert.Equal(condition == "started" ? UserManager7CreateClaimState.DispatchStarted :
+                UserManager7CreateClaimState.Indeterminate, scope.State);
+            Assert.Equal(scope, journal.ReadUncertainCreationScope(id));
+            Assert.Null(journal.ReadAcknowledgement(id));
+            Assert.Null(journal.ReadDisabledObservationId(id));
+            Assert.Null(journal.TryClaimForQualification(id));
+        }
+        else Assert.Throws<InvalidOperationException>(() => journal.ReadUncertainCreationScope(id));
+    }
+
     private static Guid SeedUm7SecretIntent(string path)
     {
         Guid id = SeedReservation(path, BackendKind.UserManager7);

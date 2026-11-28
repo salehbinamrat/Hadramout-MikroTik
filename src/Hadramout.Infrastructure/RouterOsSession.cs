@@ -326,13 +326,38 @@ internal sealed class RouterOsSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(stream);
         ValidateUm7DisabledCreationScope(reservationId, username, groupName, receipt);
+        return await ReadUm7DisabledIdentityCoreAsync(stream, reservationId, username, groupName,
+            receipt.ReturnedId, token).ConfigureAwait(false);
+    }
+
+    // Recovery uses the same exact marker and identity checks without fabricating
+    // a successful receipt. A missing row is not proof that creation failed.
+    internal Task<UserManager7DisabledCreationObservation?> ReadUm7UncertainCreationAsync(
+        UserManager7UncertainCreationScope scope, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var intent = scope.Intent;
+        if (intent.ReservationId == Guid.Empty ||
+            scope.State is not (UserManager7CreateClaimState.DispatchStarted or UserManager7CreateClaimState.Indeterminate))
+            throw new ArgumentException("Valid uncertain UM7 scope required.", nameof(scope));
+        UserManager6Records.ValidateKey(intent.Username, nameof(intent.Username));
+        UserManager6Records.ValidateKey(intent.GroupName, nameof(intent.GroupName));
+        return WithReadSessionAsync((stream, token) => ReadUm7DisabledIdentityCoreAsync(
+            stream, intent.ReservationId, intent.Username, intent.GroupName, null, token), timeout, cancellationToken);
+    }
+
+    private static async Task<UserManager7DisabledCreationObservation?> ReadUm7DisabledIdentityCoreAsync(
+        Stream stream, Guid reservationId, string username, string groupName, string? expectedId,
+        CancellationToken token)
+    {
         token.ThrowIfCancellationRequested();
         await RequireUserManager7FamilyAsync(stream, token).ConfigureAwait(false);
         var rows = await ReadCommandAsync(stream,
             ["/user-manager/user/print"u8.ToArray(), "=.proplist=.id,name,group,disabled,comment"u8.ToArray(),
                 UserManager6Records.Query("name", username)],
             words => UserManager7Records.ParseDisabledCreationObservation(
-                words, reservationId, username, groupName, receipt.ReturnedId), 1, token).ConfigureAwait(false);
+                words, reservationId, username, groupName, expectedId), 1, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         return rows.Count == 0 ? null : rows[0];
     }
