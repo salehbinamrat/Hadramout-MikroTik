@@ -89,7 +89,7 @@ internal sealed class UserManagerCreateExchange(Stream stream)
         }
     }
 
-    private static UserManagerCreateCompletion ParseCompletion(byte[][] words)
+    internal static UserManagerCreateCompletion ParseCompletion(byte[][] words)
     {
         // Accept only a bare completion or a single bounded opaque RouterOS ID.
         // Never interpret trap text, a data row, or a following completion as success.
@@ -115,7 +115,7 @@ internal sealed class UserManagerCreateExchange(Stream stream)
         catch (DecoderFallbackException) { throw new ArgumentException("Invalid voucher password encoding."); }
     }
 
-    private static bool IsUncertainTransportFailure(Exception error) =>
+    internal static bool IsUncertainTransportFailure(Exception error) =>
         error is IOException or InvalidDataException or SocketException or AuthenticationException
             or OperationCanceledException or ObjectDisposedException;
 

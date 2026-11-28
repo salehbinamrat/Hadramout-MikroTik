@@ -15,18 +15,10 @@ internal sealed class UserManager7ProfileLinkJournal(string databasePath)
     internal bool TryClaimForQualification(UserManager7ProfileLinkReview review)
     {
         ArgumentNullException.ThrowIfNull(review);
+        ValidateReview(review);
         var scope = review.Scope;
         var e = review.Evidence;
         Guid id = scope.Intent.ReservationId;
-        ValidateId(id);
-        if (e.State != UserManager7ProfileLinkPreflightState.NoVisibleConflict ||
-            e.Assignments is null || e.Assignments.Count != 0 ||
-            e.Profile is null || e.Group is null ||
-            e.Profile.Name != scope.Intent.ProfileName || e.Group.Name != scope.Intent.GroupName ||
-            !UserManager6Records.IsOpaqueRemoteId(scope.RemoteId) ||
-            !UserManager6Records.IsOpaqueRemoteId(e.Profile.RemoteId) ||
-            !UserManager6Records.IsOpaqueRemoteId(e.Group.RemoteId))
-            throw new ArgumentException("Qualified empty UM7 assignment review required.", nameof(review));
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
         if (UserManager7CreateClaimStore.ReadProfileLinkScope(c, tx, id) != scope)
@@ -41,11 +33,34 @@ internal sealed class UserManager7ProfileLinkJournal(string databasePath)
             VALUES($id,$account,$profile,$group,2);
             """;
         cmd.Parameters.AddWithValue("$account", scope.RemoteId);
-        cmd.Parameters.AddWithValue("$profile", e.Profile.RemoteId);
-        cmd.Parameters.AddWithValue("$group", e.Group.RemoteId);
+        cmd.Parameters.AddWithValue("$profile", e.Profile!.RemoteId);
+        cmd.Parameters.AddWithValue("$group", e.Group!.RemoteId);
         cmd.ExecuteNonQuery();
         tx.Commit();
         return true;
+    }
+
+    internal static void ValidateReview(UserManager7ProfileLinkReview review)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        var scope = review.Scope;
+        var e = review.Evidence;
+        ValidateId(scope.Intent.ReservationId);
+        UserManager6Records.ValidateKey(scope.Intent.Username, nameof(scope.Intent.Username));
+        UserManager6Records.ValidateKey(scope.Intent.ProfileName, nameof(scope.Intent.ProfileName));
+        UserManager6Records.ValidateKey(scope.Intent.GroupName, nameof(scope.Intent.GroupName));
+        if (scope.Intent.Username.StartsWith('*') || scope.Intent.ProfileName.StartsWith('*') ||
+            scope.ClaimState is not (UserManager7CreateClaimState.DispatchStarted or UserManager7CreateClaimState.Indeterminate) ||
+            (!scope.FromRecovery && scope.ClaimState != UserManager7CreateClaimState.DispatchStarted) ||
+            e.State != UserManager7ProfileLinkPreflightState.NoVisibleConflict ||
+            e.Assignments is null || e.Assignments.Count != 0 ||
+            e.Profile is null || e.Group is null ||
+            e.Profile.Name != scope.Intent.ProfileName || e.Group.Name != scope.Intent.GroupName ||
+            e.Profile.StartsWhenRaw != "first-auth" ||
+            !UserManager6Records.IsOpaqueRemoteId(scope.RemoteId) ||
+            !UserManager6Records.IsOpaqueRemoteId(e.Profile.RemoteId) ||
+            !UserManager6Records.IsOpaqueRemoteId(e.Group.RemoteId))
+            throw new ArgumentException("Qualified empty UM7 assignment review with explicit first-auth profile required.", nameof(review));
     }
 
     internal UserManager7ProfileLinkClaim? Read(Guid reservationId)

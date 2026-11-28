@@ -2139,6 +2139,8 @@ public sealed class DatabaseDurabilityTests
     [InlineData("bad-id")]
     [InlineData("wrong-scope")]
     [InlineData("drift")]
+    [InlineData("assigned-start")]
+    [InlineData("unknown-start")]
     [SupportedOSPlatform("windows")]
     public void Um7ProfileLinkClaimRejectsUnqualifiedEvidence(string condition)
     {
@@ -2155,6 +2157,8 @@ public sealed class DatabaseDurabilityTests
             "wrong-profile" => evidence with { Profile = evidence.Profile! with { Name = "other" } },
             "wrong-group" => evidence with { Group = evidence.Group! with { Name = "other" } },
             "bad-id" => evidence with { Profile = evidence.Profile! with { RemoteId = "bad" } },
+            "assigned-start" => evidence with { Profile = evidence.Profile! with { StartsWhenRaw = "assigned" } },
+            "unknown-start" => evidence with { Profile = evidence.Profile! with { StartsWhenRaw = null } },
             _ => evidence
         };
         if (condition == "wrong-scope") scope = scope with { RemoteId = "*9" };
@@ -2226,7 +2230,7 @@ public sealed class DatabaseDurabilityTests
 
     private static UserManager7ProfileLinkReview ClearUm7LinkReview(UserManager7ProfileLinkScope scope) =>
         new(scope, new(UserManager7ProfileLinkPreflightState.NoVisibleConflict,
-            new("*2", "day", null, null, null), new("*3", "voucher"), []));
+            new("*2", "day", null, "first-auth", null), new("*3", "voucher"), []));
 
     private static Guid SeedUm7SecretIntent(string path)
     {
