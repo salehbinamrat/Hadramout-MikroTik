@@ -204,6 +204,16 @@ internal static class RouterOsReadRecovery
     }
 
     [SupportedOSPlatform("windows")]
+    internal static async Task<bool> RecordBoundUm7RecoveryAsync(string databasePath,
+        Guid reservationId, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        var review = await ReadBoundUm7UncertainCreationAsync(databasePath, reservationId, timeout,
+            cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new UserManager7CreateClaimStore(databasePath).TryRecordRecoveryObservation(review);
+    }
+
+    [SupportedOSPlatform("windows")]
     internal static async Task<bool> RecordBoundUm7DisabledCreationAsync(string databasePath,
         Guid reservationId, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {

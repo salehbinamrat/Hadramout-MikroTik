@@ -7,6 +7,7 @@ internal enum UserManager7CreateClaimState { DispatchStarted = 2, Indeterminate 
 internal sealed record UserManager7UncertainCreationScope(UserManager7CreateIntent Intent, UserManager7CreateClaimState State);
 internal sealed record UserManager7UncertainCreationReview(UserManager7UncertainCreationScope Scope,
     UserManager7DisabledCreationObservation? Observation);
+internal sealed record UserManager7StoredRecovery(UserManager7CreateClaimState StateAtObservation, string RemoteId);
 internal sealed record UserManager7StoredAcknowledgement(string? ReturnedId);
 internal sealed record UserManager7ReadbackScope(UserManager7CreateIntent Intent, UserManager7StoredAcknowledgement Acknowledgement);
 internal sealed record UserManager7ReadbackEvidence(UserManager7ReadbackScope Scope, UserManager7DisabledCreationObservation? Observation);
@@ -95,7 +96,8 @@ internal sealed class UserManager7CreateClaimStore(string databasePath)
         cmd.CommandText = """
             INSERT INTO um7_create_acknowledgements(ReservationId,RemoteId)
             SELECT ReservationId,$remoteId FROM um7_create_claims WHERE ReservationId=$id AND State=2
-                AND NOT EXISTS (SELECT 1 FROM um7_create_acknowledgements WHERE ReservationId=$id);
+                AND NOT EXISTS (SELECT 1 FROM um7_create_acknowledgements WHERE ReservationId=$id)
+                AND NOT EXISTS (SELECT 1 FROM um7_recovery_evidence WHERE ReservationId=$id);
             """;
         cmd.Parameters.AddWithValue("$id", reservationId);
         cmd.Parameters.AddWithValue("$remoteId", (object?)receipt.ReturnedId ?? DBNull.Value);
@@ -161,6 +163,12 @@ internal sealed class UserManager7CreateClaimStore(string databasePath)
         using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
         DatabaseBackup.RequireIdentity(c);
         using var tx = c.BeginTransaction(deferred: true);
+        return ReadUncertainCreationScope(c, tx, reservationId);
+    }
+
+    private static UserManager7UncertainCreationScope ReadUncertainCreationScope(
+        SqliteConnection c, SqliteTransaction tx, Guid reservationId)
+    {
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -188,6 +196,94 @@ internal sealed class UserManager7CreateClaimStore(string databasePath)
         UserManager6Records.ValidateKey(intent.GroupName, nameof(intent.GroupName));
         UserManager6Records.ValidateKey(intent.ProfileName, nameof(intent.ProfileName));
         return new(intent, (UserManager7CreateClaimState)reader.GetInt32(10));
+    }
+
+    // Only positive observations from a qualified caller can be retained.
+    // No acknowledgement or change to the claim is synthesized.
+    internal bool TryRecordRecoveryObservation(UserManager7UncertainCreationReview review)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        var scope = review.Scope;
+        ValidateId(scope.Intent.ReservationId);
+        var observed = review.Observation;
+        if (observed is null) return false;
+        if (observed.ReturnedIdMatched || !UserManager6Records.IsOpaqueRemoteId(observed.RemoteId))
+            throw new ArgumentException("Valid unacknowledged UM7 observation required.", nameof(review));
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        if (ReadUncertainCreationScope(c, tx, scope.Intent.ReservationId) != scope)
+            throw new InvalidOperationException("UM7 creation scope changed during recovery.");
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$id", scope.Intent.ReservationId);
+        cmd.CommandText = "SELECT RemoteId FROM um7_recovery_evidence WHERE ReservationId=$id;";
+        if (cmd.ExecuteScalar() is string existing)
+        {
+            if (existing != observed.RemoteId) throw Conflict();
+            return false;
+        }
+        cmd.CommandText = """
+            INSERT INTO um7_recovery_evidence(ReservationId,StateAtObservation,RemoteId)
+            VALUES($id,$state,$remote);
+            """;
+        cmd.Parameters.AddWithValue("$state", (int)scope.State);
+        cmd.Parameters.AddWithValue("$remote", observed.RemoteId);
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+        return true;
+    }
+
+    internal UserManager7StoredRecovery? ReadRecoveryEvidence(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT StateAtObservation,RemoteId FROM um7_recovery_evidence WHERE ReservationId=$id;";
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        int state = reader.GetInt32(0);
+        string remote = reader.GetString(1);
+        if (state is not (2 or 3) || !UserManager6Records.IsOpaqueRemoteId(remote))
+            throw new InvalidDataException("Invalid retained UM7 recovery evidence.");
+        return new((UserManager7CreateClaimState)state, remote);
+    }
+
+    internal static void RequireEquivalentRecoveryForRestore(string currentPath, string candidatePath)
+    {
+        using var current = DatabaseBackup.OpenRaw(currentPath, SqliteOpenMode.ReadOnly);
+        using var candidate = DatabaseBackup.OpenRaw(candidatePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(current);
+        DatabaseBackup.RequireIdentity(candidate);
+        using var left = current.CreateCommand();
+        using var right = candidate.CreateCommand();
+        const string query = """
+            SELECT r.ReservationId,r.StateAtObservation,r.RemoteId,
+                CASE WHEN claim.State IN (2,3)
+                    AND (r.StateAtObservation=2 OR (r.StateAtObservation=3 AND claim.State=3))
+                    AND a.ReservationId IS NULL THEN 1 ELSE 0 END
+            FROM um7_recovery_evidence r
+            LEFT JOIN um7_create_claims claim ON claim.ReservationId=r.ReservationId
+            LEFT JOIN um7_create_acknowledgements a ON a.ReservationId=r.ReservationId
+            ORDER BY r.ReservationId COLLATE BINARY;
+            """;
+        left.CommandText = query;
+        right.CommandText = query;
+        using var a = left.ExecuteReader();
+        using var b = right.ExecuteReader();
+        while (true)
+        {
+            bool hasA = a.Read(), hasB = b.Read();
+            if (hasA != hasB) throw Conflict();
+            if (!hasA) return;
+            if (a.GetInt32(3) != 1 || b.GetInt32(3) != 1 ||
+                a.GetString(0) != b.GetString(0) || a.GetInt32(1) != b.GetInt32(1) ||
+                !UserManager6Records.IsOpaqueRemoteId(a.GetString(2)) || a.GetString(2) != b.GetString(2))
+                throw Conflict();
+        }
     }
 
     internal UserManager7ReadbackScope ReadAcknowledgedScope(Guid reservationId)
