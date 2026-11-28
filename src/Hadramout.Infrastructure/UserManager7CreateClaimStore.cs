@@ -306,6 +306,12 @@ internal sealed class UserManager7CreateClaimStore(string databasePath)
         using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
         DatabaseBackup.RequireIdentity(c);
         using var tx = c.BeginTransaction(deferred: true);
+        return ReadProfileLinkScope(c, tx, reservationId);
+    }
+
+    internal static UserManager7ProfileLinkScope ReadProfileLinkScope(SqliteConnection c, SqliteTransaction tx, Guid reservationId)
+    {
+        ValidateId(reservationId);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """

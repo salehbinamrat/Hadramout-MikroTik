@@ -1,0 +1,137 @@
+using Microsoft.Data.Sqlite;
+
+namespace Hadramout.Infrastructure;
+
+internal sealed record UserManager7ProfileLinkReview(UserManager7ProfileLinkScope Scope,
+    UserManager7ProfileLinkPreflightEvidence Evidence);
+internal enum UserManager7ProfileLinkClaimState { DispatchStarted = 2, Indeterminate = 3 }
+internal sealed record UserManager7ProfileLinkClaim(string AccountRemoteId, string ProfileRemoteId,
+    string GroupRemoteId, UserManager7ProfileLinkClaimState State);
+
+// Qualification-only durable reservation. Caller must hold the managed
+// generation and supply a fresh, pinned preflight. No remote command here.
+internal sealed class UserManager7ProfileLinkJournal(string databasePath)
+{
+    internal bool TryClaimForQualification(UserManager7ProfileLinkReview review)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        var scope = review.Scope;
+        var e = review.Evidence;
+        Guid id = scope.Intent.ReservationId;
+        ValidateId(id);
+        if (e.State != UserManager7ProfileLinkPreflightState.NoVisibleConflict ||
+            e.Assignments is null || e.Assignments.Count != 0 ||
+            e.Profile is null || e.Group is null ||
+            e.Profile.Name != scope.Intent.ProfileName || e.Group.Name != scope.Intent.GroupName ||
+            !UserManager6Records.IsOpaqueRemoteId(scope.RemoteId) ||
+            !UserManager6Records.IsOpaqueRemoteId(e.Profile.RemoteId) ||
+            !UserManager6Records.IsOpaqueRemoteId(e.Group.RemoteId))
+            throw new ArgumentException("Qualified empty UM7 assignment review required.", nameof(review));
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        if (UserManager7CreateClaimStore.ReadProfileLinkScope(c, tx, id) != scope)
+            throw new InvalidOperationException("UM7 profile link scope changed.");
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.CommandText = "SELECT 1 FROM um7_profile_link_claims WHERE ReservationId=$id;";
+        if (cmd.ExecuteScalar() is not null) return false;
+        cmd.CommandText = """
+            INSERT INTO um7_profile_link_claims(ReservationId,AccountRemoteId,ProfileRemoteId,GroupRemoteId,State)
+            VALUES($id,$account,$profile,$group,2);
+            """;
+        cmd.Parameters.AddWithValue("$account", scope.RemoteId);
+        cmd.Parameters.AddWithValue("$profile", e.Profile.RemoteId);
+        cmd.Parameters.AddWithValue("$group", e.Group.RemoteId);
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+        return true;
+    }
+
+    internal UserManager7ProfileLinkClaim? Read(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = """
+            SELECT AccountRemoteId,ProfileRemoteId,GroupRemoteId,State
+            FROM um7_profile_link_claims WHERE ReservationId=$id;
+            """;
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? Parse(reader, 0) : null;
+    }
+
+    internal bool TryMarkIndeterminate(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "UPDATE um7_profile_link_claims SET State=3 WHERE ReservationId=$id AND State=2;";
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        bool changed = cmd.ExecuteNonQuery() == 1;
+        tx.Commit();
+        return changed;
+    }
+
+    // Managed restore already checks the creation intent, credentials, claims
+    // and evidence. Also reject orphaned or inconsistent link identities.
+    internal static void RequireEquivalentForRestore(string currentPath, string candidatePath)
+    {
+        using var current = DatabaseBackup.OpenRaw(currentPath, SqliteOpenMode.ReadOnly);
+        using var candidate = DatabaseBackup.OpenRaw(candidatePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(current);
+        DatabaseBackup.RequireIdentity(candidate);
+        using var left = current.CreateCommand();
+        using var right = candidate.CreateCommand();
+        const string query = """
+            SELECT l.ReservationId,l.AccountRemoteId,l.ProfileRemoteId,l.GroupRemoteId,l.State,
+                CASE WHEN c.State=2 AND o.RemoteId=l.AccountRemoteId AND a.ReservationId IS NOT NULL
+                     AND (a.RemoteId IS NULL OR a.RemoteId=o.RemoteId) AND r.ReservationId IS NULL THEN 1
+                     WHEN c.State IN (2,3) AND r.RemoteId=l.AccountRemoteId AND a.ReservationId IS NULL
+                     AND o.ReservationId IS NULL AND (r.StateAtObservation=2 OR (r.StateAtObservation=3 AND c.State=3))
+                     THEN 1 ELSE 0 END
+            FROM um7_profile_link_claims l
+            LEFT JOIN um7_create_claims c ON c.ReservationId=l.ReservationId
+            LEFT JOIN um7_create_acknowledgements a ON a.ReservationId=l.ReservationId
+            LEFT JOIN um7_disabled_observations o ON o.ReservationId=l.ReservationId
+            LEFT JOIN um7_recovery_evidence r ON r.ReservationId=l.ReservationId
+            ORDER BY l.ReservationId COLLATE BINARY;
+            """;
+        left.CommandText = query;
+        right.CommandText = query;
+        using var a = left.ExecuteReader();
+        using var b = right.ExecuteReader();
+        while (true)
+        {
+            bool hasA = a.Read(), hasB = b.Read();
+            if (hasA != hasB) throw Conflict();
+            if (!hasA) return;
+            if (a.GetString(0) != b.GetString(0) || a.GetInt32(5) != 1 || b.GetInt32(5) != 1 ||
+                Parse(a, 1) != Parse(b, 1)) throw Conflict();
+        }
+    }
+
+    private static UserManager7ProfileLinkClaim Parse(SqliteDataReader reader, int offset)
+    {
+        string account = reader.GetString(offset), profile = reader.GetString(offset+1), group = reader.GetString(offset+2);
+        int state = reader.GetInt32(offset+3);
+        if (state is not (2 or 3) || !UserManager6Records.IsOpaqueRemoteId(account) ||
+            !UserManager6Records.IsOpaqueRemoteId(profile) || !UserManager6Records.IsOpaqueRemoteId(group))
+            throw new InvalidDataException("Invalid retained UM7 profile link claim.");
+        return new(account, profile, group, (UserManager7ProfileLinkClaimState)state);
+    }
+
+    private static void ValidateId(Guid id)
+    {
+        if (id == Guid.Empty) throw new ArgumentException("Reservation identity required.", nameof(id));
+    }
+
+    private static InvalidOperationException Conflict() =>
+        new("UM7 profile link claim evidence differs; reconciliation required.");
+}

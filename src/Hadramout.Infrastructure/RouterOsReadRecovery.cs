@@ -207,6 +207,15 @@ internal static class RouterOsReadRecovery
     [SupportedOSPlatform("windows")]
     internal static async Task<UserManager7ProfileLinkPreflightEvidence> ReadBoundUm7ProfileLinkPreflightAsync(
         string databasePath, Guid reservationId, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default) =>
+        (await ReadBoundUm7ProfileLinkReviewAsync(databasePath, reservationId, timeout, cancellationToken)
+            .ConfigureAwait(false)).Evidence;
+
+    // The review is bound to the retained creation scope. It is not a production
+    // authorization token and the caller must quiesce configuration.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<UserManager7ProfileLinkReview> ReadBoundUm7ProfileLinkReviewAsync(
+        string databasePath, Guid reservationId, TimeSpan? timeout = null,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -218,7 +227,7 @@ internal static class RouterOsReadRecovery
         cancellationToken.ThrowIfCancellationRequested();
         if (journal.ReadProfileLinkScope(reservationId) != scope)
             throw new InvalidOperationException("Local UM7 profile link scope changed during review.");
-        return evidence;
+        return new(scope, evidence);
     }
 
     [SupportedOSPlatform("windows")]
