@@ -10,6 +10,12 @@ internal sealed record UserManager7ProfileLinkClaim(string AccountRemoteId, stri
 
 internal sealed record UserManager7ProfileLinkAcknowledgement(string? ReturnedId);
 
+internal sealed record UserManager7AcknowledgedLinkScope(UserManager7ProfileLinkScope Creation,
+    UserManager7ProfileLinkClaim Claim, UserManager7ProfileLinkAcknowledgement Acknowledgement);
+
+internal sealed record UserManager7LinkReadbackEvidence(UserManager7AcknowledgedLinkScope Scope,
+    UserManager7Assignment? Observation);
+
 // Qualification-only durable reservation. Caller must hold the managed
 // generation and supply a fresh, pinned preflight. No remote command here.
 internal sealed class UserManager7ProfileLinkJournal(string databasePath)
@@ -150,6 +156,36 @@ internal sealed class UserManager7ProfileLinkJournal(string databasePath)
         cmd.ExecuteNonQuery();
         tx.Commit();
         return true;
+    }
+
+    // Read all retained identities and the protocol receipt in one local snapshot.
+    internal UserManager7AcknowledgedLinkScope ReadAcknowledgedLinkScope(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        var scope = UserManager7CreateClaimStore.ReadProfileLinkScope(c, tx, reservationId);
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        cmd.CommandText = """
+            SELECT l.AccountRemoteId,l.ProfileRemoteId,l.GroupRemoteId,l.State,a.RemoteId
+            FROM um7_profile_link_claims l
+            JOIN um7_profile_link_acknowledgements a ON a.ReservationId=l.ReservationId
+            WHERE l.ReservationId=$id;
+            """;
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) throw new InvalidOperationException("Retained UM7 link acknowledgement required.");
+        var claim = Parse(reader, 0);
+        string? returned = reader.IsDBNull(4) ? null : reader.GetString(4);
+        if (claim.State != UserManager7ProfileLinkClaimState.DispatchStarted ||
+            claim.AccountRemoteId != scope.RemoteId ||
+            (returned is not null && !UserManager6Records.IsOpaqueRemoteId(returned)))
+            throw new InvalidDataException("Invalid retained UM7 link scope.");
+        return new(scope, claim, new(returned));
     }
 
     // Absent row is distinct from an acknowledgement without a returned ID.
