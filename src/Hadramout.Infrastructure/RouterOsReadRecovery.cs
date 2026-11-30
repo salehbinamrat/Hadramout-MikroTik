@@ -307,6 +307,27 @@ internal static class RouterOsReadRecovery
         return audit;
     }
 
+    // Qualification-only comparison with independently supplied expected policy.
+    // No persistence or activation. The caller retains the managed generation.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<UserManager7PositiveLinkPolicyAudit> CompareBoundUm7ExpectedPolicyAsync(
+        string databasePath, Guid reservationId, UserManager7ExpectedPolicy expected,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var snapshot = UserManager7PolicyComparison.Snapshot(expected);
+        var journal = new UserManager7ProfileLinkJournal(databasePath);
+        var scope = journal.ReadPositiveLinkScope(reservationId);
+        UserManager7PolicyComparison.RequireBoundScope(snapshot, scope);
+        var audit = await AuditBoundUm7PositiveLinkPolicyAsync(databasePath, reservationId, timeout,
+            cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (audit.Scope != scope)
+            throw new InvalidOperationException("Local UM7 scope changed during expected policy comparison.");
+        UserManager7PolicyComparison.RequireMatch(snapshot, audit);
+        return audit;
+    }
+
     // Explicit recovery recording; caller holds managed generation and quiesces configuration.
     [SupportedOSPlatform("windows")]
     internal static async Task<bool> RecordBoundUm7LinkRecoveryAsync(string databasePath,
