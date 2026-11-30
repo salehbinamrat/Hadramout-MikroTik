@@ -2294,8 +2294,25 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("start-policy")]
     [InlineData("group-drift")]
     [InlineData("v6")]
-    public async Task Um7AcknowledgedLinkReadbackRequiresExactStableIdentity(string condition)
+    [InlineData("uncertain-started")]
+    [InlineData("uncertain-indeterminate")]
+    [InlineData("uncertain-empty")]
+    [InlineData("uncertain-wrong-profile")]
+    [InlineData("uncertain-multiple")]
+    [InlineData("uncertain-late")]
+    [InlineData("uncertain-profile-drift")]
+    [InlineData("uncertain-start-policy")]
+    [InlineData("uncertain-group-drift")]
+    [InlineData("uncertain-v6")]
+    public async Task Um7LinkReadbackRequiresExactStableIdentity(string condition)
     {
+        bool uncertain = condition.StartsWith("uncertain-", StringComparison.Ordinal);
+        bool indeterminate = condition == "uncertain-indeterminate";
+        if (uncertain)
+        {
+            condition = condition["uncertain-".Length..];
+            if (condition is "started" or "indeterminate") condition = "match";
+        }
         using var certificates = new Certificates();
         using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
         Guid reservation = Guid.Parse("aabbccdd-1122-3344-5566-778899aabbcc");
@@ -2368,6 +2385,14 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             using var session = await ConnectSessionAsync(server, certificates);
             var intent = new UserManager7CreateIntent(reservation, Guid.NewGuid(), Guid.NewGuid(),
                 Guid.NewGuid(), Guid.NewGuid(), "001", "day", new string('A',64), "day", "voucher");
+            if (uncertain)
+            {
+                var review = new UserManager7UncertainLinkScope(
+                    new(intent, UserManager7CreateClaimState.DispatchStarted, "*1", false),
+                    new("*1", "*2", "*3", indeterminate ? UserManager7ProfileLinkClaimState.Indeterminate :
+                        UserManager7ProfileLinkClaimState.DispatchStarted));
+                return await session.ReadUm7UncertainLinkAsync(review);
+            }
             var scope = new UserManager7AcknowledgedLinkScope(
                 new(intent, UserManager7CreateClaimState.DispatchStarted, "*1", false),
                 new("*1", "*2", "*3", UserManager7ProfileLinkClaimState.DispatchStarted),

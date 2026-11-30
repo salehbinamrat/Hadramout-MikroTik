@@ -16,6 +16,12 @@ internal sealed record UserManager7AcknowledgedLinkScope(UserManager7ProfileLink
 internal sealed record UserManager7LinkReadbackEvidence(UserManager7AcknowledgedLinkScope Scope,
     UserManager7Assignment? Observation);
 
+internal sealed record UserManager7UncertainLinkScope(UserManager7ProfileLinkScope Creation,
+    UserManager7ProfileLinkClaim Claim);
+
+internal sealed record UserManager7UncertainLinkReview(UserManager7UncertainLinkScope Scope,
+    UserManager7Assignment? Observation);
+
 // Qualification-only durable reservation. Caller must hold the managed
 // generation and supply a fresh, pinned preflight. No remote command here.
 internal sealed class UserManager7ProfileLinkJournal(string databasePath)
@@ -192,6 +198,34 @@ internal sealed class UserManager7ProfileLinkJournal(string databasePath)
             (returned is not null && !UserManager6Records.IsOpaqueRemoteId(returned)))
             throw new InvalidDataException("Invalid retained UM7 link scope.");
         return new(scope, claim, new(returned));
+    }
+
+    // An uncertain claim has no protocol receipt. Read both in one local snapshot.
+    internal UserManager7UncertainLinkScope ReadUncertainLinkScope(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        var creation = UserManager7CreateClaimStore.ReadProfileLinkScope(c, tx, reservationId);
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        cmd.CommandText = """
+            SELECT l.AccountRemoteId,l.ProfileRemoteId,l.GroupRemoteId,l.State
+            FROM um7_profile_link_claims l
+            WHERE l.ReservationId=$id
+                AND NOT EXISTS (SELECT 1 FROM um7_profile_link_acknowledgements a WHERE a.ReservationId=l.ReservationId)
+                AND NOT EXISTS (SELECT 1 FROM um7_profile_link_observations o WHERE o.ReservationId=l.ReservationId);
+            """;
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) throw new InvalidOperationException("Unacknowledged UM7 profile link claim required.");
+        var claim = Parse(reader, 0);
+        if (claim.AccountRemoteId != creation.RemoteId)
+            throw new InvalidDataException("Invalid retained UM7 uncertain link scope.");
+        return new(creation, claim);
     }
 
     // Retain only historical assignment identity. Volatile state and end-time

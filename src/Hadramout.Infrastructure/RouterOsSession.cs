@@ -422,10 +422,25 @@ internal sealed class RouterOsSession : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        var creation = scope.Creation;
+        return ReadUm7LinkIdentityAsync(scope.Creation, scope.Claim, scope.Acknowledgement.ReturnedId,
+            acknowledged: true, timeout, cancellationToken);
+    }
+
+    // No synthetic acknowledgement and no automatic retry or claim transition.
+    internal Task<UserManager7Assignment?> ReadUm7UncertainLinkAsync(
+        UserManager7UncertainLinkScope scope, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        return ReadUm7LinkIdentityAsync(scope.Creation, scope.Claim, null,
+            acknowledged: false, timeout, cancellationToken);
+    }
+
+    private Task<UserManager7Assignment?> ReadUm7LinkIdentityAsync(
+        UserManager7ProfileLinkScope creation, UserManager7ProfileLinkClaim claim,
+        string? returned, bool acknowledged, TimeSpan? timeout, CancellationToken cancellationToken)
+    {
         var intent = creation.Intent;
-        var claim = scope.Claim;
-        var returned = scope.Acknowledgement.ReturnedId;
         UserManager6Records.ValidateKey(intent.Username, nameof(intent.Username));
         UserManager6Records.ValidateKey(intent.ProfileName, nameof(intent.ProfileName));
         UserManager6Records.ValidateKey(intent.GroupName, nameof(intent.GroupName));
@@ -433,13 +448,14 @@ internal sealed class RouterOsSession : IDisposable
             intent.Username.StartsWith('*') || intent.ProfileName.StartsWith('*') ||
             creation.ClaimState is not (UserManager7CreateClaimState.DispatchStarted or UserManager7CreateClaimState.Indeterminate) ||
             (!creation.FromRecovery && creation.ClaimState != UserManager7CreateClaimState.DispatchStarted) ||
-            claim.State != UserManager7ProfileLinkClaimState.DispatchStarted ||
+            claim.State is not (UserManager7ProfileLinkClaimState.DispatchStarted or UserManager7ProfileLinkClaimState.Indeterminate) ||
+            (acknowledged && claim.State != UserManager7ProfileLinkClaimState.DispatchStarted) ||
             claim.AccountRemoteId != creation.RemoteId ||
             !UserManager6Records.IsOpaqueRemoteId(claim.AccountRemoteId) ||
             !UserManager6Records.IsOpaqueRemoteId(claim.ProfileRemoteId) ||
             !UserManager6Records.IsOpaqueRemoteId(claim.GroupRemoteId) ||
             (returned is not null && !UserManager6Records.IsOpaqueRemoteId(returned)))
-            throw new ArgumentException("Valid acknowledged UM7 link scope required.", nameof(scope));
+            throw new ArgumentException("Valid UM7 link review scope required.", nameof(creation));
         return WithReadSessionAsync<UserManager7Assignment?>(async (stream, token) =>
         {
             await RequireUserManager7FamilyAsync(stream, token).ConfigureAwait(false);
@@ -462,7 +478,7 @@ internal sealed class RouterOsSession : IDisposable
                 await ReadUm7GroupCoreAsync(stream, intent.GroupName, token).ConfigureAwait(false) != group ||
                 await ReadUm7DisabledIdentityOnV7Async(stream, intent.ReservationId, intent.Username,
                     intent.GroupName, claim.AccountRemoteId, token).ConfigureAwait(false) != account)
-                throw new InvalidDataException("UM7 acknowledged link scope changed during read.");
+                throw new InvalidDataException("UM7 link scope changed during read.");
             var second = RequireExactUm7Link(await ReadUm7AssignmentsCoreAsync(stream, intent.Username, token)
                 .ConfigureAwait(false), intent.Username, intent.ProfileName, returned);
             if (first != second) throw new InvalidDataException("UM7 assignment changed during read.");
