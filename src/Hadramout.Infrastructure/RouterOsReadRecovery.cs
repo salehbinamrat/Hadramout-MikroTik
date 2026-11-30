@@ -269,6 +269,17 @@ internal static class RouterOsReadRecovery
         return new(scope, observation);
     }
 
+    // Explicit recovery recording; caller holds managed generation and quiesces configuration.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<bool> RecordBoundUm7LinkRecoveryAsync(string databasePath,
+        Guid reservationId, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        var review = await ReadBoundUm7UncertainLinkAsync(databasePath, reservationId, timeout,
+            cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new UserManager7ProfileLinkJournal(databasePath).TryRecordLinkRecovery(review);
+    }
+
     // Explicit qualification-only read then record. Caller retains managed generation.
     [SupportedOSPlatform("windows")]
     internal static async Task<bool> RecordBoundUm7LinkObservationAsync(string databasePath,
