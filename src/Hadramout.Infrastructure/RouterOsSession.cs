@@ -436,6 +436,27 @@ internal sealed class RouterOsSession : IDisposable
             acknowledged: false, timeout, cancellationToken);
     }
 
+    // Revalidate the exact retained assignment, not just its username/profile.
+    // Neither a historical row nor a fresh read grants activation authority.
+    internal async Task<UserManager7Assignment> AuditUm7PositiveLinkAsync(
+        UserManager7PositiveLinkScope scope, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        if (!UserManager6Records.IsOpaqueRemoteId(scope.AssignmentRemoteId) ||
+            (scope.Acknowledgement is null) == (scope.Recovery is null) ||
+            (scope.Acknowledgement?.ReturnedId is string returned && returned != scope.AssignmentRemoteId) ||
+            (scope.Recovery is { } r && (r.RemoteId != scope.AssignmentRemoteId ||
+                r.StateAtObservation is not (UserManager7ProfileLinkClaimState.DispatchStarted or UserManager7ProfileLinkClaimState.Indeterminate) ||
+                (r.StateAtObservation == UserManager7ProfileLinkClaimState.Indeterminate &&
+                    scope.Claim.State != UserManager7ProfileLinkClaimState.Indeterminate))))
+            throw new ArgumentException("Valid positive UM7 link provenance required.", nameof(scope));
+        var observation = await ReadUm7LinkIdentityAsync(scope.Creation, scope.Claim, scope.AssignmentRemoteId,
+            acknowledged: scope.Acknowledgement is not null, timeout, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return observation ?? throw new InvalidDataException("Retained UM7 assignment is not visible.");
+    }
+
     private Task<UserManager7Assignment?> ReadUm7LinkIdentityAsync(
         UserManager7ProfileLinkScope creation, UserManager7ProfileLinkClaim claim,
         string? returned, bool acknowledged, TimeSpan? timeout, CancellationToken cancellationToken)

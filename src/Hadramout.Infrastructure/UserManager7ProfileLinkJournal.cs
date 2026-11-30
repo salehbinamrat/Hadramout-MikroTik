@@ -24,6 +24,14 @@ internal sealed record UserManager7UncertainLinkReview(UserManager7UncertainLink
 
 internal sealed record UserManager7StoredLinkRecovery(UserManager7ProfileLinkClaimState StateAtObservation, string RemoteId);
 
+// A historical identity is not activation or print authorization.
+internal sealed record UserManager7PositiveLinkScope(UserManager7ProfileLinkScope Creation,
+    UserManager7ProfileLinkClaim Claim, string AssignmentRemoteId,
+    UserManager7ProfileLinkAcknowledgement? Acknowledgement, UserManager7StoredLinkRecovery? Recovery);
+
+internal sealed record UserManager7PositiveLinkAudit(UserManager7PositiveLinkScope Scope,
+    UserManager7Assignment Observation);
+
 // Qualification-only durable reservation. Caller must hold the managed
 // generation and supply a fresh, pinned preflight. No remote command here.
 internal sealed class UserManager7ProfileLinkJournal(string databasePath)
@@ -336,6 +344,51 @@ internal sealed class UserManager7ProfileLinkJournal(string databasePath)
                 ParseRecovery(a, 1, a.GetInt32(3)) != ParseRecovery(b, 1, b.GetInt32(3)))
                 throw Conflict();
         }
+    }
+
+    // Require a positive link observation, not just a dispatch claim or receipt.
+    // All creation/link identities and evidence provenance share one snapshot.
+    internal UserManager7PositiveLinkScope ReadPositiveLinkScope(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        var creation = UserManager7CreateClaimStore.ReadProfileLinkScope(c, tx, reservationId);
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        cmd.CommandText = """
+            SELECT l.AccountRemoteId,l.ProfileRemoteId,l.GroupRemoteId,l.State,
+                a.ReservationId,a.RemoteId,o.RemoteId,r.StateAtObservation,r.RemoteId
+            FROM um7_profile_link_claims l
+            LEFT JOIN um7_profile_link_acknowledgements a ON a.ReservationId=l.ReservationId
+            LEFT JOIN um7_profile_link_observations o ON o.ReservationId=l.ReservationId
+            LEFT JOIN um7_profile_link_recovery r ON r.ReservationId=l.ReservationId
+            WHERE l.ReservationId=$id;
+            """;
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) throw new InvalidOperationException("Positive UM7 link evidence required.");
+        var claim = Parse(reader, 0);
+        if (claim.AccountRemoteId != creation.RemoteId) throw Conflict();
+        bool receipt = !reader.IsDBNull(4), observed = !reader.IsDBNull(6), recovered = !reader.IsDBNull(8);
+        if (receipt && observed && !recovered && reader.IsDBNull(7) &&
+            claim.State == UserManager7ProfileLinkClaimState.DispatchStarted)
+        {
+            string? returned = reader.IsDBNull(5) ? null : reader.GetString(5);
+            string id = reader.GetString(6);
+            if (!UserManager6Records.IsOpaqueRemoteId(id) || (returned is not null && returned != id))
+                throw Conflict();
+            return new(creation, claim, id, new(returned), null);
+        }
+        if (!receipt && reader.IsDBNull(5) && !observed && recovered && !reader.IsDBNull(7))
+        {
+            var evidence = ParseRecovery(reader, 7, (int)claim.State);
+            return new(creation, claim, evidence.RemoteId, null, evidence);
+        }
+        throw new InvalidOperationException("Unambiguous positive UM7 link evidence required.");
     }
 
     // Retain only historical assignment identity. Volatile state and end-time

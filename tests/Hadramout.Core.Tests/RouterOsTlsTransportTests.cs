@@ -2304,8 +2304,22 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("uncertain-start-policy")]
     [InlineData("uncertain-group-drift")]
     [InlineData("uncertain-v6")]
+    [InlineData("audit-match")]
+    [InlineData("audit-recovered-match")]
+    [InlineData("audit-empty")]
+    [InlineData("audit-wrong-id")]
+    [InlineData("audit-recovered-wrong-id")]
+    [InlineData("audit-multiple")]
+    [InlineData("audit-late")]
+    [InlineData("audit-profile-drift")]
+    [InlineData("audit-start-policy")]
+    [InlineData("audit-group-drift")]
+    [InlineData("audit-v6")]
     public async Task Um7LinkReadbackRequiresExactStableIdentity(string condition)
     {
+        bool audit = condition.StartsWith("audit-", StringComparison.Ordinal);
+        bool recovered = condition.StartsWith("audit-recovered-", StringComparison.Ordinal);
+        if (audit) condition = condition[(recovered ? "audit-recovered-".Length : "audit-".Length)..];
         bool uncertain = condition.StartsWith("uncertain-", StringComparison.Ordinal);
         bool indeterminate = condition == "uncertain-indeterminate";
         if (uncertain)
@@ -2385,6 +2399,16 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             using var session = await ConnectSessionAsync(server, certificates);
             var intent = new UserManager7CreateIntent(reservation, Guid.NewGuid(), Guid.NewGuid(),
                 Guid.NewGuid(), Guid.NewGuid(), "001", "day", new string('A',64), "day", "voucher");
+            if (audit)
+            {
+                var claim = new UserManager7ProfileLinkClaim("*1", "*2", "*3",
+                    recovered ? UserManager7ProfileLinkClaimState.Indeterminate : UserManager7ProfileLinkClaimState.DispatchStarted);
+                var positive = new UserManager7PositiveLinkScope(
+                    new(intent, UserManager7CreateClaimState.DispatchStarted, "*1", false),
+                    claim, "*4", recovered ? null : new UserManager7ProfileLinkAcknowledgement(null),
+                    recovered ? new UserManager7StoredLinkRecovery(claim.State, "*4") : null);
+                return await session.AuditUm7PositiveLinkAsync(positive);
+            }
             if (uncertain)
             {
                 var review = new UserManager7UncertainLinkScope(
@@ -2402,7 +2426,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         try
         {
             if (condition == "v6") await Assert.ThrowsAsync<NotSupportedException>(Read);
-            else if (condition == "empty") Assert.Null(await Read());
+            else if (condition == "empty" && !audit) Assert.Null(await Read());
             else if (condition is "match" or "bare")
             {
                 var row = await Read();
