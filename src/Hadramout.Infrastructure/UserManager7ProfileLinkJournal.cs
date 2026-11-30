@@ -167,6 +167,12 @@ internal sealed class UserManager7ProfileLinkJournal(string databasePath)
         using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
         DatabaseBackup.RequireIdentity(c);
         using var tx = c.BeginTransaction(deferred: true);
+        return ReadAcknowledgedLinkScope(c, tx, reservationId);
+    }
+
+    private static UserManager7AcknowledgedLinkScope ReadAcknowledgedLinkScope(
+        SqliteConnection c, SqliteTransaction tx, Guid reservationId)
+    {
         var scope = UserManager7CreateClaimStore.ReadProfileLinkScope(c, tx, reservationId);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
@@ -186,6 +192,96 @@ internal sealed class UserManager7ProfileLinkJournal(string databasePath)
             (returned is not null && !UserManager6Records.IsOpaqueRemoteId(returned)))
             throw new InvalidDataException("Invalid retained UM7 link scope.");
         return new(scope, claim, new(returned));
+    }
+
+    // Retain only historical assignment identity. Volatile state and end-time
+    // are not authorization, and cannot establish present readiness.
+    internal bool TryRecordLinkObservation(UserManager7LinkReadbackEvidence evidence)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        var scope = evidence.Scope;
+        var intent = scope.Creation.Intent;
+        ValidateId(intent.ReservationId);
+        var row = evidence.Observation;
+        if (row is null) return false;
+        if (row.Username != intent.Username || row.ProfileName != intent.ProfileName ||
+            !UserManager6Records.IsOpaqueRemoteId(row.RemoteId) ||
+            (scope.Acknowledgement.ReturnedId is string returned && returned != row.RemoteId))
+            throw new ArgumentException("Matching UM7 link observation required.", nameof(evidence));
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        if (ReadAcknowledgedLinkScope(c, tx, intent.ReservationId) != scope)
+            throw Conflict();
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$id", intent.ReservationId);
+        cmd.CommandText = "SELECT RemoteId FROM um7_profile_link_observations WHERE ReservationId=$id;";
+        if (cmd.ExecuteScalar() is string existing)
+        {
+            if (existing != row.RemoteId) throw Conflict();
+            return false;
+        }
+        cmd.CommandText = "INSERT INTO um7_profile_link_observations(ReservationId,RemoteId) VALUES($id,$remote);";
+        cmd.Parameters.AddWithValue("$remote", row.RemoteId);
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+        return true;
+    }
+
+    internal string? ReadLinkObservationId(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var cmd = c.CreateCommand();
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        cmd.CommandText = """
+            SELECT o.RemoteId, CASE WHEN a.ReservationId IS NOT NULL AND l.State=2
+                AND (a.RemoteId IS NULL OR a.RemoteId=o.RemoteId) THEN 1 ELSE 0 END
+            FROM um7_profile_link_observations o
+            LEFT JOIN um7_profile_link_acknowledgements a ON a.ReservationId=o.ReservationId
+            LEFT JOIN um7_profile_link_claims l ON l.ReservationId=o.ReservationId
+            WHERE o.ReservationId=$id;
+            """;
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        string id = reader.GetString(0);
+        if (reader.GetInt32(1) != 1 || !UserManager6Records.IsOpaqueRemoteId(id))
+            throw new InvalidDataException("Invalid retained UM7 link observation.");
+        return id;
+    }
+
+    internal static void RequireEquivalentLinkObservationsForRestore(string currentPath, string candidatePath)
+    {
+        using var current = DatabaseBackup.OpenRaw(currentPath, SqliteOpenMode.ReadOnly);
+        using var candidate = DatabaseBackup.OpenRaw(candidatePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(current);
+        DatabaseBackup.RequireIdentity(candidate);
+        using var left = current.CreateCommand();
+        using var right = candidate.CreateCommand();
+        const string query = """
+            SELECT o.ReservationId,o.RemoteId, CASE WHEN a.ReservationId IS NOT NULL AND l.State=2
+                AND (a.RemoteId IS NULL OR a.RemoteId=o.RemoteId) THEN 1 ELSE 0 END
+            FROM um7_profile_link_observations o
+            LEFT JOIN um7_profile_link_acknowledgements a ON a.ReservationId=o.ReservationId
+            LEFT JOIN um7_profile_link_claims l ON l.ReservationId=o.ReservationId
+            ORDER BY o.ReservationId COLLATE BINARY;
+            """;
+        left.CommandText = query;
+        right.CommandText = query;
+        using var a = left.ExecuteReader();
+        using var b = right.ExecuteReader();
+        while (true)
+        {
+            bool hasA = a.Read(), hasB = b.Read();
+            if (hasA != hasB) throw Conflict();
+            if (!hasA) return;
+            if (a.GetString(0) != b.GetString(0) || a.GetInt32(2) != 1 || b.GetInt32(2) != 1 ||
+                !UserManager6Records.IsOpaqueRemoteId(a.GetString(1)) || a.GetString(1) != b.GetString(1))
+                throw Conflict();
+        }
     }
 
     // Absent row is distinct from an acknowledgement without a returned ID.
