@@ -475,13 +475,9 @@ internal sealed class RouterOsSession : IDisposable
         TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
         ValidateUm7PositiveLinkScope(scope);
-        ArgumentNullException.ThrowIfNull(expected);
+        UserManager7ExpectedGroupPolicyStore.Validate(expected);
         if (expected.RemoteId != scope.Claim.GroupRemoteId ||
-            expected.Name != scope.Creation.Intent.GroupName ||
-            string.IsNullOrEmpty(expected.OuterAuthsRaw) ||
-            !ValidRawGroupField(expected.OuterAuthsRaw, 512) ||
-            !ValidRawGroupField(expected.InnerAuthsRaw, 512) ||
-            !ValidRawGroupField(expected.AttributesRaw, 4096))
+            expected.Name != scope.Creation.Intent.GroupName)
             throw new ArgumentException("Valid scope-bound explicit UM7 group policy required.", nameof(expected));
         UserManager7GroupPolicy? first = null;
         async Task InspectGroup(Stream stream, CancellationToken token)
@@ -500,10 +496,6 @@ internal sealed class RouterOsSession : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         return new(audit, first ?? throw new InvalidDataException("Missing UM7 group policy observation."));
     }
-
-    private static bool ValidRawGroupField(string? value, int maxBytes) =>
-        value is not null && !value.Any(char.IsControl) &&
-        System.Text.Encoding.UTF8.GetByteCount(value) <= maxBytes;
 
     private async Task<UserManager7PositiveLinkPolicyAudit> AuditUm7PositiveLinkPolicyCoreAsync(
         UserManager7PositiveLinkScope scope, Func<Stream, CancellationToken, Task>? inspectGroup,
