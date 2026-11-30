@@ -2704,8 +2704,9 @@ public sealed class DatabaseDurabilityTests
 
     private static UserManager7ExpectedPolicy ExpectedUm7Policy(string path)
     {
-        Guid id = SeedUm7LinkScope(path, false);
-        var intent = new UserManager7CreateClaimStore(path).ReadProfileLinkScope(id).Intent;
+        // Registration needs only the local plan and enrolled target, not DPAPI or a link claim.
+        Guid id = SeedUm7SecretIntent(path);
+        var intent = new UserManager7CreateIntentStore(path).Read(id)!;
         return new(intent.PlanId, intent.BackendId, intent.RouterId, intent.PlanName,
             intent.LeafSha256, intent.GroupName, "*3",
             new(new("*2", intent.ProfileName, "1d", "first-auth", "1"),
@@ -2714,7 +2715,6 @@ public sealed class DatabaseDurabilityTests
     }
 
     [Fact]
-    [SupportedOSPlatform("windows")]
     public void Um7ExpectedPolicyRegistrationIsImmutableAndRestoreCannotLoseIt()
     {
         using var file = new TestFile();
@@ -2753,7 +2753,6 @@ public sealed class DatabaseDurabilityTests
     [InlineData("router")]
     [InlineData("name")]
     [InlineData("pin")]
-    [SupportedOSPlatform("windows")]
     public void Um7ExpectedPolicyRegistrationRejectsWrongLocalScope(string field)
     {
         using var file = new TestFile();
@@ -2772,7 +2771,6 @@ public sealed class DatabaseDurabilityTests
     }
 
     [Fact]
-    [SupportedOSPlatform("windows")]
     public void Um7ExpectedPolicyMigrationDoesNotAutoEnrollAndStalePlanIsRejected()
     {
         using var file = new TestFile();
@@ -2790,7 +2788,6 @@ public sealed class DatabaseDurabilityTests
     }
 
     [Fact]
-    [SupportedOSPlatform("windows")]
     public void Um7ExpectedPolicyConcurrentRegistrationHasOneWinner()
     {
         using var file = new TestFile();
@@ -2802,6 +2799,19 @@ public sealed class DatabaseDurabilityTests
         Assert.NotEqual(first, second);
         Assert.True(UserManager7ExpectedPolicyStore.Same(expected,
             new UserManager7ExpectedPolicyStore(file.Path).Read(expected.PlanId)!));
+    }
+
+    [Fact]
+    public void Um7ExpectedPolicyRegistrationDoesNotRequireCreationOrLinkClaims()
+    {
+        using var file = new TestFile();
+        var expected = ExpectedUm7Policy(file.Path);
+        Assert.True(new UserManager7ExpectedPolicyStore(file.Path).Register(expected));
+        using var c = DatabaseStore.OpenExisting(file.Path);
+        Assert.Equal(0L, Scalar(c, "SELECT COUNT(*) FROM um7_voucher_secrets;"));
+        Assert.Equal(0L, Scalar(c, "SELECT COUNT(*) FROM um7_create_claims;"));
+        Assert.Equal(0L, Scalar(c, "SELECT COUNT(*) FROM um7_profile_link_claims;"));
+        Assert.Equal(1L, Scalar(c, "SELECT COUNT(*) FROM um7_expected_policies;"));
     }
 
     private static Guid SeedUm7SecretIntent(string path)
