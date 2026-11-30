@@ -349,6 +349,33 @@ internal static class RouterOsReadRecovery
         return audit;
     }
 
+    // Caller holds managed generation and quiesces router configuration.
+    // Group values are independently supplied; no group enrollment or write.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<UserManager7GroupPolicyAudit> CompareRegisteredUm7GroupPolicyAsync(
+        string databasePath, Guid reservationId, UserManager7GroupPolicy expectedGroup,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var journal = new UserManager7ProfileLinkJournal(databasePath);
+        var scope = journal.ReadPositiveLinkScope(reservationId);
+        var intent = scope.Creation.Intent;
+        var store = new UserManager7ExpectedPolicyStore(databasePath);
+        var expected = store.Read(intent.PlanId)
+            ?? throw new InvalidOperationException("Registered UM7 expected policy required.");
+        UserManager7PolicyComparison.RequireBoundScope(expected, scope);
+        var audit = await ReadBoundAsync(databasePath, intent.RouterId, timeout,
+            (session, token) => session.AuditUm7GroupPolicyAsync(scope, expectedGroup, timeout, token),
+            cancellationToken, requiredPin: intent.LeafSha256).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var retained = store.Read(intent.PlanId);
+        if (journal.ReadPositiveLinkScope(reservationId) != scope || audit.LinkAudit.Scope != scope ||
+            retained is null || !UserManager7ExpectedPolicyStore.Same(expected, retained))
+            throw new InvalidOperationException("Local UM7 policy scope changed during group audit.");
+        UserManager7PolicyComparison.RequireMatch(expected, audit.LinkAudit);
+        return audit;
+    }
+
     // Explicit recovery recording; caller holds managed generation and quiesces configuration.
     [SupportedOSPlatform("windows")]
     internal static async Task<bool> RecordBoundUm7LinkRecoveryAsync(string databasePath,

@@ -98,6 +98,14 @@ internal sealed record UserManager7TotalUsageSample(string RemoteId, string User
     UserManager6Usage Usage, string? ActiveSessionsRaw, string? ActualProfileRaw);
 
 internal sealed record UserManager7GroupIdentity(string RemoteId, string Name);
+
+// Raw group configuration only; never a decision about effective RADIUS rights.
+internal sealed record UserManager7GroupPolicy(string RemoteId, string Name,
+    string OuterAuthsRaw, string InnerAuthsRaw, string AttributesRaw);
+
+internal sealed record UserManager7GroupPolicyAudit(UserManager7PositiveLinkPolicyAudit LinkAudit,
+    UserManager7GroupPolicy Group);
+
 internal enum UserManager7CreatePreflightState
 {
     ServiceDisabled, PolicyUnknown, ProfilesNotUsed, UsernameAlreadyVisible,
@@ -194,6 +202,19 @@ internal static class UserManager7Records
 
     internal static UserManager7GroupIdentity ParseGroupIdentity(byte[][] words, string name) =>
         new(RemoteId(words), ExactKey(words, "name", name));
+
+    internal static UserManager7GroupPolicy ParseGroupPolicy(byte[][] words, string name)
+    {
+        string id = RemoteId(words);
+        string exactName = ExactKey(words, "name", name);
+        string outer = UserManager6Records.ReadText(words, "outer-auths", 512)
+            ?? throw new InvalidDataException("Missing UM7 outer authentication policy.");
+        string inner = UserManager6Records.ReadText(words, "inner-auths", 512)
+            ?? throw new InvalidDataException("Missing UM7 inner authentication policy.");
+        string attributes = UserManager6Records.ReadText(words, "attributes", 4096)
+            ?? throw new InvalidDataException("Missing UM7 group attributes.");
+        return new(id, exactName, outer, inner, attributes);
+    }
 
     internal static UserManager7Profile ParseProfile(byte[][] words, string name) =>
         new(RemoteId(words), ExactKey(words, "name", name),
