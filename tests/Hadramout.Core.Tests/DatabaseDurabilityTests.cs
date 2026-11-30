@@ -2652,6 +2652,56 @@ public sealed class DatabaseDurabilityTests
         Assert.Null(journal.ReadLinkRecovery(id));
     }
 
+    [Theory]
+    [InlineData("bare")]
+    [InlineData("receipt")]
+    [InlineData("recovered-started")]
+    [InlineData("recovered-indeterminate")]
+    [SupportedOSPlatform("windows")]
+    public void Um7PositiveLinkScopeRequiresAndPreservesExactEvidence(string mode)
+    {
+        using var file = new TestFile();
+        bool recovered = mode.StartsWith("recovered-", StringComparison.Ordinal);
+        Guid id = SeedUm7LinkScope(file.Path, recovered);
+        var journal = new UserManager7ProfileLinkJournal(file.Path);
+        var creation = new UserManager7CreateClaimStore(file.Path).ReadProfileLinkScope(id);
+        Assert.Throws<InvalidOperationException>(() => journal.ReadPositiveLinkScope(id));
+        Assert.True(journal.TryClaimForQualification(ClearUm7LinkReview(creation)));
+        Assert.Throws<InvalidOperationException>(() => journal.ReadPositiveLinkScope(id));
+        var row = new UserManager7Assignment("*4", creation.Intent.Username, creation.Intent.ProfileName, null, null);
+        if (recovered)
+        {
+            if (mode == "recovered-indeterminate") Assert.True(journal.TryMarkIndeterminate(id));
+            var uncertain = journal.ReadUncertainLinkScope(id);
+            Assert.False(journal.TryRecordLinkRecovery(new(uncertain, null)));
+            Assert.Throws<InvalidOperationException>(() => journal.ReadPositiveLinkScope(id));
+            Assert.True(journal.TryRecordLinkRecovery(new(uncertain, row)));
+            Assert.Equal(new UserManager7PositiveLinkScope(creation, uncertain.Claim, "*4", null,
+                new(uncertain.Claim.State, "*4")), journal.ReadPositiveLinkScope(id));
+            if (mode == "recovered-started")
+            {
+                Assert.True(journal.TryMarkIndeterminate(id));
+                var updated = journal.ReadPositiveLinkScope(id);
+                Assert.Equal(UserManager7ProfileLinkClaimState.Indeterminate, updated.Claim.State);
+                Assert.Equal(UserManager7ProfileLinkClaimState.DispatchStarted, updated.Recovery!.StateAtObservation);
+            }
+        }
+        else
+        {
+            var claim = journal.Read(id)!;
+            string? returned = mode == "bare" ? null : "*4";
+            Assert.True(journal.TryRecordAcknowledgement(creation, claim,
+                new(UserManager7ProfileLinkWireOutcome.Acknowledged, returned)));
+            Assert.Throws<InvalidOperationException>(() => journal.ReadPositiveLinkScope(id));
+            Assert.True(journal.TryRecordLinkObservation(new(journal.ReadAcknowledgedLinkScope(id), row)));
+            Assert.Equal(new UserManager7PositiveLinkScope(creation, claim, "*4", new(returned), null),
+                journal.ReadPositiveLinkScope(id));
+        }
+        using var c = DatabaseStore.OpenExisting(file.Path);
+        Execute(c, "UPDATE voucher_reservations SET Username='changed';");
+        Assert.Throws<InvalidOperationException>(() => journal.ReadPositiveLinkScope(id));
+    }
+
     private static Guid SeedUm7SecretIntent(string path)
     {
         Guid id = SeedReservation(path, BackendKind.UserManager7);
