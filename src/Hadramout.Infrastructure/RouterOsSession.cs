@@ -463,9 +463,48 @@ internal sealed class RouterOsSession : IDisposable
     }
 
     // Raw policy observations only. No effective allowance or authorization inference.
-    internal async Task<UserManager7PositiveLinkPolicyAudit> AuditUm7PositiveLinkPolicyAsync(
+    internal Task<UserManager7PositiveLinkPolicyAudit> AuditUm7PositiveLinkPolicyAsync(
         UserManager7PositiveLinkScope scope, TimeSpan? timeout = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        AuditUm7PositiveLinkPolicyCoreAsync(scope, null, timeout, cancellationToken);
+
+    // The caller supplies independently reviewed raw group policy, not a live
+    // observation promoted to expected policy. No authorization is inferred.
+    internal async Task<UserManager7GroupPolicyAudit> AuditUm7GroupPolicyAsync(
+        UserManager7PositiveLinkScope scope, UserManager7GroupPolicy expected,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        ValidateUm7PositiveLinkScope(scope);
+        ArgumentNullException.ThrowIfNull(expected);
+        if (expected.RemoteId != scope.Claim.GroupRemoteId ||
+            expected.Name != scope.Creation.Intent.GroupName ||
+            string.IsNullOrEmpty(expected.OuterAuthsRaw) || expected.OuterAuthsRaw.Length > 512 ||
+            expected.InnerAuthsRaw is null || expected.InnerAuthsRaw.Length > 512 ||
+            expected.AttributesRaw is null || expected.AttributesRaw.Length > 4096 ||
+            expected.OuterAuthsRaw.Contains('\0') || expected.InnerAuthsRaw.Contains('\0') ||
+            expected.AttributesRaw.Contains('\0'))
+            throw new ArgumentException("Valid scope-bound explicit UM7 group policy required.", nameof(expected));
+        UserManager7GroupPolicy? first = null;
+        async Task InspectGroup(Stream stream, CancellationToken token)
+        {
+            var rows = await ReadCommandAsync(stream,
+                ["/user-manager/user/group/print"u8.ToArray(),
+                    "=.proplist=.id,name,outer-auths,inner-auths,attributes"u8.ToArray(),
+                    UserManager6Records.Query("name", expected.Name)],
+                words => UserManager7Records.ParseGroupPolicy(words, expected.Name), 1, token).ConfigureAwait(false);
+            if (rows.Count != 1 || rows[0] != expected || (first is not null && rows[0] != first))
+                throw new InvalidDataException("UM7 group policy differs from expected raw policy.");
+            first = rows[0];
+        }
+        var audit = await AuditUm7PositiveLinkPolicyCoreAsync(scope, InspectGroup, timeout,
+            cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new(audit, first ?? throw new InvalidDataException("Missing UM7 group policy observation."));
+    }
+
+    private async Task<UserManager7PositiveLinkPolicyAudit> AuditUm7PositiveLinkPolicyCoreAsync(
+        UserManager7PositiveLinkScope scope, Func<Stream, CancellationToken, Task>? inspectGroup,
+        TimeSpan? timeout, CancellationToken cancellationToken)
     {
         ValidateUm7PositiveLinkScope(scope);
         UserManager7LinkedPolicy? first = null;
@@ -483,6 +522,8 @@ internal sealed class RouterOsSession : IDisposable
                     throw new InvalidDataException("Missing or ambiguous UM7 limitation identity.");
                 limitations.Add(limitation);
             }
+            if (inspectGroup is not null)
+                await inspectGroup(stream, token).ConfigureAwait(false);
             var sample = new UserManager7LinkedPolicy(profile,
                 links.OrderBy(x => x.RemoteId, StringComparer.Ordinal).ToArray(), limitations.AsReadOnly());
             if (first is null) first = sample;
