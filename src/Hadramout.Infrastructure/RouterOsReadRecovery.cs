@@ -328,6 +328,27 @@ internal static class RouterOsReadRecovery
         return audit;
     }
 
+    // Read only the independently registered baseline; never auto-enroll live values.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<UserManager7PositiveLinkPolicyAudit> CompareRegisteredUm7ExpectedPolicyAsync(
+        string databasePath, Guid reservationId, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var journal = new UserManager7ProfileLinkJournal(databasePath);
+        var scope = journal.ReadPositiveLinkScope(reservationId);
+        var store = new UserManager7ExpectedPolicyStore(databasePath);
+        var expected = store.Read(scope.Creation.Intent.PlanId)
+            ?? throw new InvalidOperationException("Registered UM7 expected policy required.");
+        var audit = await CompareBoundUm7ExpectedPolicyAsync(databasePath, reservationId, expected,
+            timeout, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var retained = store.Read(expected.PlanId);
+        if (audit.Scope != scope || retained is null || !UserManager7ExpectedPolicyStore.Same(expected, retained))
+            throw new InvalidOperationException("Registered UM7 policy scope changed during audit.");
+        return audit;
+    }
+
     // Explicit recovery recording; caller holds managed generation and quiesces configuration.
     [SupportedOSPlatform("windows")]
     internal static async Task<bool> RecordBoundUm7LinkRecoveryAsync(string databasePath,

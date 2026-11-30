@@ -2449,7 +2449,7 @@ public sealed class DatabaseDurabilityTests
             RecreateLegacyFixture(c, 19);
         }
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(21L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(22L, Scalar(c, "PRAGMA user_version;"));
         Assert.Equal(new UserManager7AcknowledgedLinkScope(creation, claim, new("*4")), journal.ReadAcknowledgedLinkScope(id));
         Assert.Null(journal.ReadLinkObservationId(id));
     }
@@ -2647,7 +2647,7 @@ public sealed class DatabaseDurabilityTests
             RecreateLegacyFixture(c, 20);
         }
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(21L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(22L, Scalar(c, "PRAGMA user_version;"));
         Assert.Equal(scope, journal.ReadUncertainLinkScope(id));
         Assert.Null(journal.ReadLinkRecovery(id));
     }
@@ -2702,6 +2702,118 @@ public sealed class DatabaseDurabilityTests
         Assert.Throws<InvalidOperationException>(() => journal.ReadPositiveLinkScope(id));
     }
 
+    private static UserManager7ExpectedPolicy ExpectedUm7Policy(string path)
+    {
+        // Registration needs only the local plan and enrolled target, not DPAPI or a link claim.
+        Guid id = SeedUm7SecretIntent(path);
+        var intent = new UserManager7CreateIntentStore(path).Read(id)!;
+        return new(intent.PlanId, intent.BackendId, intent.RouterId, intent.PlanName,
+            intent.LeafSha256, intent.GroupName, "*3",
+            new(new("*2", intent.ProfileName, "1d", "first-auth", "1"),
+                [new("*5", intent.ProfileName, "base", null, null, null)],
+                [new("*7", "base", "0", null, "100", "1h", "1000", "2000", null, null)]));
+    }
+
+    [Fact]
+    public void Um7ExpectedPolicyRegistrationIsImmutableAndRestoreCannotLoseIt()
+    {
+        using var file = new TestFile();
+        using var before = new TestFile();
+        using var same = new TestFile();
+        var expected = ExpectedUm7Policy(file.Path);
+        var store = new UserManager7ExpectedPolicyStore(file.Path);
+        Assert.Null(store.Read(expected.PlanId));
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        using (var copy = before.OpenRaw()) c.BackupDatabase(copy);
+        Assert.True(store.Register(expected));
+        Assert.False(store.Register(expected));
+        var retained = new UserManager7ExpectedPolicyStore(file.Path).Read(expected.PlanId);
+        Assert.NotNull(retained);
+        Assert.True(UserManager7ExpectedPolicyStore.Same(expected, retained));
+        Assert.Equal("0", retained.Policy.Limitations[0].DownloadLimitRaw);
+        Assert.Null(retained.Policy.Limitations[0].UploadLimitRaw);
+        Assert.Throws<InvalidOperationException>(() => store.Register(expected with
+            { Policy = expected.Policy with { Profile = expected.Policy.Profile with { ValidityRaw = "2d" } } }));
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        {
+            Assert.Throws<SqliteException>(() => Execute(c, "UPDATE um7_expected_policies SET PolicyJson='{}';"));
+            Assert.Throws<SqliteException>(() => Execute(c, "DELETE FROM um7_expected_policies;"));
+            Assert.Throws<SqliteException>(() => Execute(c, "INSERT OR REPLACE INTO um7_expected_policies SELECT * FROM um7_expected_policies;"));
+            using var copy = same.OpenRaw();
+            c.BackupDatabase(copy);
+        }
+        UserManager7ExpectedPolicyStore.RequireEquivalentForRestore(file.Path, same.Path);
+        Assert.Throws<InvalidOperationException>(() => UserManager7ExpectedPolicyStore.RequireEquivalentForRestore(file.Path, before.Path));
+        Assert.Throws<InvalidOperationException>(() => UserManager7ExpectedPolicyStore.RequireEquivalentForRestore(before.Path, file.Path));
+    }
+
+    [Theory]
+    [InlineData("plan")]
+    [InlineData("backend")]
+    [InlineData("router")]
+    [InlineData("name")]
+    [InlineData("pin")]
+    public void Um7ExpectedPolicyRegistrationRejectsWrongLocalScope(string field)
+    {
+        using var file = new TestFile();
+        var expected = ExpectedUm7Policy(file.Path);
+        var store = new UserManager7ExpectedPolicyStore(file.Path);
+        var wrong = field switch
+        {
+            "plan" => expected with { PlanId = Guid.NewGuid() },
+            "backend" => expected with { BackendId = Guid.NewGuid() },
+            "router" => expected with { RouterId = Guid.NewGuid() },
+            "name" => expected with { PlanName = "other" },
+            _ => expected with { LeafSha256 = new string('B', 64) }
+        };
+        Assert.Throws<SqliteException>(() => store.Register(wrong));
+        Assert.Null(store.Read(expected.PlanId));
+    }
+
+    [Fact]
+    public void Um7ExpectedPolicyMigrationDoesNotAutoEnrollAndStalePlanIsRejected()
+    {
+        using var file = new TestFile();
+        var expected = ExpectedUm7Policy(file.Path);
+        using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 21);
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+            Assert.Equal(22L, Scalar(c, "PRAGMA user_version;"));
+        var store = new UserManager7ExpectedPolicyStore(file.Path);
+        Assert.Null(store.Read(expected.PlanId));
+        Assert.True(store.Register(expected));
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+            Execute(c, "UPDATE plans SET Name='changed';");
+        Assert.Throws<InvalidOperationException>(() => store.Read(expected.PlanId));
+        Assert.Throws<InvalidOperationException>(() => store.Register(expected));
+    }
+
+    [Fact]
+    public void Um7ExpectedPolicyConcurrentRegistrationHasOneWinner()
+    {
+        using var file = new TestFile();
+        var expected = ExpectedUm7Policy(file.Path);
+        bool first = false, second = false;
+        Parallel.Invoke(
+            () => first = new UserManager7ExpectedPolicyStore(file.Path).Register(expected),
+            () => second = new UserManager7ExpectedPolicyStore(file.Path).Register(expected));
+        Assert.NotEqual(first, second);
+        Assert.True(UserManager7ExpectedPolicyStore.Same(expected,
+            new UserManager7ExpectedPolicyStore(file.Path).Read(expected.PlanId)!));
+    }
+
+    [Fact]
+    public void Um7ExpectedPolicyRegistrationDoesNotRequireCreationOrLinkClaims()
+    {
+        using var file = new TestFile();
+        var expected = ExpectedUm7Policy(file.Path);
+        Assert.True(new UserManager7ExpectedPolicyStore(file.Path).Register(expected));
+        using var c = DatabaseStore.OpenExisting(file.Path);
+        Assert.Equal(0L, Scalar(c, "SELECT COUNT(*) FROM um7_voucher_secrets;"));
+        Assert.Equal(0L, Scalar(c, "SELECT COUNT(*) FROM um7_create_claims;"));
+        Assert.Equal(0L, Scalar(c, "SELECT COUNT(*) FROM um7_profile_link_claims;"));
+        Assert.Equal(1L, Scalar(c, "SELECT COUNT(*) FROM um7_expected_policies;"));
+    }
+
     private static Guid SeedUm7SecretIntent(string path)
     {
         Guid id = SeedReservation(path, BackendKind.UserManager7);
@@ -2752,13 +2864,14 @@ public sealed class DatabaseDurabilityTests
     // guard in sync with new migrations; never silently leave a newer table behind.
     internal static void RecreateLegacyFixture(SqliteConnection c, int version)
     {
-        if (version is < 1 or > 20) throw new ArgumentOutOfRangeException(nameof(version));
-        Assert.Equal(21, DatabaseStore.CurrentSchemaVersion);
-        Assert.Equal(21L, Scalar(c, "PRAGMA user_version;"));
+        if (version is < 1 or > 21) throw new ArgumentOutOfRangeException(nameof(version));
+        Assert.Equal(22, DatabaseStore.CurrentSchemaVersion);
+        Assert.Equal(22L, Scalar(c, "PRAGMA user_version;"));
         using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "DROP TRIGGER um7_link_recovery_exclude_ack; DROP TABLE um7_profile_link_recovery;";
+        cmd.CommandText = "DROP TABLE um7_expected_policies;";
+        if (version < 21) cmd.CommandText += " DROP TRIGGER um7_link_recovery_exclude_ack; DROP TABLE um7_profile_link_recovery;";
         if (version < 20) cmd.CommandText += " DROP TABLE um7_profile_link_observations;";
         if (version < 19) cmd.CommandText += " DROP TRIGGER um7_link_ack_exclude_indeterminate; DROP TABLE um7_profile_link_acknowledgements;";
         if (version < 18) cmd.CommandText += " DROP TABLE um7_profile_link_claims;";
@@ -2785,7 +2898,7 @@ public sealed class DatabaseDurabilityTests
 
         cmd.Transaction = null;
         cmd.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%';";
-        Assert.Equal(version == 20 ? 24L : version == 19 ? 23L : version == 18 ? 22L : version == 17 ? 21L : version == 16 ? 20L : version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
+        Assert.Equal(version == 21 ? 25L : version == 20 ? 24L : version == 19 ? 23L : version == 18 ? 22L : version == 17 ? 21L : version == 16 ? 20L : version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
         Assert.Equal((long)version, Scalar(c, "PRAGMA user_version;"));
     }
 
@@ -2810,6 +2923,7 @@ public sealed class DatabaseDurabilityTests
     [InlineData(18)]
     [InlineData(19)]
     [InlineData(20)]
+    [InlineData(21)]
     public void EveryLegacyFixtureHasOnlyItsOwnSchemaAndUpgrades(int version)
     {
         using var file = new TestFile();

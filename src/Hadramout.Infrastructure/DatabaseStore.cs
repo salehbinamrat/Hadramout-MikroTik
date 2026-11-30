@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 21;
+    public const int CurrentSchemaVersion = 22;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -212,6 +212,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV21);
             Execute(connection, tx, "PRAGMA user_version=21;");
             version = 21;
+        }
+
+        if (version == 21)
+        {
+            Execute(connection, tx, SchemaV22);
+            Execute(connection, tx, "PRAGMA user_version=22;");
+            version = 22;
         }
 
         if (version != CurrentSchemaVersion)
@@ -854,5 +861,32 @@ public static class DatabaseStore
         CREATE TRIGGER um7_link_recovery_exclude_ack BEFORE INSERT ON um7_profile_link_acknowledgements
         WHEN EXISTS (SELECT 1 FROM um7_profile_link_recovery r WHERE r.ReservationId=NEW.ReservationId)
         BEGIN SELECT RAISE(ABORT,'UM7 link recovery evidence already retained'); END;
+        """;
+
+    // One independently reviewed immutable qualification baseline per plan.
+    // Changing a baseline requires a new plan identity, not overwriting history.
+    private const string SchemaV22 = """
+        CREATE TABLE um7_expected_policies (
+            PlanId TEXT NOT NULL PRIMARY KEY REFERENCES plans(Id) ON DELETE RESTRICT,
+            BackendId TEXT NOT NULL,
+            RouterId TEXT NOT NULL,
+            PlanName TEXT COLLATE BINARY NOT NULL,
+            LeafSha256 TEXT COLLATE BINARY NOT NULL,
+            PolicyJson TEXT COLLATE BINARY NOT NULL CHECK(typeof(PolicyJson)='text'
+                AND length(PolicyJson) BETWEEN 2 AND 65536 AND instr(PolicyJson,char(0))=0),
+            FOREIGN KEY(BackendId,PlanId) REFERENCES plans(BackendId,Id) ON DELETE RESTRICT
+        );
+        CREATE TRIGGER um7_expected_policy_insert_guard BEFORE INSERT ON um7_expected_policies
+        WHEN EXISTS (SELECT 1 FROM um7_expected_policies WHERE PlanId=NEW.PlanId)
+            OR NOT EXISTS (
+                SELECT 1 FROM plans p
+                JOIN backends b ON b.Id=p.BackendId AND b.Kind=3 AND b.RouterId=NEW.RouterId
+                JOIN router_targets t ON t.RouterId=b.RouterId AND t.LeafSha256=NEW.LeafSha256
+                WHERE p.Id=NEW.PlanId AND p.BackendId=NEW.BackendId AND p.Name=NEW.PlanName)
+        BEGIN SELECT RAISE(ABORT,'Valid unique bound UM7 expected policy required'); END;
+        CREATE TRIGGER um7_expected_policy_no_update BEFORE UPDATE ON um7_expected_policies
+        BEGIN SELECT RAISE(ABORT,'UM7 expected policy is immutable'); END;
+        CREATE TRIGGER um7_expected_policy_no_delete BEFORE DELETE ON um7_expected_policies
+        BEGIN SELECT RAISE(ABORT,'UM7 expected policy is retained'); END;
         """;
 }
