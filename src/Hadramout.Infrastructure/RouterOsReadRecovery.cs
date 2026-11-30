@@ -230,6 +230,25 @@ internal static class RouterOsReadRecovery
         return new(scope, evidence);
     }
 
+    // Caller holds managed generation and quiesces configuration. No persistence or mutation.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<UserManager7LinkReadbackEvidence> ReadBoundUm7AcknowledgedLinkAsync(
+        string databasePath, Guid reservationId, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var journal = new UserManager7ProfileLinkJournal(databasePath);
+        var scope = journal.ReadAcknowledgedLinkScope(reservationId);
+        var intent = scope.Creation.Intent;
+        var observation = await ReadBoundAsync(databasePath, intent.RouterId, timeout,
+            (session, token) => session.ReadUm7AcknowledgedLinkAsync(scope, timeout, token),
+            cancellationToken, requiredPin: intent.LeafSha256).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (journal.ReadAcknowledgedLinkScope(reservationId) != scope)
+            throw new InvalidOperationException("Local UM7 acknowledged link scope changed during readback.");
+        return new(scope, observation);
+    }
+
     [SupportedOSPlatform("windows")]
     internal static async Task<bool> RecordBoundUm7RecoveryAsync(string databasePath,
         Guid reservationId, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
