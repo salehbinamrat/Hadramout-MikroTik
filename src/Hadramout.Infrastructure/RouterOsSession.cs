@@ -416,6 +416,74 @@ internal sealed class RouterOsSession : IDisposable
         }, timeout, cancellationToken);
     }
 
+    // Read-only qualification evidence. A missing row is not proof that linking failed.
+    internal Task<UserManager7Assignment?> ReadUm7AcknowledgedLinkAsync(
+        UserManager7AcknowledgedLinkScope scope, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var creation = scope.Creation;
+        var intent = creation.Intent;
+        var claim = scope.Claim;
+        var returned = scope.Acknowledgement.ReturnedId;
+        UserManager6Records.ValidateKey(intent.Username, nameof(intent.Username));
+        UserManager6Records.ValidateKey(intent.ProfileName, nameof(intent.ProfileName));
+        UserManager6Records.ValidateKey(intent.GroupName, nameof(intent.GroupName));
+        if (intent.ReservationId == Guid.Empty ||
+            intent.Username.StartsWith('*') || intent.ProfileName.StartsWith('*') ||
+            creation.ClaimState is not (UserManager7CreateClaimState.DispatchStarted or UserManager7CreateClaimState.Indeterminate) ||
+            (!creation.FromRecovery && creation.ClaimState != UserManager7CreateClaimState.DispatchStarted) ||
+            claim.State != UserManager7ProfileLinkClaimState.DispatchStarted ||
+            claim.AccountRemoteId != creation.RemoteId ||
+            !UserManager6Records.IsOpaqueRemoteId(claim.AccountRemoteId) ||
+            !UserManager6Records.IsOpaqueRemoteId(claim.ProfileRemoteId) ||
+            !UserManager6Records.IsOpaqueRemoteId(claim.GroupRemoteId) ||
+            (returned is not null && !UserManager6Records.IsOpaqueRemoteId(returned)))
+            throw new ArgumentException("Valid acknowledged UM7 link scope required.", nameof(scope));
+        return WithReadSessionAsync<UserManager7Assignment?>(async (stream, token) =>
+        {
+            await RequireUserManager7FamilyAsync(stream, token).ConfigureAwait(false);
+            var settings = await ReadUm7ServiceSettingsCoreAsync(stream, token).ConfigureAwait(false);
+            if (settings.Enabled != true || settings.UseProfiles != true)
+                throw new InvalidDataException("UM7 service policy not explicitly enabled.");
+            var account = await ReadUm7DisabledIdentityOnV7Async(stream, intent.ReservationId,
+                intent.Username, intent.GroupName, claim.AccountRemoteId, token).ConfigureAwait(false);
+            if (account is null) throw new InvalidDataException("UM7 disabled account not visible.");
+            var profile = await ReadUm7ProfileCoreAsync(stream, intent.ProfileName, token).ConfigureAwait(false);
+            if (profile is null || profile.RemoteId != claim.ProfileRemoteId || profile.StartsWhenRaw != "first-auth")
+                throw new InvalidDataException("UM7 profile identity or start policy changed.");
+            var group = await ReadUm7GroupCoreAsync(stream, intent.GroupName, token).ConfigureAwait(false);
+            if (group is null || group.RemoteId != claim.GroupRemoteId)
+                throw new InvalidDataException("UM7 group identity changed.");
+            var first = RequireExactUm7Link(await ReadUm7AssignmentsCoreAsync(stream, intent.Username, token)
+                .ConfigureAwait(false), intent.Username, intent.ProfileName, returned);
+            if (await ReadUm7ServiceSettingsCoreAsync(stream, token).ConfigureAwait(false) != settings ||
+                await ReadUm7ProfileCoreAsync(stream, intent.ProfileName, token).ConfigureAwait(false) != profile ||
+                await ReadUm7GroupCoreAsync(stream, intent.GroupName, token).ConfigureAwait(false) != group ||
+                await ReadUm7DisabledIdentityOnV7Async(stream, intent.ReservationId, intent.Username,
+                    intent.GroupName, claim.AccountRemoteId, token).ConfigureAwait(false) != account)
+                throw new InvalidDataException("UM7 acknowledged link scope changed during read.");
+            var second = RequireExactUm7Link(await ReadUm7AssignmentsCoreAsync(stream, intent.Username, token)
+                .ConfigureAwait(false), intent.Username, intent.ProfileName, returned);
+            if (first != second) throw new InvalidDataException("UM7 assignment changed during read.");
+            token.ThrowIfCancellationRequested();
+            return second;
+        }, timeout, cancellationToken);
+    }
+
+    internal static UserManager7Assignment? RequireExactUm7Link(
+        IReadOnlyList<UserManager7Assignment> rows, string username, string profileName, string? returnedId)
+    {
+        if (rows.Count == 0) return null;
+        if (rows.Count != 1) throw new InvalidDataException("Ambiguous UM7 assignment readback.");
+        var row = rows[0];
+        if (row.Username != username || row.ProfileName != profileName ||
+            !UserManager6Records.IsOpaqueRemoteId(row.RemoteId) ||
+            (returnedId is not null && row.RemoteId != returnedId))
+            throw new InvalidDataException("UM7 assignment identity mismatch.");
+        return row;
+    }
+
     internal Task<UserManager7CreatePreflightEvidence> ReadUserManager7CreationPreflightAsync(
         string username, string profileName, string groupName, TimeSpan? timeout = null,
         CancellationToken cancellationToken = default)
