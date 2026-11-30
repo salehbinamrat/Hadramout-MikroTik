@@ -866,6 +866,129 @@ public sealed class RouterOsWireCodecTests
         Assert.Equal(0L, wire.Length);
     }
 
+    private static UserManager7ProfileLinkReview WireLinkReview(string? startsWhen = "first-auth")
+    {
+        var intent = new UserManager7CreateIntent(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), Guid.NewGuid(), "001", "day", new string('A',64), "day", "voucher");
+        var scope = new UserManager7ProfileLinkScope(intent, UserManager7CreateClaimState.DispatchStarted, "*1", false);
+        return new(scope, new(UserManager7ProfileLinkPreflightState.NoVisibleConflict,
+            new("*2", "day", "1d", startsWhen, null), new("*3", "voucher"), []));
+    }
+
+    private static UserManager7ProfileLinkClaim WireLinkClaim() =>
+        new("*1", "*2", "*3", UserManager7ProfileLinkClaimState.DispatchStarted);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Um7ProfileLinkWireWritesOnlyFixedAssignmentAndNeverRepeats(bool bare)
+    {
+        using var reply = new MemoryStream();
+        if (bare) await ReplyAsync(reply, "!done");
+        else await ReplyAsync(reply, "!done", "=ret=*4A");
+        using var wire = new CreateExchangeStream(reply.ToArray());
+        var exchange = new UserManager7ProfileLinkWire(wire);
+        var review = WireLinkReview();
+        var claim = WireLinkClaim();
+        var result = await exchange.LinkOnceAsync(review, claim, CancellationToken.None);
+        Assert.Equal(UserManager7ProfileLinkWireOutcome.Acknowledged, result.Outcome);
+        Assert.Equal(bare ? null : "*4A", result.ReturnedId);
+        using var sent = new MemoryStream(wire.ToArray());
+        var words = await RouterOsWireCodec.ReadSentenceAsync(sent, CancellationToken.None);
+        Assert.Equal(new[] { "/user-manager/user-profile/add", "=user=001", "=profile=day" },
+            words.Select(word => Encoding.UTF8.GetString(word)).ToArray());
+        Assert.Equal(sent.Length, sent.Position);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            exchange.LinkOnceAsync(review, claim, CancellationToken.None));
+        Assert.Equal(sent.Length, wire.Length);
+    }
+
+    [Theory]
+    [InlineData("trap")]
+    [InlineData("fatal")]
+    [InlineData("data")]
+    [InlineData("missing")]
+    [InlineData("truncated")]
+    [InlineData("bad-id")]
+    [InlineData("extra-attribute")]
+    [InlineData("duplicate-ret")]
+    [InlineData("empty")]
+    [InlineData("unknown")]
+    [InlineData("partial-write")]
+    public async Task Um7ProfileLinkWireRejectsUncertainResponsesAndDoesNotRetry(string condition)
+    {
+        using var reply = new MemoryStream();
+        switch (condition)
+        {
+            case "trap": await ReplyAsync(reply, "!trap", "=message=synthetic"); await ReplyAsync(reply, "!done"); break;
+            case "fatal": await ReplyAsync(reply, "!fatal"); break;
+            case "data": await ReplyAsync(reply, "!re", "=.id=*4"); await ReplyAsync(reply, "!done"); break;
+            case "truncated": reply.Write(new byte[] { 5, (byte)'!' }); break;
+            case "bad-id": await ReplyAsync(reply, "!done", "=ret=bad"); break;
+            case "extra-attribute": await ReplyAsync(reply, "!done", "=ret=*4", "=other=1"); break;
+            case "duplicate-ret": await ReplyAsync(reply, "!done", "=ret=*4", "=ret=*5"); break;
+            case "empty": await ReplyAsync(reply, "!empty"); await ReplyAsync(reply, "!done"); break;
+            case "unknown": await ReplyAsync(reply, "!unknown"); break;
+        }
+        using var wire = new CreateExchangeStream(reply.ToArray(), failAfterFirstWrite: condition == "partial-write");
+        var exchange = new UserManager7ProfileLinkWire(wire);
+        var review = WireLinkReview();
+        var claim = WireLinkClaim();
+        var result = await exchange.LinkOnceAsync(review, claim, CancellationToken.None);
+        Assert.Equal(UserManager7ProfileLinkWireOutcome.Indeterminate, result.Outcome);
+        Assert.Null(result.ReturnedId);
+        Assert.True(wire.Length > 0);
+        long length = wire.Length;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            exchange.LinkOnceAsync(review, claim, CancellationToken.None));
+        Assert.Equal(length, wire.Length);
+    }
+
+    [Theory]
+    [InlineData("assigned-start")]
+    [InlineData("unknown-start")]
+    [InlineData("wrong-account")]
+    [InlineData("wrong-profile")]
+    [InlineData("wrong-group")]
+    [InlineData("indeterminate")]
+    [InlineData("visible-assignment")]
+    [InlineData("unknown-assignment")]
+    [InlineData("ambiguous-name")]
+    public async Task Um7ProfileLinkWireRejectsUnsafeReviewOrClaimBeforeWriting(string condition)
+    {
+        using var wire = new CreateExchangeStream([]);
+        var review = WireLinkReview(condition == "assigned-start" ? "assigned" :
+            condition == "unknown-start" ? null : "first-auth");
+        var claim = condition switch
+        {
+            "wrong-account" => WireLinkClaim() with { AccountRemoteId = "*9" },
+            "wrong-profile" => WireLinkClaim() with { ProfileRemoteId = "*9" },
+            "wrong-group" => WireLinkClaim() with { GroupRemoteId = "*9" },
+            "indeterminate" => WireLinkClaim() with { State = UserManager7ProfileLinkClaimState.Indeterminate },
+            _ => WireLinkClaim()
+        };
+        if (condition == "visible-assignment") review = review with
+            { Evidence = review.Evidence with { Assignments = [new("*4", "001", "day", "used", null)] } };
+        if (condition == "unknown-assignment") review = review with
+            { Evidence = review.Evidence with { Assignments = null } };
+        if (condition == "ambiguous-name") review = review with
+            { Scope = review.Scope with { Intent = review.Scope.Intent with { Username = "*1" } } };
+        await Assert.ThrowsAnyAsync<ArgumentException>(() =>
+            new UserManager7ProfileLinkWire(wire).LinkOnceAsync(review, claim, CancellationToken.None));
+        Assert.Equal(0L, wire.Length);
+    }
+
+    [Fact]
+    public async Task Um7ProfileLinkWirePreCancelledDoesNotWrite()
+    {
+        using var wire = new CreateExchangeStream([]);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new UserManager7ProfileLinkWire(wire).LinkOnceAsync(WireLinkReview(), WireLinkClaim(), cts.Token));
+        Assert.Equal(0L, wire.Length);
+    }
+
     // Separate in/out buffers model the duplex exchange without a real router.
     private sealed class CreateExchangeStream(byte[] response, bool failAfterFirstWrite = false) : MemoryStream
     {
