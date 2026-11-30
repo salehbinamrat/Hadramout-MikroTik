@@ -2275,6 +2275,29 @@ public sealed class DatabaseDurabilityTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("*4")]
+    [SupportedOSPlatform("windows")]
+    public void Um7AcknowledgedLinkScopeRequiresReceiptAndPreservesExactIdentity(string? returned)
+    {
+        using var file = new TestFile();
+        Guid id = SeedUm7LinkScope(file.Path, false);
+        var scope = new UserManager7CreateClaimStore(file.Path).ReadProfileLinkScope(id);
+        var journal = new UserManager7ProfileLinkJournal(file.Path);
+        Assert.Throws<InvalidOperationException>(() => journal.ReadAcknowledgedLinkScope(id));
+        Assert.True(journal.TryClaimForQualification(ClearUm7LinkReview(scope)));
+        Assert.Throws<InvalidOperationException>(() => journal.ReadAcknowledgedLinkScope(id));
+        var claim = journal.Read(id)!;
+        Assert.True(journal.TryRecordAcknowledgement(scope, claim,
+            new(UserManager7ProfileLinkWireOutcome.Acknowledged, returned)));
+        Assert.Equal(new UserManager7AcknowledgedLinkScope(scope, claim, new(returned)),
+            journal.ReadAcknowledgedLinkScope(id));
+        using var c = DatabaseStore.OpenExisting(file.Path);
+        Execute(c, "UPDATE voucher_reservations SET Username='changed';");
+        Assert.Throws<InvalidOperationException>(() => journal.ReadAcknowledgedLinkScope(id));
+    }
+
+    [Theory]
     [InlineData("no-claim")]
     [InlineData("indeterminate")]
     [InlineData("bad-receipt")]
