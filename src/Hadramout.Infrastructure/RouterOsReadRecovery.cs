@@ -288,6 +288,25 @@ internal static class RouterOsReadRecovery
         return new(scope, observation);
     }
 
+    // Qualification-only raw policy audit; same local scope before and after pinned read.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<UserManager7PositiveLinkPolicyAudit> AuditBoundUm7PositiveLinkPolicyAsync(
+        string databasePath, Guid reservationId, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var journal = new UserManager7ProfileLinkJournal(databasePath);
+        var scope = journal.ReadPositiveLinkScope(reservationId);
+        var intent = scope.Creation.Intent;
+        var audit = await ReadBoundAsync(databasePath, intent.RouterId, timeout,
+            (session, token) => session.AuditUm7PositiveLinkPolicyAsync(scope, timeout, token),
+            cancellationToken, requiredPin: intent.LeafSha256).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (journal.ReadPositiveLinkScope(reservationId) != scope)
+            throw new InvalidOperationException("Local UM7 positive link scope changed during policy audit.");
+        return audit;
+    }
+
     // Explicit recovery recording; caller holds managed generation and quiesces configuration.
     [SupportedOSPlatform("windows")]
     internal static async Task<bool> RecordBoundUm7LinkRecoveryAsync(string databasePath,
