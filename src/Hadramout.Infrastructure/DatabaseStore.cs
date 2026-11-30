@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 22;
+    public const int CurrentSchemaVersion = 23;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -219,6 +219,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV22);
             Execute(connection, tx, "PRAGMA user_version=22;");
             version = 22;
+        }
+
+        if (version == 22)
+        {
+            Execute(connection, tx, SchemaV23);
+            Execute(connection, tx, "PRAGMA user_version=23;");
+            version = 23;
         }
 
         if (version != CurrentSchemaVersion)
@@ -888,5 +895,33 @@ public static class DatabaseStore
         BEGIN SELECT RAISE(ABORT,'UM7 expected policy is immutable'); END;
         CREATE TRIGGER um7_expected_policy_no_delete BEFORE DELETE ON um7_expected_policies
         BEGIN SELECT RAISE(ABORT,'UM7 expected policy is retained'); END;
+        """;
+
+    // Group policy is independently registered for the retained plan baseline.
+    private const string SchemaV23 = """
+        CREATE TABLE um7_expected_group_policies (
+            PlanId TEXT NOT NULL PRIMARY KEY REFERENCES um7_expected_policies(PlanId) ON DELETE RESTRICT,
+            GroupName TEXT COLLATE BINARY NOT NULL CHECK(typeof(GroupName)='text' AND length(GroupName) BETWEEN 1 AND 128),
+            GroupRemoteId TEXT COLLATE BINARY NOT NULL CHECK(typeof(GroupRemoteId)='text' AND length(GroupRemoteId) BETWEEN 2 AND 33
+                AND substr(GroupRemoteId,1,1)='*' AND substr(GroupRemoteId,2) NOT GLOB '*[^0-9A-Fa-f]*'),
+            OuterAuths TEXT COLLATE BINARY NOT NULL CHECK(typeof(OuterAuths)='text' AND length(CAST(OuterAuths AS BLOB)) BETWEEN 1 AND 512 AND instr(OuterAuths,char(0))=0),
+            InnerAuths TEXT COLLATE BINARY NOT NULL CHECK(typeof(InnerAuths)='text' AND length(CAST(InnerAuths AS BLOB))<=512 AND instr(InnerAuths,char(0))=0),
+            Attributes TEXT COLLATE BINARY NOT NULL CHECK(typeof(Attributes)='text' AND length(CAST(Attributes AS BLOB))<=4096 AND instr(Attributes,char(0))=0)
+        );
+        CREATE TRIGGER um7_expected_group_insert_guard BEFORE INSERT ON um7_expected_group_policies
+        WHEN EXISTS (SELECT 1 FROM um7_expected_group_policies WHERE PlanId=NEW.PlanId)
+            OR NOT EXISTS (
+                SELECT 1 FROM um7_expected_policies e
+                JOIN plans p ON p.Id=e.PlanId AND p.BackendId=e.BackendId AND p.Name=e.PlanName
+                JOIN backends b ON b.Id=e.BackendId AND b.Kind=3 AND b.RouterId=e.RouterId
+                JOIN router_targets t ON t.RouterId=e.RouterId AND t.LeafSha256=e.LeafSha256
+                WHERE e.PlanId=NEW.PlanId AND json_valid(e.PolicyJson)
+                    AND json_extract(e.PolicyJson,'$.GroupName')=NEW.GroupName COLLATE BINARY
+                    AND json_extract(e.PolicyJson,'$.GroupRemoteId')=NEW.GroupRemoteId COLLATE BINARY)
+        BEGIN SELECT RAISE(ABORT,'Valid unique bound UM7 expected group policy required'); END;
+        CREATE TRIGGER um7_expected_group_no_update BEFORE UPDATE ON um7_expected_group_policies
+        BEGIN SELECT RAISE(ABORT,'UM7 expected group policy is immutable'); END;
+        CREATE TRIGGER um7_expected_group_no_delete BEFORE DELETE ON um7_expected_group_policies
+        BEGIN SELECT RAISE(ABORT,'UM7 expected group policy is retained'); END;
         """;
 }

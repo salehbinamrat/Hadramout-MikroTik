@@ -58,7 +58,13 @@ internal sealed class UserManager7ExpectedPolicyStore(string databasePath)
             throw new ArgumentException("Absolute database path required.", nameof(databasePath));
         using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
         DatabaseBackup.RequireIdentity(c);
+        return Read(c, null, planId);
+    }
+
+    internal static UserManager7ExpectedPolicy? Read(SqliteConnection c, SqliteTransaction? tx, Guid planId)
+    {
         using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
         cmd.Parameters.AddWithValue("$id", planId);
         cmd.CommandText = Query + " WHERE e.PlanId=$id;";
         using var reader = cmd.ExecuteReader();
