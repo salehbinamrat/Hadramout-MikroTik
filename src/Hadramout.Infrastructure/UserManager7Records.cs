@@ -30,6 +30,13 @@ internal sealed record UserManager7Profile(string RemoteId, string Name, string?
     string? StartsWhenRaw, string? OverrideSharedUsersRaw);
 internal sealed record UserManager7ProfileLink(string RemoteId, string ProfileName, string LimitationName,
     string? FromTimeRaw, string? TillTimeRaw, string? WeekdaysRaw);
+// Observed raw linked definitions, not an effective entitlement.
+internal sealed record UserManager7LinkedPolicy(UserManager7Profile Profile,
+    IReadOnlyList<UserManager7ProfileLink> Links, IReadOnlyList<UserManager7Limitation> Limitations);
+
+internal sealed record UserManager7PositiveLinkPolicyAudit(UserManager7PositiveLinkScope Scope,
+    UserManager7Assignment Observation, UserManager7LinkedPolicy Policy);
+
 internal sealed record UserManager7ProfileMappingEvidence(UserManager7Profile Profile,
     IReadOnlyList<UserManager7ProfileLink> VisibleLinks);
 internal sealed record UserManager7Limitation(string RemoteId, string Name,

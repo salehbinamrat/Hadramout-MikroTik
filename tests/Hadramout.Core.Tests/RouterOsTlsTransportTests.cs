@@ -2315,11 +2315,22 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("audit-start-policy")]
     [InlineData("audit-group-drift")]
     [InlineData("audit-v6")]
+    [InlineData("policy-match")]
+    [InlineData("policy-reordered")]
+    [InlineData("policy-empty-mapping")]
+    [InlineData("policy-missing-limit")]
+    [InlineData("policy-duplicate-limit-id")]
+    [InlineData("policy-limit-drift")]
+    [InlineData("policy-window-drift")]
+    [InlineData("policy-wrong-id")]
+    [InlineData("policy-v6")]
     public async Task Um7LinkReadbackRequiresExactStableIdentity(string condition)
     {
-        bool audit = condition.StartsWith("audit-", StringComparison.Ordinal);
+        bool policy = condition.StartsWith("policy-", StringComparison.Ordinal);
+        if (policy) condition = condition["policy-".Length..];
+        bool audit = policy || condition.StartsWith("audit-", StringComparison.Ordinal);
         bool recovered = condition.StartsWith("audit-recovered-", StringComparison.Ordinal);
-        if (audit) condition = condition[(recovered ? "audit-recovered-".Length : "audit-".Length)..];
+        if (audit && !policy) condition = condition[(recovered ? "audit-recovered-".Length : "audit-".Length)..];
         bool uncertain = condition.StartsWith("uncertain-", StringComparison.Ordinal);
         bool indeterminate = condition == "uncertain-indeterminate";
         if (uncertain)
@@ -2377,6 +2388,39 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     await Row("!re", "=.id=*5", "=user=001", "=profile=day", "=state=running");
                 await Row("!done");
             }
+            async Task Policy(bool second)
+            {
+                await Expect("/user-manager/profile-limitation/print", "=.proplist=.id,profile,limitation,from-time,till-time,weekdays", "?profile=day");
+                if (condition != "empty-mapping")
+                {
+                    if (second && condition == "reordered")
+                        await Row("!re", "=.id=*6", "=profile=day", "=limitation=night");
+                    await Row("!re", "=.id=*5", "=profile=day", "=limitation=base",
+                        second && condition == "window-drift" ? "=from-time=01:00:00" : "=from-time=00:00:00",
+                        "=till-time=23:59:59", "=weekdays=monday");
+                    if (condition == "duplicate-limit-id" || (!second && condition == "reordered"))
+                        await Row("!re", "=.id=*6", "=profile=day", "=limitation=night");
+                }
+                await Row("!done");
+                if (condition == "empty-mapping") return;
+                await Expect("/user-manager/limitation/print",
+                    "=.proplist=.id,name,download-limit,upload-limit,transfer-limit,uptime-limit,rate-limit-rx,rate-limit-tx,reset-counters-interval,reset-counters-start-time",
+                    "?name=base");
+                if (condition != "missing-limit")
+                    await Row("!re", "=.id=*7", "=name=base",
+                        second && condition == "limit-drift" ? "=transfer-limit=200" : "=transfer-limit=100",
+                        "=rate-limit-rx=1000", "=rate-limit-tx=2000", "=uptime-limit=1h");
+                await Row("!done");
+                if (condition == "missing-limit") return;
+                if (condition is "duplicate-limit-id" or "reordered")
+                {
+                    await Expect("/user-manager/limitation/print",
+                        "=.proplist=.id,name,download-limit,upload-limit,transfer-limit,uptime-limit,rate-limit-rx,rate-limit-tx,reset-counters-interval,reset-counters-start-time",
+                        "?name=night");
+                    await Row("!re", condition == "duplicate-limit-id" ? "=.id=*7" : "=.id=*8", "=name=night");
+                    await Row("!done");
+                }
+            }
             if (condition == "v6") { await Closed(); return; }
             await Settings();
             await Account();
@@ -2385,6 +2429,11 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             await Group(false);
             await Assignments(false);
             if (condition is "wrong-id" or "wrong-profile" or "multiple") { await Closed(); return; }
+            if (policy)
+            {
+                await Policy(false);
+                if (condition is "empty-mapping" or "missing-limit" or "duplicate-limit-id") { await Closed(); return; }
+            }
             await Settings();
             await Profile(true);
             if (condition == "profile-drift") { await Closed(); return; }
@@ -2392,6 +2441,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             if (condition == "group-drift") { await Closed(); return; }
             await Account();
             await Assignments(true);
+            if (policy) await Policy(true);
             await Closed();
         });
         async Task<UserManager7Assignment?> Read()
@@ -2407,6 +2457,18 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     new(intent, UserManager7CreateClaimState.DispatchStarted, "*1", false),
                     claim, "*4", recovered ? null : new UserManager7ProfileLinkAcknowledgement(null),
                     recovered ? new UserManager7StoredLinkRecovery(claim.State, "*4") : null);
+                if (policy)
+                {
+                    var result = await session.AuditUm7PositiveLinkPolicyAsync(positive);
+                    Assert.Equal("*2", result.Policy.Profile.RemoteId);
+                    Assert.Equal("*5", result.Policy.Links[0].RemoteId);
+                    Assert.Equal("100", result.Policy.Limitations[0].TransferLimitRaw);
+                    Assert.Equal("1000", result.Policy.Limitations[0].RateLimitRxRaw);
+                    Assert.Equal("2000", result.Policy.Limitations[0].RateLimitTxRaw);
+                    Assert.Null(result.Policy.Limitations[0].DownloadLimitRaw);
+                    Assert.Equal(condition == "reordered" ? 2 : 1, result.Policy.Links.Count);
+                    return result.Observation;
+                }
                 return await session.AuditUm7PositiveLinkAsync(positive);
             }
             if (uncertain)
@@ -2427,7 +2489,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         {
             if (condition == "v6") await Assert.ThrowsAsync<NotSupportedException>(Read);
             else if (condition == "empty" && !audit) Assert.Null(await Read());
-            else if (condition is "match" or "bare")
+            else if (condition is "match" or "bare" or "reordered")
             {
                 var row = await Read();
                 Assert.NotNull(row);

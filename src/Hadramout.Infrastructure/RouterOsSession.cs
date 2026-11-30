@@ -442,6 +442,15 @@ internal sealed class RouterOsSession : IDisposable
         UserManager7PositiveLinkScope scope, TimeSpan? timeout = null,
         CancellationToken cancellationToken = default)
     {
+        ValidateUm7PositiveLinkScope(scope);
+        var observation = await ReadUm7LinkIdentityAsync(scope.Creation, scope.Claim, scope.AssignmentRemoteId,
+            acknowledged: scope.Acknowledgement is not null, timeout, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return observation ?? throw new InvalidDataException("Retained UM7 assignment is not visible.");
+    }
+
+    private static void ValidateUm7PositiveLinkScope(UserManager7PositiveLinkScope scope)
+    {
         ArgumentNullException.ThrowIfNull(scope);
         if (!UserManager6Records.IsOpaqueRemoteId(scope.AssignmentRemoteId) ||
             (scope.Acknowledgement is null) == (scope.Recovery is null) ||
@@ -451,15 +460,48 @@ internal sealed class RouterOsSession : IDisposable
                 (r.StateAtObservation == UserManager7ProfileLinkClaimState.Indeterminate &&
                     scope.Claim.State != UserManager7ProfileLinkClaimState.Indeterminate))))
             throw new ArgumentException("Valid positive UM7 link provenance required.", nameof(scope));
+    }
+
+    // Raw policy observations only. No effective allowance or authorization inference.
+    internal async Task<UserManager7PositiveLinkPolicyAudit> AuditUm7PositiveLinkPolicyAsync(
+        UserManager7PositiveLinkScope scope, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateUm7PositiveLinkScope(scope);
+        UserManager7LinkedPolicy? first = null;
+        async Task Inspect(Stream stream, UserManager7Profile profile, CancellationToken token)
+        {
+            var links = await ReadUm7ProfileLinksCoreAsync(stream, profile.Name, token).ConfigureAwait(false);
+            if (links.Count == 0)
+                throw new InvalidDataException("No visible UM7 limitation mapping.");
+            var limitations = new List<UserManager7Limitation>();
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in links.Select(x => x.LimitationName).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))
+            {
+                var limitation = await ReadUm7LimitationCoreAsync(stream, name, token).ConfigureAwait(false);
+                if (limitation is null || !ids.Add(limitation.RemoteId))
+                    throw new InvalidDataException("Missing or ambiguous UM7 limitation identity.");
+                limitations.Add(limitation);
+            }
+            var sample = new UserManager7LinkedPolicy(profile,
+                links.OrderBy(x => x.RemoteId, StringComparer.Ordinal).ToArray(), limitations.AsReadOnly());
+            if (first is null) first = sample;
+            else if (first.Profile != sample.Profile || !first.Links.SequenceEqual(sample.Links) ||
+                !first.Limitations.SequenceEqual(sample.Limitations))
+                throw new InvalidDataException("UM7 linked policy changed during audit.");
+        }
         var observation = await ReadUm7LinkIdentityAsync(scope.Creation, scope.Claim, scope.AssignmentRemoteId,
-            acknowledged: scope.Acknowledgement is not null, timeout, cancellationToken).ConfigureAwait(false);
+            acknowledged: scope.Acknowledgement is not null, timeout, cancellationToken, Inspect).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        return observation ?? throw new InvalidDataException("Retained UM7 assignment is not visible.");
+        if (observation is null || first is null)
+            throw new InvalidDataException("Retained UM7 assignment policy is not visible.");
+        return new(scope, observation, first);
     }
 
     private Task<UserManager7Assignment?> ReadUm7LinkIdentityAsync(
         UserManager7ProfileLinkScope creation, UserManager7ProfileLinkClaim claim,
-        string? returned, bool acknowledged, TimeSpan? timeout, CancellationToken cancellationToken)
+        string? returned, bool acknowledged, TimeSpan? timeout, CancellationToken cancellationToken,
+        Func<Stream, UserManager7Profile, CancellationToken, Task>? inspectPolicy = null)
     {
         var intent = creation.Intent;
         UserManager6Records.ValidateKey(intent.Username, nameof(intent.Username));
@@ -494,6 +536,7 @@ internal sealed class RouterOsSession : IDisposable
                 throw new InvalidDataException("UM7 group identity changed.");
             var first = RequireExactUm7Link(await ReadUm7AssignmentsCoreAsync(stream, intent.Username, token)
                 .ConfigureAwait(false), intent.Username, intent.ProfileName, returned);
+            if (inspectPolicy is not null) await inspectPolicy(stream, profile, token).ConfigureAwait(false);
             if (await ReadUm7ServiceSettingsCoreAsync(stream, token).ConfigureAwait(false) != settings ||
                 await ReadUm7ProfileCoreAsync(stream, intent.ProfileName, token).ConfigureAwait(false) != profile ||
                 await ReadUm7GroupCoreAsync(stream, intent.GroupName, token).ConfigureAwait(false) != group ||
@@ -502,6 +545,7 @@ internal sealed class RouterOsSession : IDisposable
                 throw new InvalidDataException("UM7 link scope changed during read.");
             var second = RequireExactUm7Link(await ReadUm7AssignmentsCoreAsync(stream, intent.Username, token)
                 .ConfigureAwait(false), intent.Username, intent.ProfileName, returned);
+            if (inspectPolicy is not null) await inspectPolicy(stream, profile, token).ConfigureAwait(false);
             if (first != second) throw new InvalidDataException("UM7 assignment changed during read.");
             token.ThrowIfCancellationRequested();
             return second;
@@ -581,23 +625,30 @@ internal sealed class RouterOsSession : IDisposable
             await RequireUserManager7FamilyAsync(stream, token).ConfigureAwait(false);
             var profile = await ReadUm7ProfileCoreAsync(stream, name, token).ConfigureAwait(false);
             if (profile is null) return null;
-            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var links = await ReadCommandAsync(stream,
-                ["/user-manager/profile-limitation/print"u8.ToArray(),
-                    "=.proplist=.id,profile,limitation,from-time,till-time,weekdays"u8.ToArray(),
-                    UserManager6Records.Query("profile", name)],
-                words =>
-                {
-                    var row = UserManager7Records.ParseProfileLink(words, name);
-                    if (!ids.Add(row.RemoteId))
-                        throw new InvalidDataException("Duplicate User Manager v7 profile limitation identity.");
-                    return row;
-                }, 32, token).ConfigureAwait(false);
+            var links = await ReadUm7ProfileLinksCoreAsync(stream, name, token).ConfigureAwait(false);
             if (await ReadUm7ProfileCoreAsync(stream, name, token).ConfigureAwait(false) != profile)
                 throw new InvalidDataException("User Manager v7 profile changed during mapping read.");
             token.ThrowIfCancellationRequested();
             return new(profile, links);
         }, timeout, cancellationToken);
+    }
+
+    private static async Task<IReadOnlyList<UserManager7ProfileLink>> ReadUm7ProfileLinksCoreAsync(
+        Stream stream, string name, CancellationToken token)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var links = await ReadCommandAsync(stream,
+            ["/user-manager/profile-limitation/print"u8.ToArray(),
+                "=.proplist=.id,profile,limitation,from-time,till-time,weekdays"u8.ToArray(),
+                UserManager6Records.Query("profile", name)],
+            words =>
+            {
+                var row = UserManager7Records.ParseProfileLink(words, name);
+                if (!ids.Add(row.RemoteId))
+                    throw new InvalidDataException("Duplicate User Manager v7 profile limitation identity.");
+                return row;
+            }, 32, token).ConfigureAwait(false);
+        return links;
     }
 
     private static async Task<UserManager7Profile?> ReadUm7ProfileCoreAsync(Stream stream,
@@ -619,14 +670,20 @@ internal sealed class RouterOsSession : IDisposable
         return WithReadSessionAsync<UserManager7Limitation?>(async (stream, token) =>
         {
             await RequireUserManager7FamilyAsync(stream, token).ConfigureAwait(false);
-            var rows = await ReadCommandAsync(stream,
-                ["/user-manager/limitation/print"u8.ToArray(),
-                    "=.proplist=.id,name,download-limit,upload-limit,transfer-limit,uptime-limit,rate-limit-rx,rate-limit-tx,reset-counters-interval,reset-counters-start-time"u8.ToArray(),
-                    UserManager6Records.Query("name", name)],
-                words => UserManager7Records.ParseLimitation(words, name), 1, token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            return rows.Count == 0 ? null : rows[0];
+            return await ReadUm7LimitationCoreAsync(stream, name, token).ConfigureAwait(false);
         }, timeout, cancellationToken);
+    }
+
+    private static async Task<UserManager7Limitation?> ReadUm7LimitationCoreAsync(
+        Stream stream, string name, CancellationToken token)
+    {
+        var rows = await ReadCommandAsync(stream,
+            ["/user-manager/limitation/print"u8.ToArray(),
+                "=.proplist=.id,name,download-limit,upload-limit,transfer-limit,uptime-limit,rate-limit-rx,rate-limit-tx,reset-counters-interval,reset-counters-start-time"u8.ToArray(),
+                UserManager6Records.Query("name", name)],
+            words => UserManager7Records.ParseLimitation(words, name), 1, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return rows.Count == 0 ? null : rows[0];
     }
 
     private static async Task RequireUserManager7FamilyAsync(Stream stream, CancellationToken token)
