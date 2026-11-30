@@ -70,7 +70,8 @@
 - PR #69 merged 575bd46fb7282c1d41777c7a3c9b9c7ccaf5ea89; Core 46383048602 / Release 46383048569 passed on d41a9e1d3fd47fdb3379b164ffbdb73494f5f087; package artifact 15359463006, smoke evidence 15359049044. Both build/test and packaging gates passed; physical lab qualification pending.
 - PR #70 merged e85c992627ddfa54bb64bdb37b9e9fb82030b1db; Core 46389449010 / Release 46389449128 passed on b38a17edbd82d24ad1ac6265f0c32350ac55862d; package artifact 15362841566, smoke evidence 15362891413. Both gates and installation verification passed; physical lab pending.
 - PR #71 merged 92271d96ab41df3fbee1c0bed4ab0b54e9b960cf; Core 46398024426 / Release 46398024305 passed on 4a2d4db9b1d57cb0ab6b22aef6cfc10ff128aa54; package artifact 15368068329, smoke evidence 15368362696. Both gates and installation checks succeeded; physical lab pending.
-- P17b.5a proposed unified positive-link scope and pinned exact identity audit, preserving acknowledged/recovered provenance. Fifteen new synthetic cases; CI pending. No schema change, activation or remote mutation.
+- PR #72 merged 7757dc4296b539978a731a78e07615588bdea120; Core 46461898869 / Release 46461899051 passed on 21b09cb2dbb669647e7b8b0b7ce20c34c7fc9c7c; package artifact 15398478527, smoke evidence 15397799675. Both gates and installation checks passed; physical lab pending.
+- P17b.5b proposed pinned repeated raw profile/limitation policy audit and nine new loopback regression cases. CI pending. No effective allowance inference, schema change, activation or remote mutation.
 - P10 remaining: restore UI and RBAC, managed crash cleanup, real cross-account/device validation, full audit coverage/actor attribution, retention and scheduling. No production restore.
 - P01 deeper per-feature audit; physical Windows, RouterOS, printers; hard-kill, power-loss and disk-full tests pending. main remains unprotected; exact-head manual gate enforced. No production DB or real router changes.
 
