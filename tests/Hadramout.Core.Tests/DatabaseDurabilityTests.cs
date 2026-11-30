@@ -2449,7 +2449,7 @@ public sealed class DatabaseDurabilityTests
             RecreateLegacyFixture(c, 19);
         }
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(20L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(21L, Scalar(c, "PRAGMA user_version;"));
         Assert.Equal(new UserManager7AcknowledgedLinkScope(creation, claim, new("*4")), journal.ReadAcknowledgedLinkScope(id));
         Assert.Null(journal.ReadLinkObservationId(id));
     }
@@ -2521,6 +2521,137 @@ public sealed class DatabaseDurabilityTests
         Assert.Null(journal.ReadLinkObservationId(id));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [SupportedOSPlatform("windows")]
+    public void Um7LinkRecoveryIsImmutableAndRestoreCannotLoseIt(bool indeterminate)
+    {
+        using var file = new TestFile();
+        using var before = new TestFile();
+        using var same = new TestFile();
+        Guid id = SeedUm7LinkScope(file.Path, indeterminate);
+        var journal = new UserManager7ProfileLinkJournal(file.Path);
+        var creation = new UserManager7CreateClaimStore(file.Path).ReadProfileLinkScope(id);
+        Assert.True(journal.TryClaimForQualification(ClearUm7LinkReview(creation)));
+        if (indeterminate) Assert.True(journal.TryMarkIndeterminate(id));
+        var scope = journal.ReadUncertainLinkScope(id);
+        Assert.False(journal.TryRecordLinkRecovery(new(scope, null)));
+        Assert.Null(journal.ReadLinkRecovery(id));
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        using (var copy = before.OpenRaw()) c.BackupDatabase(copy);
+        var row = new UserManager7Assignment("*4", creation.Intent.Username, creation.Intent.ProfileName, null, null);
+        Assert.True(journal.TryRecordLinkRecovery(new(scope, row)));
+        Assert.False(journal.TryRecordLinkRecovery(new(scope, row with { StateRaw = "used" })));
+        Assert.Throws<InvalidOperationException>(() => journal.TryRecordLinkRecovery(new(scope, row with { RemoteId = "*5" })));
+        Assert.Equal(new UserManager7StoredLinkRecovery(scope.Claim.State, "*4"), journal.ReadLinkRecovery(id));
+        Assert.Null(journal.ReadAcknowledgement(id));
+        Assert.Null(journal.ReadLinkObservationId(id));
+        Assert.False(journal.TryClaimForQualification(ClearUm7LinkReview(creation)));
+        if (!indeterminate)
+        {
+            Assert.Throws<InvalidOperationException>(() => journal.TryRecordAcknowledgement(creation, scope.Claim,
+                new(UserManager7ProfileLinkWireOutcome.Acknowledged, "*4")));
+            Assert.True(journal.TryMarkIndeterminate(id));
+            Assert.Equal(new UserManager7StoredLinkRecovery(scope.Claim.State, "*4"), journal.ReadLinkRecovery(id));
+            Assert.False(journal.TryRecordLinkRecovery(new(journal.ReadUncertainLinkScope(id), row)));
+        }
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        {
+            Assert.Throws<SqliteException>(() => Execute(c, "UPDATE um7_profile_link_recovery SET RemoteId='*9';"));
+            Assert.Throws<SqliteException>(() => Execute(c, "DELETE FROM um7_profile_link_recovery;"));
+            Assert.Throws<SqliteException>(() => Execute(c, "INSERT OR REPLACE INTO um7_profile_link_recovery SELECT ReservationId,StateAtObservation,'*9' FROM um7_profile_link_recovery;"));
+            Assert.Throws<SqliteException>(() => Execute(c, "INSERT INTO um7_profile_link_acknowledgements SELECT ReservationId,'*4' FROM um7_profile_link_claims;"));
+            using var copy = same.OpenRaw();
+            c.BackupDatabase(copy);
+        }
+        UserManager7ProfileLinkJournal.RequireEquivalentLinkRecoveryForRestore(file.Path, same.Path);
+        Assert.Throws<InvalidOperationException>(() => UserManager7ProfileLinkJournal.RequireEquivalentLinkRecoveryForRestore(file.Path, before.Path));
+        Assert.Throws<InvalidOperationException>(() => UserManager7ProfileLinkJournal.RequireEquivalentLinkRecoveryForRestore(before.Path, file.Path));
+    }
+
+    [Theory]
+    [InlineData("username")]
+    [InlineData("profile")]
+    [InlineData("malformed")]
+    [InlineData("scope-drift")]
+    [InlineData("late-receipt")]
+    [SupportedOSPlatform("windows")]
+    public void Um7LinkRecoveryRejectsUnsafeObservation(string condition)
+    {
+        using var file = new TestFile();
+        Guid id = SeedUm7LinkScope(file.Path, false);
+        var journal = new UserManager7ProfileLinkJournal(file.Path);
+        var creation = new UserManager7CreateClaimStore(file.Path).ReadProfileLinkScope(id);
+        Assert.True(journal.TryClaimForQualification(ClearUm7LinkReview(creation)));
+        var scope = journal.ReadUncertainLinkScope(id);
+        var row = new UserManager7Assignment(condition == "malformed" ? "invalid" : "*4",
+            condition == "username" ? "other" : creation.Intent.Username,
+            condition == "profile" ? "other" : creation.Intent.ProfileName, null, null);
+        if (condition == "scope-drift")
+        {
+            using var c = DatabaseStore.OpenExisting(file.Path);
+            Execute(c, "UPDATE voucher_reservations SET Username='changed';");
+            Assert.Throws<SqliteException>(() => Execute(c, "INSERT INTO um7_profile_link_recovery SELECT ReservationId,State,'*4' FROM um7_profile_link_claims;"));
+            Assert.Throws<InvalidOperationException>(() => journal.TryRecordLinkRecovery(new(scope, row)));
+        }
+        else if (condition == "late-receipt")
+        {
+            Assert.True(journal.TryRecordAcknowledgement(creation, scope.Claim,
+                new(UserManager7ProfileLinkWireOutcome.Acknowledged, null)));
+            Assert.Throws<InvalidOperationException>(() => journal.TryRecordLinkRecovery(new(scope, row)));
+            using var c = DatabaseStore.OpenExisting(file.Path);
+            Assert.Throws<SqliteException>(() => Execute(c, "INSERT INTO um7_profile_link_recovery SELECT ReservationId,State,'*4' FROM um7_profile_link_claims;"));
+        }
+        else Assert.Throws<ArgumentException>(() => journal.TryRecordLinkRecovery(new(scope, row)));
+        Assert.Null(journal.ReadLinkRecovery(id));
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void Um7LinkRecoveryAndReceiptRaceHasExactlyOneWinner()
+    {
+        using var file = new TestFile();
+        Guid id = SeedUm7LinkScope(file.Path, true);
+        var journal = new UserManager7ProfileLinkJournal(file.Path);
+        var creation = new UserManager7CreateClaimStore(file.Path).ReadProfileLinkScope(id);
+        Assert.True(journal.TryClaimForQualification(ClearUm7LinkReview(creation)));
+        var scope = journal.ReadUncertainLinkScope(id);
+        var review = new UserManager7UncertainLinkReview(scope,
+            new("*4", creation.Intent.Username, creation.Intent.ProfileName, null, null));
+        bool recovery = false, receipt = false;
+        Parallel.Invoke(
+            () => { try { recovery = new UserManager7ProfileLinkJournal(file.Path).TryRecordLinkRecovery(review); }
+                catch (InvalidOperationException) { } },
+            () => { try { receipt = new UserManager7ProfileLinkJournal(file.Path).TryRecordAcknowledgement(creation, scope.Claim,
+                new(UserManager7ProfileLinkWireOutcome.Acknowledged, "*4")); }
+                catch (InvalidOperationException) { } });
+        Assert.NotEqual(recovery, receipt);
+        Assert.Equal(recovery, journal.ReadLinkRecovery(id) is not null);
+        Assert.Equal(receipt, journal.ReadAcknowledgement(id) is not null);
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void Um7LinkRecoveryMigrationDoesNotFabricateEvidence()
+    {
+        using var file = new TestFile();
+        Guid id = SeedUm7LinkScope(file.Path, false);
+        var journal = new UserManager7ProfileLinkJournal(file.Path);
+        var creation = new UserManager7CreateClaimStore(file.Path).ReadProfileLinkScope(id);
+        Assert.True(journal.TryClaimForQualification(ClearUm7LinkReview(creation)));
+        var scope = journal.ReadUncertainLinkScope(id);
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        {
+            Assert.Throws<SqliteException>(() => Execute(c, "INSERT INTO um7_profile_link_recovery SELECT ReservationId,3,'*4' FROM um7_profile_link_claims;"));
+            RecreateLegacyFixture(c, 20);
+        }
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+            Assert.Equal(21L, Scalar(c, "PRAGMA user_version;"));
+        Assert.Equal(scope, journal.ReadUncertainLinkScope(id));
+        Assert.Null(journal.ReadLinkRecovery(id));
+    }
+
     private static Guid SeedUm7SecretIntent(string path)
     {
         Guid id = SeedReservation(path, BackendKind.UserManager7);
@@ -2571,13 +2702,14 @@ public sealed class DatabaseDurabilityTests
     // guard in sync with new migrations; never silently leave a newer table behind.
     internal static void RecreateLegacyFixture(SqliteConnection c, int version)
     {
-        if (version is < 1 or > 19) throw new ArgumentOutOfRangeException(nameof(version));
-        Assert.Equal(20, DatabaseStore.CurrentSchemaVersion);
-        Assert.Equal(20L, Scalar(c, "PRAGMA user_version;"));
+        if (version is < 1 or > 20) throw new ArgumentOutOfRangeException(nameof(version));
+        Assert.Equal(21, DatabaseStore.CurrentSchemaVersion);
+        Assert.Equal(21L, Scalar(c, "PRAGMA user_version;"));
         using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "DROP TABLE um7_profile_link_observations;";
+        cmd.CommandText = "DROP TRIGGER um7_link_recovery_exclude_ack; DROP TABLE um7_profile_link_recovery;";
+        if (version < 20) cmd.CommandText += " DROP TABLE um7_profile_link_observations;";
         if (version < 19) cmd.CommandText += " DROP TRIGGER um7_link_ack_exclude_indeterminate; DROP TABLE um7_profile_link_acknowledgements;";
         if (version < 18) cmd.CommandText += " DROP TABLE um7_profile_link_claims;";
         if (version < 17) cmd.CommandText += " DROP TRIGGER um7_recovery_exclude_ack; DROP TABLE um7_recovery_evidence;";
@@ -2603,7 +2735,7 @@ public sealed class DatabaseDurabilityTests
 
         cmd.Transaction = null;
         cmd.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%';";
-        Assert.Equal(version == 19 ? 23L : version == 18 ? 22L : version == 17 ? 21L : version == 16 ? 20L : version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
+        Assert.Equal(version == 20 ? 24L : version == 19 ? 23L : version == 18 ? 22L : version == 17 ? 21L : version == 16 ? 20L : version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
         Assert.Equal((long)version, Scalar(c, "PRAGMA user_version;"));
     }
 
@@ -2627,6 +2759,7 @@ public sealed class DatabaseDurabilityTests
     [InlineData(17)]
     [InlineData(18)]
     [InlineData(19)]
+    [InlineData(20)]
     public void EveryLegacyFixtureHasOnlyItsOwnSchemaAndUpgrades(int version)
     {
         using var file = new TestFile();
