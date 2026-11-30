@@ -2324,10 +2324,24 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("policy-window-drift")]
     [InlineData("policy-wrong-id")]
     [InlineData("policy-v6")]
+    [InlineData("group-policy-match")]
+    [InlineData("group-policy-empty")]
+    [InlineData("group-policy-wrong-id")]
+    [InlineData("group-policy-outer-mismatch")]
+    [InlineData("group-policy-inner-missing")]
+    [InlineData("group-policy-attributes-missing")]
+    [InlineData("group-policy-attributes-drift")]
+    [InlineData("group-policy-v6")]
     public async Task Um7LinkReadbackRequiresExactStableIdentity(string condition)
     {
-        bool policy = condition.StartsWith("policy-", StringComparison.Ordinal);
-        if (policy) condition = condition["policy-".Length..];
+        bool groupPolicy = condition.StartsWith("group-policy-", StringComparison.Ordinal);
+        if (groupPolicy)
+        {
+            condition = condition["group-policy-".Length..];
+            if (condition is "empty" or "wrong-id") condition = "group-" + condition;
+        }
+        bool policy = groupPolicy || condition.StartsWith("policy-", StringComparison.Ordinal);
+        if (policy && !groupPolicy) condition = condition["policy-".Length..];
         bool audit = policy || condition.StartsWith("audit-", StringComparison.Ordinal);
         bool recovered = condition.StartsWith("audit-recovered-", StringComparison.Ordinal);
         if (audit && !policy) condition = condition[(recovered ? "audit-recovered-".Length : "audit-".Length)..];
@@ -2421,6 +2435,21 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     await Row("!done");
                 }
             }
+            async Task GroupPolicy(bool second)
+            {
+                await Expect("/user-manager/user/group/print",
+                    "=.proplist=.id,name,outer-auths,inner-auths,attributes", "?name=voucher");
+                if (condition != "group-empty")
+                {
+                    var words = new List<string> { "!re", condition == "group-wrong-id" ? "=.id=*9" : "=.id=*3",
+                        "=name=voucher", condition == "outer-mismatch" ? "=outer-auths=pap" : "=outer-auths=chap" };
+                    if (condition != "inner-missing") words.Add("=inner-auths=");
+                    if (condition != "attributes-missing")
+                        words.Add(second && condition == "attributes-drift" ? "=attributes=Framed-Pool:other" : "=attributes=Framed-Pool:lab");
+                    await Row(words.ToArray());
+                }
+                await Row("!done");
+            }
             if (condition == "v6") { await Closed(); return; }
             await Settings();
             await Account();
@@ -2433,6 +2462,12 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             {
                 await Policy(false);
                 if (condition is "empty-mapping" or "missing-limit" or "duplicate-limit-id") { await Closed(); return; }
+                if (groupPolicy)
+                {
+                    await GroupPolicy(false);
+                    if (condition is "group-empty" or "group-wrong-id" or "outer-mismatch" or "inner-missing" or "attributes-missing")
+                    { await Closed(); return; }
+                }
             }
             await Settings();
             await Profile(true);
@@ -2442,6 +2477,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             await Account();
             await Assignments(true);
             if (policy) await Policy(true);
+            if (groupPolicy) await GroupPolicy(true);
             await Closed();
         });
         async Task<UserManager7Assignment?> Read()
@@ -2459,7 +2495,15 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     recovered ? new UserManager7StoredLinkRecovery(claim.State, "*4") : null);
                 if (policy)
                 {
-                    var result = await session.AuditUm7PositiveLinkPolicyAsync(positive);
+                    UserManager7PositiveLinkPolicyAudit result;
+                    if (groupPolicy)
+                    {
+                        var expected = new UserManager7GroupPolicy("*3", "voucher", "chap", "", "Framed-Pool:lab");
+                        var group = await session.AuditUm7GroupPolicyAsync(positive, expected);
+                        Assert.Equal(expected, group.Group);
+                        result = group.LinkAudit;
+                    }
+                    else result = await session.AuditUm7PositiveLinkPolicyAsync(positive);
                     Assert.Equal("*2", result.Policy.Profile.RemoteId);
                     Assert.Equal("*5", result.Policy.Links[0].RemoteId);
                     Assert.Equal("100", result.Policy.Limitations[0].TransferLimitRaw);
