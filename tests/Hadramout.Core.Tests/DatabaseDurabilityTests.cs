@@ -2476,6 +2476,51 @@ public sealed class DatabaseDurabilityTests
         Assert.Equal("*4", journal.ReadLinkObservationId(id));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [SupportedOSPlatform("windows")]
+    public void Um7UncertainLinkScopeRetainsClaimWithoutInventingReceipt(bool indeterminate)
+    {
+        using var file = new TestFile();
+        Guid id = SeedUm7LinkScope(file.Path, false);
+        var journal = new UserManager7ProfileLinkJournal(file.Path);
+        var creation = new UserManager7CreateClaimStore(file.Path).ReadProfileLinkScope(id);
+        Assert.Throws<InvalidOperationException>(() => journal.ReadUncertainLinkScope(id));
+        Assert.True(journal.TryClaimForQualification(ClearUm7LinkReview(creation)));
+        if (indeterminate) Assert.True(journal.TryMarkIndeterminate(id));
+        var claim = journal.Read(id)!;
+        var scope = journal.ReadUncertainLinkScope(id);
+        Assert.Equal(new UserManager7UncertainLinkScope(creation, claim), scope);
+        Assert.Equal(indeterminate ? UserManager7ProfileLinkClaimState.Indeterminate :
+            UserManager7ProfileLinkClaimState.DispatchStarted, scope.Claim.State);
+        Assert.Null(journal.ReadAcknowledgement(id));
+        Assert.Null(journal.ReadLinkObservationId(id));
+        Assert.False(journal.TryClaimForQualification(ClearUm7LinkReview(creation)));
+        using var c = DatabaseStore.OpenExisting(file.Path);
+        Execute(c, "UPDATE voucher_reservations SET Username='changed';");
+        Assert.Throws<InvalidOperationException>(() => journal.ReadUncertainLinkScope(id));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("*4")]
+    [SupportedOSPlatform("windows")]
+    public void Um7UncertainLinkScopeRejectsAnyRetainedReceipt(string? returned)
+    {
+        using var file = new TestFile();
+        Guid id = SeedUm7LinkScope(file.Path, true);
+        var journal = new UserManager7ProfileLinkJournal(file.Path);
+        var creation = new UserManager7CreateClaimStore(file.Path).ReadProfileLinkScope(id);
+        Assert.True(journal.TryClaimForQualification(ClearUm7LinkReview(creation)));
+        var scope = journal.ReadUncertainLinkScope(id);
+        Assert.True(journal.TryRecordAcknowledgement(creation, scope.Claim,
+            new(UserManager7ProfileLinkWireOutcome.Acknowledged, returned)));
+        Assert.Throws<InvalidOperationException>(() => journal.ReadUncertainLinkScope(id));
+        Assert.Equal(new UserManager7ProfileLinkAcknowledgement(returned), journal.ReadAcknowledgement(id));
+        Assert.Null(journal.ReadLinkObservationId(id));
+    }
+
     private static Guid SeedUm7SecretIntent(string path)
     {
         Guid id = SeedReservation(path, BackendKind.UserManager7);
