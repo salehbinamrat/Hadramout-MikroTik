@@ -2282,6 +2282,115 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         Assert.False(server.HasPendingConnection);
     }
 
+    [Theory]
+    [InlineData("match")]
+    [InlineData("bare")]
+    [InlineData("empty")]
+    [InlineData("wrong-id")]
+    [InlineData("wrong-profile")]
+    [InlineData("multiple")]
+    [InlineData("late")]
+    [InlineData("profile-drift")]
+    [InlineData("start-policy")]
+    [InlineData("group-drift")]
+    [InlineData("v6")]
+    public async Task Um7AcknowledgedLinkReadbackRequiresExactStableIdentity(string condition)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        Guid reservation = Guid.Parse("aabbccdd-1122-3344-5566-778899aabbcc");
+        Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+        {
+            await PrepareProbePeerAsync(tls, token, condition == "v6" ? "6.49.19" : "7.21.1");
+            async Task Expect(params string[] expected)
+            {
+                var request = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
+                Assert.Equal(expected, request.Select(word => Encoding.UTF8.GetString(word)).ToArray());
+            }
+            async Task Row(params string[] words) => await RouterOsWireCodec.WriteSentenceAsync(tls,
+                words.Select(word => (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(word)).ToArray(), token);
+            async Task Closed() => Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+            async Task Settings()
+            {
+                await Expect("/user-manager/print", "=.proplist=enabled,use-profiles");
+                await Row("!re", "=enabled=yes", "=use-profiles=yes");
+                await Row("!done");
+            }
+            async Task Account()
+            {
+                await Expect("/user-manager/user/print", "=.proplist=.id,name,group,disabled,comment", "?name=001");
+                await Row("!re", "=.id=*1", "=name=001", "=group=voucher", "=disabled=yes",
+                    "=comment=hmk-um7-create:aabbccdd112233445566778899aabbcc");
+                await Row("!done");
+            }
+            async Task Profile(bool second)
+            {
+                await Expect("/user-manager/profile/print", "=.proplist=.id,name,validity,starts-when,override-shared-users", "?name=day");
+                await Row("!re", second && condition == "profile-drift" ? "=.id=*9" : "=.id=*2",
+                    "=name=day", condition == "start-policy" ? "=starts-when=assigned" : "=starts-when=first-auth");
+                await Row("!done");
+            }
+            async Task Group(bool second)
+            {
+                await Expect("/user-manager/user/group/print", "=.proplist=.id,name", "?name=voucher");
+                await Row("!re", second && condition == "group-drift" ? "=.id=*9" : "=.id=*3", "=name=voucher");
+                await Row("!done");
+            }
+            async Task Assignments(bool second)
+            {
+                await Expect("/user-manager/user-profile/print", "=.proplist=.id,user,profile,state,end-time", "?user=001");
+                if (condition != "empty" && !(condition == "late" && !second))
+                    await Row("!re", condition == "wrong-id" ? "=.id=*9" : "=.id=*4", "=user=001",
+                        condition == "wrong-profile" ? "=profile=other" : "=profile=day", "=state=running");
+                if (condition == "multiple")
+                    await Row("!re", "=.id=*5", "=user=001", "=profile=day", "=state=running");
+                await Row("!done");
+            }
+            if (condition == "v6") { await Closed(); return; }
+            await Settings();
+            await Account();
+            await Profile(false);
+            if (condition == "start-policy") { await Closed(); return; }
+            await Group(false);
+            await Assignments(false);
+            if (condition is "wrong-id" or "wrong-profile" or "multiple") { await Closed(); return; }
+            await Settings();
+            await Profile(true);
+            if (condition == "profile-drift") { await Closed(); return; }
+            await Group(true);
+            if (condition == "group-drift") { await Closed(); return; }
+            await Account();
+            await Assignments(true);
+            await Closed();
+        });
+        async Task<UserManager7Assignment?> Read()
+        {
+            using var session = await ConnectSessionAsync(server, certificates);
+            var intent = new UserManager7CreateIntent(reservation, Guid.NewGuid(), Guid.NewGuid(),
+                Guid.NewGuid(), Guid.NewGuid(), "001", "day", new string('A',64), "day", "voucher");
+            var scope = new UserManager7AcknowledgedLinkScope(
+                new(intent, UserManager7CreateClaimState.DispatchStarted, "*1", false),
+                new("*1", "*2", "*3", UserManager7ProfileLinkClaimState.DispatchStarted),
+                new(condition == "bare" ? null : "*4"));
+            return await session.ReadUm7AcknowledgedLinkAsync(scope);
+        }
+        try
+        {
+            if (condition == "v6") await Assert.ThrowsAsync<NotSupportedException>(Read);
+            else if (condition == "empty") Assert.Null(await Read());
+            else if (condition is "match" or "bare")
+            {
+                var row = await Read();
+                Assert.NotNull(row);
+                Assert.Equal("*4", row.RemoteId);
+                Assert.Equal("day", row.ProfileName);
+            }
+            else await Assert.ThrowsAsync<InvalidDataException>(Read);
+        }
+        finally { await serve; }
+        Assert.False(server.HasPendingConnection);
+    }
+
     [Fact]
     public async Task UserManager6LookupNeverSendsLegacyMenuToV7()
     {
