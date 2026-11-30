@@ -398,6 +398,37 @@ internal static class RouterOsReadRecovery
         return audit;
     }
 
+    // Qualification only; both plan and group baselines must already exist.
+    // Expected shared-users is independently supplied, not inferred from the router.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<UserManager7IndividualPolicyAudit> CompareRetainedUm7IndividualPolicyAsync(
+        string databasePath, Guid reservationId, string expectedSharedUsers,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var journal = new UserManager7ProfileLinkJournal(databasePath);
+        var scope = journal.ReadPositiveLinkScope(reservationId);
+        var intent = scope.Creation.Intent;
+        var plans = new UserManager7ExpectedPolicyStore(databasePath);
+        var groups = new UserManager7ExpectedGroupPolicyStore(databasePath);
+        var expected = plans.Read(intent.PlanId)
+            ?? throw new InvalidOperationException("Registered UM7 expected policy required.");
+        var group = groups.Read(intent.PlanId)
+            ?? throw new InvalidOperationException("Registered UM7 group policy required.");
+        UserManager7PolicyComparison.RequireBoundScope(expected, scope);
+        var audit = await ReadBoundAsync(databasePath, intent.RouterId, timeout,
+            (session, token) => session.AuditUm7IndividualPolicyAsync(scope, group, expectedSharedUsers, timeout, token),
+            cancellationToken, requiredPin: intent.LeafSha256).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var retained = plans.Read(intent.PlanId);
+        if (audit.GroupAudit.LinkAudit.Scope != scope || audit.GroupAudit.Group != group ||
+            journal.ReadPositiveLinkScope(reservationId) != scope || groups.Read(intent.PlanId) != group ||
+            retained is null || !UserManager7ExpectedPolicyStore.Same(expected, retained))
+            throw new InvalidOperationException("Retained UM7 policy scope changed during individual audit.");
+        UserManager7PolicyComparison.RequireMatch(expected, audit.GroupAudit.LinkAudit);
+        return audit;
+    }
+
     // Explicit recovery recording; caller holds managed generation and quiesces configuration.
     [SupportedOSPlatform("windows")]
     internal static async Task<bool> RecordBoundUm7LinkRecoveryAsync(string databasePath,
