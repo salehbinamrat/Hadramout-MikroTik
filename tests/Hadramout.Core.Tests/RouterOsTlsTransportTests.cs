@@ -2329,6 +2329,9 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("group-policy-wrong-id")]
     [InlineData("group-policy-outer-mismatch")]
     [InlineData("group-policy-inner-missing")]
+    [InlineData("group-policy-outer-missing")]
+    [InlineData("group-policy-attributes-duplicate")]
+    [InlineData("group-policy-inner-missing-pending-done")]
     [InlineData("group-policy-attributes-missing")]
     [InlineData("group-policy-attributes-drift")]
     [InlineData("group-policy-v6")]
@@ -2340,6 +2343,9 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             condition = condition["group-policy-".Length..];
             if (condition is "empty" or "wrong-id") condition = "group-" + condition;
         }
+        bool malformedGroup = groupPolicy && condition is
+            ("inner-missing" or "outer-missing" or "attributes-missing" or "attributes-duplicate" or "inner-missing-pending-done");
+        bool pendingDone = condition == "inner-missing-pending-done";
         bool policy = groupPolicy || condition.StartsWith("policy-", StringComparison.Ordinal);
         if (policy && !groupPolicy) condition = condition["policy-".Length..];
         bool audit = policy || condition.StartsWith("audit-", StringComparison.Ordinal);
@@ -2442,13 +2448,18 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 if (condition != "group-empty")
                 {
                     var words = new List<string> { "!re", condition == "group-wrong-id" ? "=.id=*9" : "=.id=*3",
-                        "=name=voucher", condition == "outer-mismatch" ? "=outer-auths=pap" : "=outer-auths=chap" };
-                    if (condition != "inner-missing") words.Add("=inner-auths=");
+                        "=name=voucher" };
+                    if (condition != "outer-missing")
+                        words.Add(condition == "outer-mismatch" ? "=outer-auths=pap" : "=outer-auths=chap");
+                    if (condition is not ("inner-missing" or "inner-missing-pending-done")) words.Add("=inner-auths=");
                     if (condition != "attributes-missing")
                         words.Add(second && condition == "attributes-drift" ? "=attributes=Framed-Pool:other" : "=attributes=Framed-Pool:lab");
+                    if (condition == "attributes-duplicate") words.Add("=attributes=Framed-Pool:other");
                     await Row(words.ToArray());
                 }
-                await Row("!done");
+                // Projection rejects a malformed row immediately, before !done.
+                // Wait for closure instead of racing the fail-closed client.
+                if (!malformedGroup || pendingDone) await Row("!done");
             }
             if (condition == "v6") { await Closed(); return; }
             await Settings();
@@ -2464,8 +2475,25 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 if (condition is "empty-mapping" or "missing-limit" or "duplicate-limit-id") { await Closed(); return; }
                 if (groupPolicy)
                 {
+                    if (malformedGroup)
+                    {
+                        // Only this explicit early-abort fixture permits TCP reset:
+                        // the client can close with an unread completion in flight.
+                        // EOF or reset is closure; any further command is a failure.
+                        try
+                        {
+                            await GroupPolicy(false);
+                            await Closed();
+                        }
+                        catch (IOException ex) when (pendingDone &&
+                            ex.InnerException is SocketException { SocketErrorCode: SocketError.ConnectionReset })
+                        {
+                            // Client must independently throw InvalidDataException below.
+                        }
+                        return;
+                    }
                     await GroupPolicy(false);
-                    if (condition is "group-empty" or "group-wrong-id" or "outer-mismatch" or "inner-missing" or "attributes-missing")
+                    if (condition is "group-empty" or "group-wrong-id" or "outer-mismatch")
                     { await Closed(); return; }
                 }
             }
@@ -2499,6 +2527,16 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     if (groupPolicy)
                     {
                         var expected = new UserManager7GroupPolicy("*3", "voucher", "chap", "", "Framed-Pool:lab");
+                        if (malformedGroup)
+                        {
+                            // Check the semantic rejection separately from peer teardown,
+                            // and prove that the rejected session cannot be reused.
+                            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                                session.AuditUm7GroupPolicyAsync(positive, expected));
+                            await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+                                session.AuditUm7GroupPolicyAsync(positive, expected));
+                            return null;
+                        }
                         var group = await session.AuditUm7GroupPolicyAsync(positive, expected);
                         Assert.Equal(expected, group.Group);
                         result = group.LinkAudit;
@@ -2531,7 +2569,8 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         }
         try
         {
-            if (condition == "v6") await Assert.ThrowsAsync<NotSupportedException>(Read);
+            if (malformedGroup) Assert.Null(await Read());
+            else if (condition == "v6") await Assert.ThrowsAsync<NotSupportedException>(Read);
             else if (condition == "empty" && !audit) Assert.Null(await Read());
             else if (condition is "match" or "bare" or "reordered")
             {
