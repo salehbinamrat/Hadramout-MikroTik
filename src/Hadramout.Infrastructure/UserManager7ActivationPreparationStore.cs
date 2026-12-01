@@ -17,16 +17,7 @@ internal sealed class UserManager7ActivationPreparationStore(string databasePath
         var id = scope.Creation.Intent.ReservationId;
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
-        var current = UserManager7ProfileLinkJournal.ReadPositiveLinkScope(c, tx, id);
-        if (current != scope) throw Conflict();
-        var (plan, group, count) = RequireBaselines(c, tx, current);
-        UserManager7PolicyComparison.RequireMatch(plan, audit);
-        UserManager7PreactivationChecks.RequireReadyAssignment(audit.Observation);
-        if (review.GroupAudit.Group != group ||
-            review.User != new UserManager7IndividualPolicy(current.Claim.AccountRemoteId,
-                current.Creation.Intent.Username, current.Creation.Intent.GroupName,
-                count.ToString(CultureInfo.InvariantCulture), "", ""))
-            throw Conflict();
+        RequireMatchingReview(c, tx, review);
 
         string? existing = Read(c, tx, id);
         if (existing is not null)
@@ -42,6 +33,26 @@ internal sealed class UserManager7ActivationPreparationStore(string databasePath
         cmd.ExecuteNonQuery();
         tx.Commit();
         return true;
+    }
+
+    internal static void RequireMatchingReview(SqliteConnection c, SqliteTransaction tx,
+        UserManager7IndividualPolicyAudit review)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        var audit = review.GroupAudit.LinkAudit;
+        var scope = audit.Scope;
+        var id = scope.Creation.Intent.ReservationId;
+        var current = UserManager7ProfileLinkJournal.ReadPositiveLinkScope(c, tx, id);
+        if (current != scope) throw Conflict();
+        var (plan, group, count) = RequireBaselines(c, tx, current);
+        UserManager7PolicyComparison.RequireMatch(plan, audit);
+        UserManager7PreactivationChecks.RequireReadyAssignment(audit.Observation);
+        if (review.GroupAudit.Group != group ||
+            review.User != new UserManager7IndividualPolicy(current.Claim.AccountRemoteId,
+                current.Creation.Intent.Username, current.Creation.Intent.GroupName,
+                count.ToString(CultureInfo.InvariantCulture), "", ""))
+            throw Conflict();
+
     }
 
     private static (UserManager7ExpectedPolicy Plan, UserManager7GroupPolicy Group, int Count)
@@ -68,7 +79,7 @@ internal sealed class UserManager7ActivationPreparationStore(string databasePath
         return Read(c, tx, reservationId);
     }
 
-    private static string? Read(SqliteConnection c, SqliteTransaction tx, Guid id)
+    internal static string? Read(SqliteConnection c, SqliteTransaction tx, Guid id)
     {
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
