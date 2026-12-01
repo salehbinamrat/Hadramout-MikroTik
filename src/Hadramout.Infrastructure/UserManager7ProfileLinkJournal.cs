@@ -356,6 +356,12 @@ internal sealed class UserManager7ProfileLinkJournal(string databasePath)
         using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
         DatabaseBackup.RequireIdentity(c);
         using var tx = c.BeginTransaction(deferred: true);
+        return ReadPositiveLinkScope(c, tx, reservationId);
+    }
+
+    internal static UserManager7PositiveLinkScope ReadPositiveLinkScope(SqliteConnection c, SqliteTransaction tx, Guid reservationId)
+    {
+        ValidateId(reservationId);
         var creation = UserManager7CreateClaimStore.ReadProfileLinkScope(c, tx, reservationId);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;

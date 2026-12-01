@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 24;
+    public const int CurrentSchemaVersion = 25;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -233,6 +233,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV24);
             Execute(connection, tx, "PRAGMA user_version=24;");
             version = 24;
+        }
+
+        if (version == 24)
+        {
+            Execute(connection, tx, SchemaV25);
+            Execute(connection, tx, "PRAGMA user_version=25;");
+            version = 25;
         }
 
         if (version != CurrentSchemaVersion)
@@ -955,5 +962,46 @@ public static class DatabaseStore
         BEGIN SELECT RAISE(ABORT,'UM7 expected individual policy is immutable'); END;
         CREATE TRIGGER um7_expected_individual_no_delete BEFORE DELETE ON um7_expected_individual_policies
         BEGIN SELECT RAISE(ABORT,'UM7 expected individual policy is retained'); END;
+        """;
+
+    // Durable local preparation only; never a dispatch claim or permission.
+    private const string SchemaV25 = """
+        CREATE TABLE um7_activation_preparations (
+            ReservationId TEXT NOT NULL PRIMARY KEY REFERENCES um7_profile_link_claims(ReservationId) ON DELETE RESTRICT,
+            AssignmentRemoteId TEXT COLLATE BINARY NOT NULL CHECK(typeof(AssignmentRemoteId)='text'
+                AND length(AssignmentRemoteId) BETWEEN 2 AND 33 AND substr(AssignmentRemoteId,1,1)='*'
+                AND substr(AssignmentRemoteId,2) NOT GLOB '*[^0-9A-Fa-f]*' AND instr(AssignmentRemoteId,char(0))=0)
+        );
+        CREATE TRIGGER um7_activation_preparation_insert_guard BEFORE INSERT ON um7_activation_preparations
+        WHEN EXISTS (SELECT 1 FROM um7_activation_preparations WHERE ReservationId=NEW.ReservationId)
+            OR NOT EXISTS (
+                SELECT 1 FROM um7_create_intents i
+                JOIN um7_profile_link_claims l ON l.ReservationId=i.ReservationId
+                JOIN um7_expected_policies e ON e.PlanId=i.PlanId AND e.BackendId=i.BackendId
+                    AND e.RouterId=i.RouterId AND e.PlanName=i.PlanName AND e.LeafSha256=i.LeafSha256
+                JOIN um7_expected_group_policies g ON g.PlanId=e.PlanId AND g.GroupName=i.GroupName
+                    AND g.GroupRemoteId=l.GroupRemoteId
+                JOIN um7_expected_individual_policies u ON u.PlanId=e.PlanId
+                JOIN voucher_reservations v ON v.Id=i.ReservationId AND v.Username=i.Username
+                    AND v.BackendId=i.BackendId AND v.BatchId=i.BatchId
+                JOIN voucher_batches batch ON batch.Id=i.BatchId AND batch.BackendId=i.BackendId AND batch.PlanId=i.PlanId
+                JOIN plans p ON p.Id=i.PlanId AND p.BackendId=i.BackendId AND p.Name=i.PlanName
+                JOIN backends b ON b.Id=i.BackendId AND b.Kind=3 AND b.RouterId=i.RouterId
+                JOIN router_targets t ON t.RouterId=i.RouterId AND t.LeafSha256=i.LeafSha256
+                LEFT JOIN um7_profile_link_acknowledgements a ON a.ReservationId=l.ReservationId
+                LEFT JOIN um7_profile_link_observations o ON o.ReservationId=l.ReservationId
+                LEFT JOIN um7_profile_link_recovery r ON r.ReservationId=l.ReservationId
+                WHERE i.ReservationId=NEW.ReservationId AND json_valid(e.PolicyJson)
+                    AND json_extract(e.PolicyJson,'$.Policy.Profile.Name')=i.ProfileName COLLATE BINARY
+                    AND json_extract(e.PolicyJson,'$.Policy.Profile.RemoteId')=l.ProfileRemoteId COLLATE BINARY
+                    AND ((l.State=2 AND a.ReservationId IS NOT NULL AND o.RemoteId=NEW.AssignmentRemoteId
+                          AND (a.RemoteId IS NULL OR a.RemoteId=o.RemoteId) AND r.ReservationId IS NULL)
+                         OR (a.ReservationId IS NULL AND o.ReservationId IS NULL AND r.RemoteId=NEW.AssignmentRemoteId
+                             AND (r.StateAtObservation=2 OR (r.StateAtObservation=3 AND l.State=3)))))
+        BEGIN SELECT RAISE(ABORT,'Valid unique bound UM7 activation preparation required'); END;
+        CREATE TRIGGER um7_activation_preparation_no_update BEFORE UPDATE ON um7_activation_preparations
+        BEGIN SELECT RAISE(ABORT,'UM7 activation preparation is immutable'); END;
+        CREATE TRIGGER um7_activation_preparation_no_delete BEFORE DELETE ON um7_activation_preparations
+        BEGIN SELECT RAISE(ABORT,'UM7 activation preparation is retained'); END;
         """;
 }

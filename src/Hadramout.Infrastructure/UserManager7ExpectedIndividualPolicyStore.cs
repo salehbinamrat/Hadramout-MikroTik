@@ -50,7 +50,7 @@ internal sealed class UserManager7ExpectedIndividualPolicyStore(string databaseP
         return Read(c, tx, planId);
     }
 
-    private static int? Read(SqliteConnection c, SqliteTransaction tx, Guid planId)
+    internal static int? Read(SqliteConnection c, SqliteTransaction tx, Guid planId)
     {
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
