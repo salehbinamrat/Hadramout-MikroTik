@@ -398,12 +398,25 @@ internal static class RouterOsReadRecovery
         return audit;
     }
 
-    // Qualification only; both plan and group baselines must already exist.
-    // Expected shared-users is independently supplied, not inferred from the router.
+    // Qualification only; all three retained policy baselines must exist.
     [SupportedOSPlatform("windows")]
-    internal static async Task<UserManager7IndividualPolicyAudit> CompareRetainedUm7IndividualPolicyAsync(
+    internal static Task<UserManager7IndividualPolicyAudit> CompareRetainedUm7IndividualPolicyAsync(
         string databasePath, Guid reservationId,
-        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        CompareRetainedUm7IndividualPolicyCoreAsync(databasePath, reservationId, false, timeout, cancellationToken);
+
+    // Caller retains the managed generation. A successful review is not
+    // activation permission or proof of complete accounting visibility.
+    [SupportedOSPlatform("windows")]
+    internal static Task<UserManager7IndividualPolicyAudit> ReviewRetainedUm7PreactivationAsync(
+        string databasePath, Guid reservationId,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        CompareRetainedUm7IndividualPolicyCoreAsync(databasePath, reservationId, true, timeout, cancellationToken);
+
+    [SupportedOSPlatform("windows")]
+    private static async Task<UserManager7IndividualPolicyAudit> CompareRetainedUm7IndividualPolicyCoreAsync(
+        string databasePath, Guid reservationId, bool preactivation,
+        TimeSpan? timeout, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var journal = new UserManager7ProfileLinkJournal(databasePath);
@@ -420,8 +433,12 @@ internal static class RouterOsReadRecovery
             ?? throw new InvalidOperationException("Registered UM7 individual policy required.");
         string expectedSharedUsers = shared.ToString(System.Globalization.CultureInfo.InvariantCulture);
         UserManager7PolicyComparison.RequireBoundScope(expected, scope);
+        if (preactivation)
+            UserManager7PreactivationChecks.RequireCompatibleProfile(expected.Policy.Profile, expectedSharedUsers);
         var audit = await ReadBoundAsync(databasePath, intent.RouterId, timeout,
-            (session, token) => session.AuditUm7IndividualPolicyAsync(scope, group, expectedSharedUsers, timeout, token),
+            (session, token) => preactivation
+                ? session.ReviewUm7PreactivationAsync(scope, group, expectedSharedUsers, timeout, token)
+                : session.AuditUm7IndividualPolicyAsync(scope, group, expectedSharedUsers, timeout, token),
             cancellationToken, requiredPin: intent.LeafSha256).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var retained = plans.Read(intent.PlanId);
