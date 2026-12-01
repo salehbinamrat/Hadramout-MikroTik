@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 25;
+    public const int CurrentSchemaVersion = 26;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -240,6 +240,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV25);
             Execute(connection, tx, "PRAGMA user_version=25;");
             version = 25;
+        }
+
+        if (version == 25)
+        {
+            Execute(connection, tx, SchemaV26);
+            Execute(connection, tx, "PRAGMA user_version=26;");
+            version = 26;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1003,5 +1010,30 @@ public static class DatabaseStore
         BEGIN SELECT RAISE(ABORT,'UM7 activation preparation is immutable'); END;
         CREATE TRIGGER um7_activation_preparation_no_delete BEFORE DELETE ON um7_activation_preparations
         BEGIN SELECT RAISE(ABORT,'UM7 activation preparation is retained'); END;
+        """;
+
+    // Isolated qualification simulation only, never a production dispatch claim.
+    private const string SchemaV26 = """
+        CREATE TABLE um7_activation_qualification_claims (
+            ReservationId TEXT NOT NULL PRIMARY KEY REFERENCES um7_activation_preparations(ReservationId) ON DELETE RESTRICT,
+            AssignmentRemoteId TEXT COLLATE BINARY NOT NULL CHECK(typeof(AssignmentRemoteId)='text'
+                AND length(AssignmentRemoteId) BETWEEN 2 AND 33 AND substr(AssignmentRemoteId,1,1)='*'
+                AND substr(AssignmentRemoteId,2) NOT GLOB '*[^0-9A-Fa-f]*' AND instr(AssignmentRemoteId,char(0))=0),
+            EvidenceSha256 TEXT COLLATE BINARY NOT NULL CHECK(typeof(EvidenceSha256)='text'
+                AND length(EvidenceSha256)=64 AND EvidenceSha256 NOT GLOB '*[^0-9A-F]*'
+                AND EvidenceSha256<>replace(hex(zeroblob(32)),' ','') AND instr(EvidenceSha256,char(0))=0),
+            State INTEGER NOT NULL CHECK(typeof(State)='integer' AND State IN (2,3))
+        );
+        CREATE TRIGGER um7_activation_qualification_insert_guard BEFORE INSERT ON um7_activation_qualification_claims
+        WHEN NEW.State<>2 OR EXISTS (SELECT 1 FROM um7_activation_qualification_claims WHERE ReservationId=NEW.ReservationId)
+            OR NOT EXISTS (SELECT 1 FROM um7_activation_preparations p WHERE p.ReservationId=NEW.ReservationId
+                AND p.AssignmentRemoteId=NEW.AssignmentRemoteId)
+        BEGIN SELECT RAISE(ABORT,'Valid unique UM7 qualification claim required'); END;
+        CREATE TRIGGER um7_activation_qualification_update_guard BEFORE UPDATE ON um7_activation_qualification_claims
+        WHEN NEW.ReservationId<>OLD.ReservationId OR NEW.AssignmentRemoteId<>OLD.AssignmentRemoteId
+            OR NEW.EvidenceSha256<>OLD.EvidenceSha256 OR OLD.State<>2 OR NEW.State<>3
+        BEGIN SELECT RAISE(ABORT,'UM7 qualification claim cannot be rearmed or replaced'); END;
+        CREATE TRIGGER um7_activation_qualification_no_delete BEFORE DELETE ON um7_activation_qualification_claims
+        BEGIN SELECT RAISE(ABORT,'UM7 qualification claim is retained'); END;
         """;
 }
