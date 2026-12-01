@@ -2348,10 +2348,31 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("individual-user-enabled")]
     [InlineData("individual-user-wrong-marker")]
     [InlineData("individual-v6")]
+    [InlineData("preactivation-pre-off")]
+    [InlineData("preactivation-pre-equal")]
+    [InlineData("preactivation-pre-conflict")]
+    [InlineData("preactivation-pre-unlimited")]
+    [InlineData("preactivation-pre-missing")]
+    [InlineData("preactivation-pre-active")]
+    [InlineData("preactivation-pre-used")]
+    [InlineData("preactivation-pre-unknown")]
+    [InlineData("preactivation-pre-end-missing")]
+    [InlineData("preactivation-pre-end-set")]
+    [InlineData("preactivation-pre-assignment-empty")]
+    [InlineData("preactivation-pre-assignment-drift")]
+    [InlineData("preactivation-pre-session-first")]
+    [InlineData("preactivation-pre-session-late")]
+    [InlineData("preactivation-v6")]
     public async Task Um7LinkReadbackRequiresExactStableIdentity(string condition)
     {
-        bool individual = condition.StartsWith("individual-", StringComparison.Ordinal);
-        if (individual) condition = condition["individual-".Length..];
+        bool preactivation = condition.StartsWith("preactivation-", StringComparison.Ordinal);
+        if (preactivation) condition = condition["preactivation-".Length..];
+        bool individual = preactivation || condition.StartsWith("individual-", StringComparison.Ordinal);
+        if (individual && !preactivation) condition = condition["individual-".Length..];
+        bool individualSuccess = condition is ("user-match" or "pre-off" or "pre-equal");
+        bool preFirstReject = preactivation && condition is
+            ("pre-conflict" or "pre-unlimited" or "pre-missing" or "pre-active" or "pre-used" or
+             "pre-unknown" or "pre-end-missing" or "pre-end-set" or "pre-assignment-empty");
         bool malformedUser = individual && condition is
             ("user-shared-missing" or "user-caller-missing" or "user-attributes-missing" or
              "user-wrong-id" or "user-enabled" or "user-wrong-marker");
@@ -2406,8 +2427,14 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             async Task Profile(bool second)
             {
                 await Expect("/user-manager/profile/print", "=.proplist=.id,name,validity,starts-when,override-shared-users", "?name=day");
-                await Row("!re", second && condition == "profile-drift" ? "=.id=*9" : "=.id=*2",
-                    "=name=day", condition == "start-policy" ? "=starts-when=assigned" : "=starts-when=first-auth");
+                var words = new List<string> { "!re", second && condition == "profile-drift" ? "=.id=*9" : "=.id=*2",
+                    "=name=day", condition == "start-policy" ? "=starts-when=assigned" : "=starts-when=first-auth" };
+                if (preactivation && condition != "pre-missing")
+                    words.Add("=override-shared-users=" + (condition switch
+                    {
+                        "pre-equal" => "1", "pre-conflict" => "2", "pre-unlimited" => "unlimited", _ => "off"
+                    }));
+                await Row(words.ToArray());
                 await Row("!done");
             }
             async Task Group(bool second)
@@ -2419,9 +2446,19 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             async Task Assignments(bool second)
             {
                 await Expect("/user-manager/user-profile/print", "=.proplist=.id,user,profile,state,end-time", "?user=001");
-                if (condition != "empty" && !(condition == "late" && !second))
-                    await Row("!re", condition == "wrong-id" ? "=.id=*9" : "=.id=*4", "=user=001",
-                        condition == "wrong-profile" ? "=profile=other" : "=profile=day", "=state=running");
+                if (condition is not ("empty" or "pre-assignment-empty") && !(condition == "late" && !second))
+                {
+                    string state = condition switch
+                    {
+                        "pre-active" => "running active", "pre-used" => "used", "pre-unknown" => "unknown",
+                        "pre-assignment-drift" when second => "running active", _ => "running"
+                    };
+                    var words = new List<string> { "!re", condition == "wrong-id" ? "=.id=*9" : "=.id=*4", "=user=001",
+                        condition == "wrong-profile" ? "=profile=other" : "=profile=day", "=state=" + state };
+                    if (preactivation && condition != "pre-end-missing")
+                        words.Add(condition == "pre-end-set" ? "=end-time=2026-12-02 00:00:00" : "=end-time=");
+                    await Row(words.ToArray());
+                }
                 if (condition == "multiple")
                     await Row("!re", "=.id=*5", "=user=001", "=profile=day", "=state=running");
                 await Row("!done");
@@ -2501,6 +2538,15 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 // Do not send a pending !done in the early rejection fixture.
                 if (!malformedUser) await Row("!done");
             }
+            async Task ActiveAccounting(bool second)
+            {
+                await Expect("/user-manager/session/print",
+                    "=.proplist=.id,user,active,download,upload,uptime,started,ended,last-accounting-packet,status",
+                    "?user=001", "?active=yes");
+                if (condition == "pre-session-first" || (second && condition == "pre-session-late"))
+                    await Row("!re", "=.id=*a", "=user=001", "=active=yes", "=ended=");
+                await Row("!done");
+            }
             if (condition == "v6") { await Closed(); return; }
             await Settings();
             await Account();
@@ -2508,7 +2554,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             if (condition == "start-policy") { await Closed(); return; }
             await Group(false);
             await Assignments(false);
-            if (condition is "wrong-id" or "wrong-profile" or "multiple") { await Closed(); return; }
+            if (preFirstReject || condition is ("wrong-id" or "wrong-profile" or "multiple")) { await Closed(); return; }
             if (policy)
             {
                 await Policy(false);
@@ -2541,6 +2587,11 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                         if (malformedUser || condition is ("user-empty" or "user-shared-mismatch" or
                             "user-caller-override" or "user-attributes-override"))
                         { await Closed(); return; }
+                        if (preactivation)
+                        {
+                            await ActiveAccounting(false);
+                            if (condition == "pre-session-first") { await Closed(); return; }
+                        }
                     }
                 }
             }
@@ -2551,9 +2602,11 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             if (condition == "group-drift") { await Closed(); return; }
             await Account();
             await Assignments(true);
+            if (condition == "pre-assignment-drift") { await Closed(); return; }
             if (policy) await Policy(true);
             if (groupPolicy) await GroupPolicy(true);
             if (individual) await IndividualPolicy(true);
+            if (preactivation) await ActiveAccounting(true);
             await Closed();
         });
         async Task<UserManager7Assignment?> Read()
@@ -2588,15 +2641,16 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                         UserManager7GroupPolicyAudit group;
                         if (individual)
                         {
-                            if (condition is not ("user-match" or "v6"))
+                            Task<UserManager7IndividualPolicyAudit> Review() => preactivation
+                                ? session.ReviewUm7PreactivationAsync(positive, expected, "1")
+                                : session.AuditUm7IndividualPolicyAsync(positive, expected, "1");
+                            if (!individualSuccess && condition != "v6")
                             {
-                                await Assert.ThrowsAsync<InvalidDataException>(() =>
-                                    session.AuditUm7IndividualPolicyAsync(positive, expected, "1"));
-                                await Assert.ThrowsAsync<ObjectDisposedException>(() =>
-                                    session.AuditUm7IndividualPolicyAsync(positive, expected, "1"));
+                                await Assert.ThrowsAsync<InvalidDataException>(Review);
+                                await Assert.ThrowsAsync<ObjectDisposedException>(Review);
                                 return null;
                             }
-                            var user = await session.AuditUm7IndividualPolicyAsync(positive, expected, "1");
+                            var user = await Review();
                             Assert.Equal(new UserManager7IndividualPolicy("*1", "001", "voucher", "1", "", ""), user.User);
                             group = user.GroupAudit;
                         }
@@ -2632,10 +2686,10 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         }
         try
         {
-            if (malformedGroup || (individual && condition is not ("user-match" or "v6"))) Assert.Null(await Read());
+            if (malformedGroup || (individual && !individualSuccess && condition != "v6")) Assert.Null(await Read());
             else if (condition == "v6") await Assert.ThrowsAsync<NotSupportedException>(Read);
             else if (condition == "empty" && !audit) Assert.Null(await Read());
-            else if (condition is "match" or "bare" or "reordered" or "user-match")
+            else if (individualSuccess || condition is ("match" or "bare" or "reordered"))
             {
                 var row = await Read();
                 Assert.NotNull(row);
