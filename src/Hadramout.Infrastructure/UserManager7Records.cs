@@ -106,6 +106,14 @@ internal sealed record UserManager7GroupPolicy(string RemoteId, string Name,
 internal sealed record UserManager7GroupPolicyAudit(UserManager7PositiveLinkPolicyAudit LinkAudit,
     UserManager7GroupPolicy Group);
 
+// No secret projection. Raw observations are not effective RADIUS rights.
+internal sealed record UserManager7IndividualPolicy(string AccountRemoteId, string Username,
+    string GroupName, string SharedUsersRaw, string CallerIdRaw, string AttributesRaw);
+
+internal sealed record UserManager7IndividualPolicyAudit(UserManager7GroupPolicyAudit GroupAudit,
+    UserManager7IndividualPolicy User);
+
+
 internal enum UserManager7CreatePreflightState
 {
     ServiceDisabled, PolicyUnknown, ProfilesNotUsed, UsernameAlreadyVisible,
@@ -202,6 +210,21 @@ internal static class UserManager7Records
 
     internal static UserManager7GroupIdentity ParseGroupIdentity(byte[][] words, string name) =>
         new(RemoteId(words), ExactKey(words, "name", name));
+
+    internal static UserManager7IndividualPolicy ParseIndividualPolicy(byte[][] words,
+        UserManager7PositiveLinkScope scope)
+    {
+        var intent = scope.Creation.Intent;
+        var account = ParseDisabledCreationObservation(words, intent.ReservationId,
+            intent.Username, intent.GroupName, scope.Claim.AccountRemoteId);
+        string shared = UserManager6Records.ReadText(words, "shared-users", 64)
+            ?? throw new InvalidDataException("Missing UM7 individual shared-users policy.");
+        string caller = UserManager6Records.ReadText(words, "caller-id", 512)
+            ?? throw new InvalidDataException("Missing UM7 individual caller identity policy.");
+        string attributes = UserManager6Records.ReadText(words, "attributes", 4096)
+            ?? throw new InvalidDataException("Missing UM7 individual attributes.");
+        return new(account.RemoteId, intent.Username, intent.GroupName, shared, caller, attributes);
+    }
 
     internal static UserManager7GroupPolicy ParseGroupPolicy(byte[][] words, string name)
     {

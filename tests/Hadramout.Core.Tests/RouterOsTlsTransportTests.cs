@@ -2335,10 +2335,28 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("group-policy-attributes-missing")]
     [InlineData("group-policy-attributes-drift")]
     [InlineData("group-policy-v6")]
+    [InlineData("individual-user-match")]
+    [InlineData("individual-user-empty")]
+    [InlineData("individual-user-shared-mismatch")]
+    [InlineData("individual-user-shared-drift")]
+    [InlineData("individual-user-caller-override")]
+    [InlineData("individual-user-attributes-override")]
+    [InlineData("individual-user-shared-missing")]
+    [InlineData("individual-user-caller-missing")]
+    [InlineData("individual-user-attributes-missing")]
+    [InlineData("individual-user-wrong-id")]
+    [InlineData("individual-user-enabled")]
+    [InlineData("individual-user-wrong-marker")]
+    [InlineData("individual-v6")]
     public async Task Um7LinkReadbackRequiresExactStableIdentity(string condition)
     {
-        bool groupPolicy = condition.StartsWith("group-policy-", StringComparison.Ordinal);
-        if (groupPolicy)
+        bool individual = condition.StartsWith("individual-", StringComparison.Ordinal);
+        if (individual) condition = condition["individual-".Length..];
+        bool malformedUser = individual && condition is
+            ("user-shared-missing" or "user-caller-missing" or "user-attributes-missing" or
+             "user-wrong-id" or "user-enabled" or "user-wrong-marker");
+        bool groupPolicy = individual || condition.StartsWith("group-policy-", StringComparison.Ordinal);
+        if (groupPolicy && !individual)
         {
             condition = condition["group-policy-".Length..];
             if (condition is "empty" or "wrong-id") condition = "group-" + condition;
@@ -2461,6 +2479,28 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 // Wait for closure instead of racing the fail-closed client.
                 if (!malformedGroup || pendingDone) await Row("!done");
             }
+            async Task IndividualPolicy(bool second)
+            {
+                await Expect("/user-manager/user/print",
+                    "=.proplist=.id,name,group,disabled,comment,shared-users,caller-id,attributes", "?name=001");
+                if (condition != "user-empty")
+                {
+                    var words = new List<string> { "!re", condition == "user-wrong-id" ? "=.id=*9" : "=.id=*1",
+                        "=name=001", "=group=voucher", condition == "user-enabled" ? "=disabled=no" : "=disabled=yes",
+                        condition == "user-wrong-marker" ? "=comment=other" : "=comment=hmk-um7-create:aabbccdd112233445566778899aabbcc" };
+                    if (condition != "user-shared-missing")
+                        words.Add(condition == "user-shared-mismatch" || (second && condition == "user-shared-drift")
+                            ? "=shared-users=2" : "=shared-users=1");
+                    if (condition != "user-caller-missing")
+                        words.Add(condition == "user-caller-override" ? "=caller-id=lab-device" : "=caller-id=");
+                    if (condition != "user-attributes-missing")
+                        words.Add(condition == "user-attributes-override" ? "=attributes=Framed-Pool:other" : "=attributes=");
+                    await Row(words.ToArray());
+                }
+                // A malformed row is rejected by the projector before completion.
+                // Do not send a pending !done in the early rejection fixture.
+                if (!malformedUser) await Row("!done");
+            }
             if (condition == "v6") { await Closed(); return; }
             await Settings();
             await Account();
@@ -2495,6 +2535,13 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     await GroupPolicy(false);
                     if (condition is "group-empty" or "group-wrong-id" or "outer-mismatch")
                     { await Closed(); return; }
+                    if (individual)
+                    {
+                        await IndividualPolicy(false);
+                        if (malformedUser || condition is ("user-empty" or "user-shared-mismatch" or
+                            "user-caller-override" or "user-attributes-override"))
+                        { await Closed(); return; }
+                    }
                 }
             }
             await Settings();
@@ -2506,6 +2553,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             await Assignments(true);
             if (policy) await Policy(true);
             if (groupPolicy) await GroupPolicy(true);
+            if (individual) await IndividualPolicy(true);
             await Closed();
         });
         async Task<UserManager7Assignment?> Read()
@@ -2537,7 +2585,22 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                                 session.AuditUm7GroupPolicyAsync(positive, expected));
                             return null;
                         }
-                        var group = await session.AuditUm7GroupPolicyAsync(positive, expected);
+                        UserManager7GroupPolicyAudit group;
+                        if (individual)
+                        {
+                            if (condition is not ("user-match" or "v6"))
+                            {
+                                await Assert.ThrowsAsync<InvalidDataException>(() =>
+                                    session.AuditUm7IndividualPolicyAsync(positive, expected, "1"));
+                                await Assert.ThrowsAsync<ObjectDisposedException>(() =>
+                                    session.AuditUm7IndividualPolicyAsync(positive, expected, "1"));
+                                return null;
+                            }
+                            var user = await session.AuditUm7IndividualPolicyAsync(positive, expected, "1");
+                            Assert.Equal(new UserManager7IndividualPolicy("*1", "001", "voucher", "1", "", ""), user.User);
+                            group = user.GroupAudit;
+                        }
+                        else group = await session.AuditUm7GroupPolicyAsync(positive, expected);
                         Assert.Equal(expected, group.Group);
                         result = group.LinkAudit;
                     }
@@ -2569,10 +2632,10 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         }
         try
         {
-            if (malformedGroup) Assert.Null(await Read());
+            if (malformedGroup || (individual && condition is not ("user-match" or "v6"))) Assert.Null(await Read());
             else if (condition == "v6") await Assert.ThrowsAsync<NotSupportedException>(Read);
             else if (condition == "empty" && !audit) Assert.Null(await Read());
-            else if (condition is "match" or "bare" or "reordered")
+            else if (condition is "match" or "bare" or "reordered" or "user-match")
             {
                 var row = await Read();
                 Assert.NotNull(row);

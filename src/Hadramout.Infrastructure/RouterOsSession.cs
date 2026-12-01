@@ -470,9 +470,48 @@ internal sealed class RouterOsSession : IDisposable
 
     // The caller supplies independently reviewed raw group policy, not a live
     // observation promoted to expected policy. No authorization is inferred.
-    internal async Task<UserManager7GroupPolicyAudit> AuditUm7GroupPolicyAsync(
+    internal Task<UserManager7GroupPolicyAudit> AuditUm7GroupPolicyAsync(
         UserManager7PositiveLinkScope scope, UserManager7GroupPolicy expected,
-        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        AuditUm7GroupPolicyCoreAsync(scope, expected, null, timeout, cancellationToken);
+
+    // Conservative qualification subset: one explicitly expected canonical
+    // shared-users value; no individual caller lock or extra RADIUS attributes.
+    // Profile override semantics and effective NAS rights remain unqualified.
+    internal async Task<UserManager7IndividualPolicyAudit> AuditUm7IndividualPolicyAsync(
+        UserManager7PositiveLinkScope scope, UserManager7GroupPolicy expectedGroup,
+        string expectedSharedUsers, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        ValidateUm7PositiveLinkScope(scope);
+        if (!int.TryParse(expectedSharedUsers, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int shared) || shared < 1 ||
+            shared.ToString(System.Globalization.CultureInfo.InvariantCulture) != expectedSharedUsers)
+            throw new ArgumentException("Explicit positive canonical shared-users required.", nameof(expectedSharedUsers));
+        var intent = scope.Creation.Intent;
+        UserManager7IndividualPolicy? first = null;
+        async Task InspectUser(Stream stream, CancellationToken token)
+        {
+            var rows = await ReadCommandAsync(stream,
+                ["/user-manager/user/print"u8.ToArray(),
+                    "=.proplist=.id,name,group,disabled,comment,shared-users,caller-id,attributes"u8.ToArray(),
+                    UserManager6Records.Query("name", intent.Username)],
+                words => UserManager7Records.ParseIndividualPolicy(words, scope), 1, token).ConfigureAwait(false);
+            if (rows.Count != 1 || rows[0].SharedUsersRaw != expectedSharedUsers ||
+                rows[0].CallerIdRaw != "" || rows[0].AttributesRaw != "" ||
+                (first is not null && rows[0] != first))
+                throw new InvalidDataException("UM7 individual policy differs from supported expected policy.");
+            first = rows[0];
+        }
+        var audit = await AuditUm7GroupPolicyCoreAsync(scope, expectedGroup, InspectUser,
+            timeout, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new(audit, first ?? throw new InvalidDataException("Missing UM7 individual policy observation."));
+    }
+
+    private async Task<UserManager7GroupPolicyAudit> AuditUm7GroupPolicyCoreAsync(
+        UserManager7PositiveLinkScope scope, UserManager7GroupPolicy expected,
+        Func<Stream, CancellationToken, Task>? inspectUser,
+        TimeSpan? timeout, CancellationToken cancellationToken)
     {
         ValidateUm7PositiveLinkScope(scope);
         UserManager7ExpectedGroupPolicyStore.Validate(expected);
@@ -490,6 +529,8 @@ internal sealed class RouterOsSession : IDisposable
             if (rows.Count != 1 || rows[0] != expected || (first is not null && rows[0] != first))
                 throw new InvalidDataException("UM7 group policy differs from expected raw policy.");
             first = rows[0];
+            if (inspectUser is not null)
+                await inspectUser(stream, token).ConfigureAwait(false);
         }
         var audit = await AuditUm7PositiveLinkPolicyCoreAsync(scope, InspectGroup, timeout,
             cancellationToken).ConfigureAwait(false);
