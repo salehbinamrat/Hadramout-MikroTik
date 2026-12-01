@@ -74,7 +74,7 @@ internal sealed class UserManager7ExpectedGroupPolicyStore(string databasePath)
         return Read(c, tx, planId);
     }
 
-    private static UserManager7GroupPolicy? Read(SqliteConnection c, SqliteTransaction tx, Guid planId)
+    internal static UserManager7GroupPolicy? Read(SqliteConnection c, SqliteTransaction tx, Guid planId)
     {
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;

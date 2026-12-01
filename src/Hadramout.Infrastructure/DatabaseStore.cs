@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 23;
+    public const int CurrentSchemaVersion = 24;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -226,6 +226,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV23);
             Execute(connection, tx, "PRAGMA user_version=23;");
             version = 23;
+        }
+
+        if (version == 23)
+        {
+            Execute(connection, tx, SchemaV24);
+            Execute(connection, tx, "PRAGMA user_version=24;");
+            version = 24;
         }
 
         if (version != CurrentSchemaVersion)
@@ -923,5 +930,30 @@ public static class DatabaseStore
         BEGIN SELECT RAISE(ABORT,'UM7 expected group policy is immutable'); END;
         CREATE TRIGGER um7_expected_group_no_delete BEFORE DELETE ON um7_expected_group_policies
         BEGIN SELECT RAISE(ABORT,'UM7 expected group policy is retained'); END;
+        """;
+
+    // The supported individual policy is uniform within an explicitly reviewed
+    // plan. No individual caller or attribute overrides are enrolled.
+    private const string SchemaV24 = """
+        CREATE TABLE um7_expected_individual_policies (
+            PlanId TEXT NOT NULL PRIMARY KEY REFERENCES um7_expected_group_policies(PlanId) ON DELETE RESTRICT,
+            SharedUsers INTEGER NOT NULL CHECK(typeof(SharedUsers)='integer' AND SharedUsers BETWEEN 1 AND 2147483647)
+        );
+        CREATE TRIGGER um7_expected_individual_insert_guard BEFORE INSERT ON um7_expected_individual_policies
+        WHEN EXISTS (SELECT 1 FROM um7_expected_individual_policies WHERE PlanId=NEW.PlanId)
+            OR NOT EXISTS (
+                SELECT 1 FROM um7_expected_group_policies g
+                JOIN um7_expected_policies e ON e.PlanId=g.PlanId
+                JOIN plans p ON p.Id=e.PlanId AND p.BackendId=e.BackendId AND p.Name=e.PlanName
+                JOIN backends b ON b.Id=e.BackendId AND b.Kind=3 AND b.RouterId=e.RouterId
+                JOIN router_targets t ON t.RouterId=e.RouterId AND t.LeafSha256=e.LeafSha256
+                WHERE g.PlanId=NEW.PlanId AND json_valid(e.PolicyJson)
+                    AND json_extract(e.PolicyJson,'$.GroupName')=g.GroupName COLLATE BINARY
+                    AND json_extract(e.PolicyJson,'$.GroupRemoteId')=g.GroupRemoteId COLLATE BINARY)
+        BEGIN SELECT RAISE(ABORT,'Valid unique bound UM7 expected individual policy required'); END;
+        CREATE TRIGGER um7_expected_individual_no_update BEFORE UPDATE ON um7_expected_individual_policies
+        BEGIN SELECT RAISE(ABORT,'UM7 expected individual policy is immutable'); END;
+        CREATE TRIGGER um7_expected_individual_no_delete BEFORE DELETE ON um7_expected_individual_policies
+        BEGIN SELECT RAISE(ABORT,'UM7 expected individual policy is retained'); END;
         """;
 }

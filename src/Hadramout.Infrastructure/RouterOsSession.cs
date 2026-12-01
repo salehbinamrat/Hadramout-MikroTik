@@ -483,10 +483,7 @@ internal sealed class RouterOsSession : IDisposable
         string expectedSharedUsers, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
         ValidateUm7PositiveLinkScope(scope);
-        if (!int.TryParse(expectedSharedUsers, System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out int shared) || shared < 1 ||
-            shared.ToString(System.Globalization.CultureInfo.InvariantCulture) != expectedSharedUsers)
-            throw new ArgumentException("Explicit positive canonical shared-users required.", nameof(expectedSharedUsers));
+        _ = UserManager7ExpectedIndividualPolicyStore.ParseSharedUsers(expectedSharedUsers);
         var intent = scope.Creation.Intent;
         UserManager7IndividualPolicy? first = null;
         async Task InspectUser(Stream stream, CancellationToken token)
