@@ -402,7 +402,7 @@ internal static class RouterOsReadRecovery
     // Expected shared-users is independently supplied, not inferred from the router.
     [SupportedOSPlatform("windows")]
     internal static async Task<UserManager7IndividualPolicyAudit> CompareRetainedUm7IndividualPolicyAsync(
-        string databasePath, Guid reservationId, string expectedSharedUsers,
+        string databasePath, Guid reservationId,
         TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -415,6 +415,10 @@ internal static class RouterOsReadRecovery
             ?? throw new InvalidOperationException("Registered UM7 expected policy required.");
         var group = groups.Read(intent.PlanId)
             ?? throw new InvalidOperationException("Registered UM7 group policy required.");
+        var individuals = new UserManager7ExpectedIndividualPolicyStore(databasePath);
+        int shared = individuals.Read(intent.PlanId)
+            ?? throw new InvalidOperationException("Registered UM7 individual policy required.");
+        string expectedSharedUsers = shared.ToString(System.Globalization.CultureInfo.InvariantCulture);
         UserManager7PolicyComparison.RequireBoundScope(expected, scope);
         var audit = await ReadBoundAsync(databasePath, intent.RouterId, timeout,
             (session, token) => session.AuditUm7IndividualPolicyAsync(scope, group, expectedSharedUsers, timeout, token),
@@ -423,6 +427,7 @@ internal static class RouterOsReadRecovery
         var retained = plans.Read(intent.PlanId);
         if (audit.GroupAudit.LinkAudit.Scope != scope || audit.GroupAudit.Group != group ||
             journal.ReadPositiveLinkScope(reservationId) != scope || groups.Read(intent.PlanId) != group ||
+            individuals.Read(intent.PlanId) != shared ||
             retained is null || !UserManager7ExpectedPolicyStore.Same(expected, retained))
             throw new InvalidOperationException("Retained UM7 policy scope changed during individual audit.");
         UserManager7PolicyComparison.RequireMatch(expected, audit.GroupAudit.LinkAudit);
