@@ -120,6 +120,26 @@ internal static class RouterOsReadRecovery
         return observed;
     }
 
+    [SupportedOSPlatform("windows")]
+    internal static Task<HotspotLocalUser?> FindBoundHotspotLocalUserAsync(string databasePath,
+        Guid routerId, string username, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        HotspotRecords.ValidateName(username, nameof(username));
+        return ReadBoundAsync(databasePath, routerId, timeout,
+            (session, token) => session.FindHotspotLocalUserAsync(username, timeout, token), cancellationToken);
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static Task<HotspotLocalProfile?> FindBoundHotspotLocalProfileAsync(string databasePath,
+        Guid routerId, string name, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        HotspotRecords.ValidateName(name, nameof(name));
+        return ReadBoundAsync(databasePath, routerId, timeout,
+            (session, token) => session.FindHotspotLocalProfileAsync(name, timeout, token), cancellationToken);
+    }
+
     internal static Task<UserManager7Account?> FindUserManager7AccountAsync(string username,
         string host, string certificateName, ReadOnlyMemory<byte> login, ReadOnlyMemory<byte> password,
         int port = 8729, TimeSpan? timeout = null, ReadOnlyMemory<byte> trustedRootDer = default,
