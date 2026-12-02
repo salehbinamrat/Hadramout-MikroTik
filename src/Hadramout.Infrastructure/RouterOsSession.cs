@@ -509,9 +509,31 @@ internal sealed class RouterOsSession : IDisposable
         string expectedSharedUsers, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
         AuditUm7IndividualPolicyCoreAsync(scope, expectedGroup, expectedSharedUsers, true, timeout, cancellationToken);
 
+    // Read-only qualification: bracket the full policy audit with exact release
+    // observations on the same session and deadline, not separate connections.
+    internal Task<UserManager7IndividualPolicyAudit> ReviewUm7ReleaseBoundPreactivationAsync(
+        UserManager7PositiveLinkScope scope, UserManager7GroupPolicy expectedGroup,
+        string expectedSharedUsers, string expectedSystem, string expectedPackage,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        UserManager7SignedLabEvidence.RequireCompatibleRelease(expectedSystem, expectedPackage);
+        UserManager7LabReleaseObservation? first = null;
+        async Task Observe(Stream stream, CancellationToken token)
+        {
+            var current = UserManager7LabReleaseObservation.RequireMatch(
+                await DiscoverCoreAsync(stream, token).ConfigureAwait(false), expectedSystem, expectedPackage);
+            if (first is not null && first != current)
+                throw new InvalidDataException("UM7 release changed across preactivation review.");
+            first = current;
+        }
+        return AuditUm7IndividualPolicyCoreAsync(scope, expectedGroup, expectedSharedUsers,
+            true, timeout, cancellationToken, Observe);
+    }
+
     private async Task<UserManager7IndividualPolicyAudit> AuditUm7IndividualPolicyCoreAsync(
         UserManager7PositiveLinkScope scope, UserManager7GroupPolicy expectedGroup,
-        string expectedSharedUsers, bool preactivation, TimeSpan? timeout, CancellationToken cancellationToken)
+        string expectedSharedUsers, bool preactivation, TimeSpan? timeout, CancellationToken cancellationToken,
+        Func<Stream, CancellationToken, Task>? observeRelease = null)
     {
         ValidateUm7PositiveLinkScope(scope);
         _ = UserManager7ExpectedIndividualPolicyStore.ParseSharedUsers(expectedSharedUsers);
@@ -534,7 +556,7 @@ internal sealed class RouterOsSession : IDisposable
                     await ReadUm7ActiveSessionsCoreAsync(stream, intent.Username, token).ConfigureAwait(false));
         }
         var audit = await AuditUm7GroupPolicyCoreAsync(scope, expectedGroup, InspectUser,
-            timeout, cancellationToken, preactivation ? expectedSharedUsers : null).ConfigureAwait(false);
+            timeout, cancellationToken, preactivation ? expectedSharedUsers : null, observeRelease).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return new(audit, first ?? throw new InvalidDataException("Missing UM7 individual policy observation."));
     }
@@ -542,7 +564,8 @@ internal sealed class RouterOsSession : IDisposable
     private async Task<UserManager7GroupPolicyAudit> AuditUm7GroupPolicyCoreAsync(
         UserManager7PositiveLinkScope scope, UserManager7GroupPolicy expected,
         Func<Stream, CancellationToken, Task>? inspectUser,
-        TimeSpan? timeout, CancellationToken cancellationToken, string? preactivationSharedUsers = null)
+        TimeSpan? timeout, CancellationToken cancellationToken, string? preactivationSharedUsers = null,
+        Func<Stream, CancellationToken, Task>? observeRelease = null)
     {
         ValidateUm7PositiveLinkScope(scope);
         UserManager7ExpectedGroupPolicyStore.Validate(expected);
@@ -564,14 +587,15 @@ internal sealed class RouterOsSession : IDisposable
                 await inspectUser(stream, token).ConfigureAwait(false);
         }
         var audit = await AuditUm7PositiveLinkPolicyCoreAsync(scope, InspectGroup, timeout,
-            cancellationToken, preactivationSharedUsers).ConfigureAwait(false);
+            cancellationToken, preactivationSharedUsers, observeRelease).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         return new(audit, first ?? throw new InvalidDataException("Missing UM7 group policy observation."));
     }
 
     private async Task<UserManager7PositiveLinkPolicyAudit> AuditUm7PositiveLinkPolicyCoreAsync(
         UserManager7PositiveLinkScope scope, Func<Stream, CancellationToken, Task>? inspectGroup,
-        TimeSpan? timeout, CancellationToken cancellationToken, string? preactivationSharedUsers = null)
+        TimeSpan? timeout, CancellationToken cancellationToken, string? preactivationSharedUsers = null,
+        Func<Stream, CancellationToken, Task>? observeRelease = null)
     {
         ValidateUm7PositiveLinkScope(scope);
         UserManager7LinkedPolicy? first = null;
@@ -600,7 +624,7 @@ internal sealed class RouterOsSession : IDisposable
         }
         var observation = await ReadUm7LinkIdentityAsync(scope.Creation, scope.Claim, scope.AssignmentRemoteId,
             acknowledged: scope.Acknowledgement is not null, timeout, cancellationToken, Inspect,
-            preactivationSharedUsers).ConfigureAwait(false);
+            preactivationSharedUsers, observeRelease).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (observation is null || first is null)
             throw new InvalidDataException("Retained UM7 assignment policy is not visible.");
@@ -611,7 +635,8 @@ internal sealed class RouterOsSession : IDisposable
         UserManager7ProfileLinkScope creation, UserManager7ProfileLinkClaim claim,
         string? returned, bool acknowledged, TimeSpan? timeout, CancellationToken cancellationToken,
         Func<Stream, UserManager7Profile, CancellationToken, Task>? inspectPolicy = null,
-        string? preactivationSharedUsers = null)
+        string? preactivationSharedUsers = null,
+        Func<Stream, CancellationToken, Task>? observeRelease = null)
     {
         var intent = creation.Intent;
         UserManager6Records.ValidateKey(intent.Username, nameof(intent.Username));
@@ -631,7 +656,9 @@ internal sealed class RouterOsSession : IDisposable
             throw new ArgumentException("Valid UM7 link review scope required.", nameof(creation));
         return WithReadSessionAsync<UserManager7Assignment?>(async (stream, token) =>
         {
-            await RequireUserManager7FamilyAsync(stream, token).ConfigureAwait(false);
+            if (observeRelease is null)
+                await RequireUserManager7FamilyAsync(stream, token).ConfigureAwait(false);
+            else await observeRelease(stream, token).ConfigureAwait(false);
             var settings = await ReadUm7ServiceSettingsCoreAsync(stream, token).ConfigureAwait(false);
             if (settings.Enabled != true || settings.UseProfiles != true)
                 throw new InvalidDataException("UM7 service policy not explicitly enabled.");
@@ -664,6 +691,7 @@ internal sealed class RouterOsSession : IDisposable
                 UserManager7PreactivationChecks.RequireReadyAssignment(second);
             if (inspectPolicy is not null) await inspectPolicy(stream, profile, token).ConfigureAwait(false);
             if (first != second) throw new InvalidDataException("UM7 assignment changed during read.");
+            if (observeRelease is not null) await observeRelease(stream, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             return second;
         }, timeout, cancellationToken);
