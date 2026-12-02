@@ -2449,7 +2449,7 @@ public sealed class DatabaseDurabilityTests
             RecreateLegacyFixture(c, 19);
         }
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
         Assert.Equal(new UserManager7AcknowledgedLinkScope(creation, claim, new("*4")), journal.ReadAcknowledgedLinkScope(id));
         Assert.Null(journal.ReadLinkObservationId(id));
     }
@@ -2647,7 +2647,7 @@ public sealed class DatabaseDurabilityTests
             RecreateLegacyFixture(c, 20);
         }
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
         Assert.Equal(scope, journal.ReadUncertainLinkScope(id));
         Assert.Null(journal.ReadLinkRecovery(id));
     }
@@ -2777,7 +2777,7 @@ public sealed class DatabaseDurabilityTests
         var expected = ExpectedUm7Policy(file.Path);
         using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 21);
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
         var store = new UserManager7ExpectedPolicyStore(file.Path);
         Assert.Null(store.Read(expected.PlanId));
         Assert.True(store.Register(expected));
@@ -2885,7 +2885,7 @@ public sealed class DatabaseDurabilityTests
         Assert.True(new UserManager7ExpectedPolicyStore(file.Path).Register(plan));
         using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 22);
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
         var store = new UserManager7ExpectedGroupPolicyStore(file.Path);
         Assert.Null(store.Read(plan.PlanId));
         using (var c = DatabaseStore.OpenExisting(file.Path))
@@ -2979,7 +2979,7 @@ public sealed class DatabaseDurabilityTests
         var plan = SeedUm7IndividualBaseline(file.Path);
         using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 23);
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
         var store = new UserManager7ExpectedIndividualPolicyStore(file.Path);
         Assert.Null(store.Read(plan.PlanId));
         Assert.True(store.Register(plan.PlanId, 1));
@@ -3160,7 +3160,7 @@ public sealed class DatabaseDurabilityTests
         var id = review.GroupAudit.LinkAudit.Scope.Creation.Intent.ReservationId;
         using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 24);
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
         var store = new UserManager7ActivationPreparationStore(file.Path);
         Assert.Null(store.Read(id));
         Assert.True(store.TryPrepare(review));
@@ -3290,7 +3290,7 @@ public sealed class DatabaseDurabilityTests
         Assert.True(new UserManager7ActivationPreparationStore(file.Path).TryPrepare(review));
         using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 25);
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
         var store = new UserManager7ActivationQualificationClaimStore(file.Path);
         Assert.Null(store.Read(id));
         Assert.True(store.TryClaimForQualification(review, new string('A', 64)));
@@ -3358,7 +3358,7 @@ public sealed class DatabaseDurabilityTests
         {
             using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 26);
             using (var c = DatabaseStore.OpenExisting(file.Path))
-                Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
+                Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
             Assert.Null(store.Read(i.ReservationId));
         }
         using (var c = DatabaseStore.OpenExisting(file.Path))
@@ -3426,6 +3426,155 @@ public sealed class DatabaseDurabilityTests
         Assert.Throws<InvalidOperationException>(() => UserManager7ReviewChallengeStore.RequireEquivalentForRestore(issued.Path, file.Path));
     }
 
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("recovered")]
+    [InlineData("concurrent")]
+    [InlineData("standalone-consumed")]
+    [InlineData("legacy-pair-migration")]
+    [InlineData("legacy-claim")]
+    [InlineData("claim-after-issue")]
+    [InlineData("bad-signature")]
+    [InlineData("expired")]
+    [InlineData("rollback")]
+    [InlineData("migration")]
+    [SupportedOSPlatform("windows")]
+    public void Um7ReviewedClaimIsAtomicAndCannotPromoteLegacyRecords(string scenario)
+    {
+        using var file = new TestFile();
+        using var before = new TestFile();
+        using var same = new TestFile();
+        var review = SeedUm7ActivationReview(file.Path, scenario == "recovered");
+        var scope = review.GroupAudit.LinkAudit.Scope;
+        var i = scope.Creation.Intent;
+        var expected = new UserManager7LabEvidenceScope(i.RouterId, i.ReservationId, i.LeafSha256,
+            scope.Claim.AccountRemoteId, scope.AssignmentRemoteId, new string('b', 40), "isolated-test");
+        var now = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+        byte[] trace = "synthetic fixture only"u8.ToArray();
+        var evidence = new UserManager7LabEvidence(expected, "7.21.1", "7.21.1", "reviewer-01",
+            now.AddHours(-1), ReviewHash(trace), UserManager7SignedLabEvidence.RequiredCaseMask);
+        using var reviewer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var op = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        byte[] reviewerKey = reviewer.ExportSubjectPublicKeyInfo(), operatorKey = op.ExportSubjectPublicKeyInfo();
+        string reviewerPin = ReviewHash(reviewerKey), operatorPin = ReviewHash(operatorKey);
+        byte[] evidenceSignature = reviewer.SignData(UserManager7SignedLabEvidence.Encode(evidence),
+            HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        var challenges = new UserManager7ReviewChallengeStore(file.Path);
+        var claims = new UserManager7ActivationQualificationClaimStore(file.Path);
+        var provenance = new UserManager7ReviewedActivationClaimStore(file.Path);
+        Assert.True(new UserManager7ActivationPreparationStore(file.Path).TryPrepare(review));
+        UserManager7ReviewChallenge Issue() => challenges.Issue(review, evidence, expected, evidence.ReviewerId,
+            reviewerKey, reviewerPin, trace, evidenceSignature, "operator-01", operatorPin, now);
+        if (scenario == "legacy-claim")
+        {
+            Assert.True(claims.TryClaimForQualification(review, new string('A', 64)));
+            Assert.Throws<InvalidOperationException>(() => Issue());
+            Assert.Null(provenance.Read(i.ReservationId));
+            return;
+        }
+        var challenge = Issue();
+        if (scenario == "migration")
+        {
+            using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 27);
+            using (var c = DatabaseStore.OpenExisting(file.Path))
+                Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(challenge, challenges.Read(i.ReservationId));
+            Assert.Null(provenance.Read(i.ReservationId));
+        }
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        using (var copy = before.OpenRaw()) c.BackupDatabase(copy);
+        var approval = new UserManager7OperatorReview(challenge.ChallengeId, challenge.OperatorId,
+            challenge.EvidenceSha256, reviewerPin, now, now.AddMinutes(4));
+        byte[] signature = op.SignData(UserManager7DualSignedReview.Encode(approval),
+            HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        var clock = scenario == "expired" ? challenge.ExpiresAtUtc : now.AddMinutes(1);
+        bool Consume() => challenges.Consume(review, evidence, expected, evidence.ReviewerId, reviewerKey,
+            reviewerPin, trace, evidenceSignature, approval, challenge.OperatorId, operatorKey, operatorPin, signature, clock);
+        bool Atomic() => new UserManager7ReviewChallengeStore(file.Path).ConsumeAndClaimForQualification(review,
+            evidence, expected, evidence.ReviewerId, reviewerKey, reviewerPin, trace, evidenceSignature, approval,
+            challenge.OperatorId, operatorKey, operatorPin, signature, clock);
+
+        if (scenario == "legacy-pair-migration")
+        {
+            Assert.True(Consume());
+            Assert.True(claims.TryClaimForQualification(review, challenge.EvidenceSha256));
+            using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 27);
+            using (var c = DatabaseStore.OpenExisting(file.Path))
+                Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
+            Assert.NotNull(challenges.Read(i.ReservationId)!.ApprovalSha256);
+            Assert.NotNull(claims.Read(i.ReservationId));
+            Assert.Null(provenance.Read(i.ReservationId));
+            Assert.Throws<InvalidOperationException>(() => Atomic());
+            return;
+        }
+        if (scenario == "standalone-consumed")
+        {
+            Assert.True(Consume());
+            Assert.Throws<InvalidOperationException>(() => Atomic());
+            Assert.Null(claims.Read(i.ReservationId));
+            Assert.Null(provenance.Read(i.ReservationId));
+            return;
+        }
+        if (scenario == "claim-after-issue")
+        {
+            Assert.True(claims.TryClaimForQualification(review, challenge.EvidenceSha256));
+            Assert.Throws<InvalidOperationException>(() => Atomic());
+            Assert.Throws<InvalidOperationException>(() => Consume());
+            Assert.Equal(challenge, challenges.Read(i.ReservationId));
+            Assert.Null(provenance.Read(i.ReservationId));
+            return;
+        }
+        if (scenario == "bad-signature") signature[0] ^= 1;
+        if (scenario == "rollback")
+        {
+            // Inject a failure at the last write; earlier two writes must roll back.
+            using (var c = DatabaseStore.OpenExisting(file.Path))
+                Execute(c, "CREATE TRIGGER test_reviewed_failure BEFORE INSERT ON um7_reviewed_activation_claims BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;");
+            Assert.Throws<SqliteException>(() => Atomic());
+            Assert.Equal(challenge, challenges.Read(i.ReservationId));
+            Assert.Null(claims.Read(i.ReservationId));
+            Assert.Null(provenance.Read(i.ReservationId));
+            using (var c = DatabaseStore.OpenExisting(file.Path)) Execute(c, "DROP TRIGGER test_reviewed_failure;");
+        }
+        if (scenario is "expired" or "bad-signature")
+        {
+            if (scenario == "expired") Assert.Throws<InvalidOperationException>(() => Atomic());
+            else Assert.Throws<InvalidDataException>(() => Atomic());
+            Assert.Equal(challenge, challenges.Read(i.ReservationId));
+            Assert.Null(claims.Read(i.ReservationId));
+            Assert.Null(provenance.Read(i.ReservationId));
+            return;
+        }
+        if (scenario == "concurrent")
+        {
+            bool first = false, second = false;
+            Parallel.Invoke(() => first = Atomic(), () => second = Atomic());
+            Assert.NotEqual(first, second);
+        }
+        else Assert.True(Atomic());
+        Assert.False(Atomic());
+        Assert.False(Consume());
+        string digest = ReviewHash(UserManager7DualSignedReview.Encode(approval));
+        Assert.Equal(challenge with { ApprovalSha256 = digest }, challenges.Read(i.ReservationId));
+        Assert.Equal(new UserManager7ActivationQualificationClaim(scope.AssignmentRemoteId,
+            challenge.EvidenceSha256, UserManager7ActivationQualificationState.Claimed), claims.Read(i.ReservationId));
+        Assert.Equal(new UserManager7ReviewedActivationClaim(challenge.ChallengeId, digest), provenance.Read(i.ReservationId));
+        Assert.True(claims.TryMarkIndeterminate(i.ReservationId));
+        Assert.False(Atomic());
+        Assert.Equal(UserManager7ActivationQualificationState.Indeterminate, claims.Read(i.ReservationId)!.State);
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        {
+            Assert.Throws<SqliteException>(() => Execute(c, "UPDATE um7_reviewed_activation_claims SET ApprovalSha256=hex(randomblob(32));"));
+            Assert.Throws<SqliteException>(() => Execute(c, "DELETE FROM um7_reviewed_activation_claims;"));
+            Assert.Throws<SqliteException>(() => Execute(c, "INSERT OR REPLACE INTO um7_reviewed_activation_claims SELECT * FROM um7_reviewed_activation_claims;"));
+            using var copy = same.OpenRaw();
+            c.BackupDatabase(copy);
+        }
+        UserManager7ReviewedActivationClaimStore.RequireEquivalentForRestore(file.Path, same.Path);
+        Assert.Throws<InvalidOperationException>(() => UserManager7ReviewedActivationClaimStore.RequireEquivalentForRestore(file.Path, before.Path));
+        Assert.Throws<InvalidOperationException>(() => UserManager7ReviewedActivationClaimStore.RequireEquivalentForRestore(before.Path, file.Path));
+    }
+
     private static Guid SeedUm7SecretIntent(string path)
     {
         Guid id = SeedReservation(path, BackendKind.UserManager7);
@@ -3476,13 +3625,14 @@ public sealed class DatabaseDurabilityTests
     // guard in sync with new migrations; never silently leave a newer table behind.
     internal static void RecreateLegacyFixture(SqliteConnection c, int version)
     {
-        if (version is < 1 or > 26) throw new ArgumentOutOfRangeException(nameof(version));
-        Assert.Equal(27, DatabaseStore.CurrentSchemaVersion);
-        Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
+        if (version is < 1 or > 27) throw new ArgumentOutOfRangeException(nameof(version));
+        Assert.Equal(28, DatabaseStore.CurrentSchemaVersion);
+        Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
         using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "DROP TABLE um7_review_challenges;";
+        cmd.CommandText = "DROP TABLE um7_reviewed_activation_claims;";
+        if (version < 27) cmd.CommandText += " DROP TABLE um7_review_challenges;";
         if (version < 26) cmd.CommandText += " DROP TABLE um7_activation_qualification_claims;";
         if (version < 25) cmd.CommandText += " DROP TABLE um7_activation_preparations;";
         if (version < 24) cmd.CommandText += " DROP TABLE um7_expected_individual_policies;";
@@ -3515,7 +3665,7 @@ public sealed class DatabaseDurabilityTests
 
         cmd.Transaction = null;
         cmd.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%';";
-        Assert.Equal(version == 26 ? 30L : version == 25 ? 29L : version == 24 ? 28L : version == 23 ? 27L : version == 22 ? 26L : version == 21 ? 25L : version == 20 ? 24L : version == 19 ? 23L : version == 18 ? 22L : version == 17 ? 21L : version == 16 ? 20L : version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
+        Assert.Equal(version == 27 ? 31L : version == 26 ? 30L : version == 25 ? 29L : version == 24 ? 28L : version == 23 ? 27L : version == 22 ? 26L : version == 21 ? 25L : version == 20 ? 24L : version == 19 ? 23L : version == 18 ? 22L : version == 17 ? 21L : version == 16 ? 20L : version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
         Assert.Equal((long)version, Scalar(c, "PRAGMA user_version;"));
     }
 
@@ -3546,6 +3696,7 @@ public sealed class DatabaseDurabilityTests
     [InlineData(24)]
     [InlineData(25)]
     [InlineData(26)]
+    [InlineData(27)]
     public void EveryLegacyFixtureHasOnlyItsOwnSchemaAndUpgrades(int version)
     {
         using var file = new TestFile();

@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 27;
+    public const int CurrentSchemaVersion = 28;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -254,6 +254,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV27);
             Execute(connection, tx, "PRAGMA user_version=27;");
             version = 27;
+        }
+
+        if (version == 27)
+        {
+            Execute(connection, tx, SchemaV28);
+            Execute(connection, tx, "PRAGMA user_version=28;");
+            version = 28;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1085,5 +1092,32 @@ public static class DatabaseStore
         BEGIN SELECT RAISE(ABORT,'UM7 review challenge cannot be rearmed or replaced'); END;
         CREATE TRIGGER um7_review_challenge_no_delete BEFORE DELETE ON um7_review_challenges
         BEGIN SELECT RAISE(ABORT,'UM7 review challenge is retained'); END;
+        """;
+
+    // Historical proof of atomic offline review consumption and qualification
+    // claim creation. Legacy rows are never promoted by migration.
+    private const string SchemaV28 = """
+        CREATE TABLE um7_reviewed_activation_claims (
+            ReservationId TEXT NOT NULL PRIMARY KEY,
+            ChallengeId TEXT COLLATE BINARY NOT NULL UNIQUE,
+            ApprovalSha256 TEXT COLLATE BINARY NOT NULL,
+            FOREIGN KEY(ReservationId) REFERENCES um7_activation_qualification_claims(ReservationId) ON DELETE RESTRICT,
+            FOREIGN KEY(ReservationId) REFERENCES um7_review_challenges(ReservationId) ON DELETE RESTRICT
+        );
+        CREATE TRIGGER um7_reviewed_claim_insert_guard BEFORE INSERT ON um7_reviewed_activation_claims
+        WHEN EXISTS (SELECT 1 FROM um7_reviewed_activation_claims
+                WHERE ReservationId=NEW.ReservationId OR ChallengeId=NEW.ChallengeId)
+            OR NOT EXISTS (
+                SELECT 1 FROM um7_review_challenges r
+                JOIN um7_activation_qualification_claims q ON q.ReservationId=r.ReservationId
+                JOIN um7_activation_preparations p ON p.ReservationId=q.ReservationId
+                WHERE r.ReservationId=NEW.ReservationId AND r.ChallengeId=NEW.ChallengeId
+                    AND r.ApprovalSha256=NEW.ApprovalSha256 AND r.EvidenceSha256=q.EvidenceSha256
+                    AND q.AssignmentRemoteId=p.AssignmentRemoteId AND q.State=2)
+        BEGIN SELECT RAISE(ABORT,'Matching unique consumed review and qualification claim required'); END;
+        CREATE TRIGGER um7_reviewed_claim_no_update BEFORE UPDATE ON um7_reviewed_activation_claims
+        BEGIN SELECT RAISE(ABORT,'UM7 reviewed qualification claim is immutable'); END;
+        CREATE TRIGGER um7_reviewed_claim_no_delete BEFORE DELETE ON um7_reviewed_activation_claims
+        BEGIN SELECT RAISE(ABORT,'UM7 reviewed qualification claim is retained'); END;
         """;
 }
