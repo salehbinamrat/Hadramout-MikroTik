@@ -15,6 +15,8 @@ public sealed class UserManager7DualSignedReviewTests
     [InlineData("valid")]
     [InlineData("valid-boundary")]
     [InlineData("same-key")]
+    [InlineData("same-key-alternate-encoding")]
+    [InlineData("wrong-curve-key")]
     [InlineData("same-id")]
     [InlineData("case-alias")]
     [InlineData("wrong-challenge")]
@@ -81,6 +83,21 @@ public sealed class UserManager7DualSignedReviewTests
                 operatorKey = reviewerKey;
                 operatorPin = reviewerPin;
                 signature = Sign(reviewer, UserManager7DualSignedReview.Encode(approval));
+                break;
+            case "same-key-alternate-encoding":
+                // Non-minimal BER length of the same DER SubjectPublicKeyInfo.
+                // Whether import rejects or accepts BER, the role separation
+                // cannot be bypassed by pinning another encoding of this key.
+                Assert.Equal(0x30, (int)reviewerKey[0]);
+                Assert.Equal(reviewerKey.Length - 2, (int)reviewerKey[1]);
+                operatorKey = [0x30, 0x81, reviewerKey[1], .. reviewerKey[2..]];
+                operatorPin = Hash(operatorKey);
+                signature = Sign(reviewer, UserManager7DualSignedReview.Encode(approval));
+                break;
+            case "wrong-curve-key":
+                using (var wrongCurve = ECDsa.Create(ECCurve.NamedCurves.nistP384))
+                    operatorKey = wrongCurve.ExportSubjectPublicKeyInfo();
+                operatorPin = Hash(operatorKey);
                 break;
             case "empty-challenge": challenge = Guid.Empty; break;
             case "tampered-approval": approval = approval with { ExpiresAtUtc = Now.AddMinutes(2) }; break;
