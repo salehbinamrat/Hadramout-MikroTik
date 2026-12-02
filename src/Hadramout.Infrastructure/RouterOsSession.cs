@@ -95,16 +95,36 @@ internal sealed class RouterOsSession : IDisposable
     // Both reads share a session gate and a single deadline. Not an atomic remote snapshot.
     internal Task<RouterOsInventory> DiscoverAsync(TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
-        WithReadSessionAsync(async (stream, token) =>
+        WithReadSessionAsync(DiscoverCoreAsync, timeout, cancellationToken);
+
+    private async Task<RouterOsInventory> DiscoverCoreAsync(Stream stream, CancellationToken token)
+    {
+        string version = await ReadVersionCoreAsync(stream, token).ConfigureAwait(false);
+        if (RouterOsInventory.ClassifyVersion(version) == RouterOsFamily.Unsupported)
+            return RouterOsInventory.Classify(version, [], inventoryRead: false);
+        var packages = await ReadCommandAsync(stream,
+            ["/system/package/print"u8.ToArray(), "=.proplist=name,version,disabled,scheduled"u8.ToArray()],
+            RouterOsInventory.ParsePackage, 256, token).ConfigureAwait(false);
+        return RouterOsInventory.Classify(version, packages, inventoryRead: true);
+    }
+
+    internal Task<UserManager7LabReleaseObservation> ObserveUm7LabReleaseAsync(
+        string expectedSystem, string expectedPackage, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        UserManager7SignedLabEvidence.RequireCompatibleRelease(expectedSystem, expectedPackage);
+        return WithReadSessionAsync(async (stream, token) =>
         {
-            string version = await ReadVersionCoreAsync(stream, token).ConfigureAwait(false);
-            if (RouterOsInventory.ClassifyVersion(version) == RouterOsFamily.Unsupported)
-                return RouterOsInventory.Classify(version, [], inventoryRead: false);
-            var packages = await ReadCommandAsync(stream,
-                ["/system/package/print"u8.ToArray(), "=.proplist=name,version,disabled,scheduled"u8.ToArray()],
-                RouterOsInventory.ParsePackage, 256, token).ConfigureAwait(false);
-            return RouterOsInventory.Classify(version, packages, inventoryRead: true);
+            var first = UserManager7LabReleaseObservation.RequireMatch(
+                await DiscoverCoreAsync(stream, token).ConfigureAwait(false), expectedSystem, expectedPackage);
+            var second = UserManager7LabReleaseObservation.RequireMatch(
+                await DiscoverCoreAsync(stream, token).ConfigureAwait(false), expectedSystem, expectedPackage);
+            if (first != second)
+                throw new InvalidDataException("UM7 release observation changed during review.");
+            token.ThrowIfCancellationRequested();
+            return second;
         }, timeout, cancellationToken);
+    }
 
     // Probe one account menu per call. A rejected or terminated command invalidates this
     // session; probing a different menu then requires a new authenticated connection.
