@@ -1098,11 +1098,11 @@ public static class DatabaseStore
     // claim creation. Legacy rows are never promoted by migration.
     private const string SchemaV28 = """
         CREATE TABLE um7_reviewed_activation_claims (
-            ReservationId TEXT NOT NULL PRIMARY KEY
-                REFERENCES um7_activation_qualification_claims(ReservationId) ON DELETE RESTRICT
-                REFERENCES um7_review_challenges(ReservationId) ON DELETE RESTRICT,
+            ReservationId TEXT NOT NULL PRIMARY KEY,
             ChallengeId TEXT COLLATE BINARY NOT NULL UNIQUE,
-            ApprovalSha256 TEXT COLLATE BINARY NOT NULL
+            ApprovalSha256 TEXT COLLATE BINARY NOT NULL,
+            FOREIGN KEY(ReservationId) REFERENCES um7_activation_qualification_claims(ReservationId) ON DELETE RESTRICT,
+            FOREIGN KEY(ReservationId) REFERENCES um7_review_challenges(ReservationId) ON DELETE RESTRICT
         );
         CREATE TRIGGER um7_reviewed_claim_insert_guard BEFORE INSERT ON um7_reviewed_activation_claims
         WHEN EXISTS (SELECT 1 FROM um7_reviewed_activation_claims
