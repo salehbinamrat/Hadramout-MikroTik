@@ -2449,10 +2449,21 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("preactivation-pre-session-first")]
     [InlineData("preactivation-pre-session-late")]
     [InlineData("preactivation-v6")]
+    [InlineData("combined-match")]
+    [InlineData("combined-early-system")]
+    [InlineData("combined-early-package")]
+    [InlineData("combined-late-system")]
+    [InlineData("combined-late-package")]
+    [InlineData("combined-late-schedule")]
+    [InlineData("combined-raw-drift")]
+    [InlineData("combined-pre-session-late")]
     public async Task Um7LinkReadbackRequiresExactStableIdentity(string condition)
     {
-        bool preactivation = condition.StartsWith("preactivation-", StringComparison.Ordinal);
-        if (preactivation) condition = condition["preactivation-".Length..];
+        bool combined = condition.StartsWith("combined-", StringComparison.Ordinal);
+        if (combined) condition = condition["combined-".Length..];
+        bool preactivation = combined || condition.StartsWith("preactivation-", StringComparison.Ordinal);
+        if (preactivation && !combined) condition = condition["preactivation-".Length..];
+        if (combined && condition == "match") condition = "pre-off";
         bool individual = preactivation || condition.StartsWith("individual-", StringComparison.Ordinal);
         if (individual && !preactivation) condition = condition["individual-".Length..];
         bool individualSuccess = condition is ("user-match" or "pre-off" or "pre-equal");
@@ -2488,7 +2499,12 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         Guid reservation = Guid.Parse("aabbccdd-1122-3344-5566-778899aabbcc");
         Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
         {
-            await PrepareProbePeerAsync(tls, token, condition == "v6" ? "6.49.19" : "7.21.1");
+            if (combined)
+            {
+                await AssertLoginAsync(tls, token);
+                await RouterOsWireCodec.WriteSentenceAsync(tls, ["!done"u8.ToArray()], token);
+            }
+            else await PrepareProbePeerAsync(tls, token, condition == "v6" ? "6.49.19" : "7.21.1");
             async Task Expect(params string[] expected)
             {
                 var request = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
@@ -2633,6 +2649,24 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     await Row("!re", "=.id=*a", "=user=001", "=active=yes", "=ended=");
                 await Row("!done");
             }
+            async Task Release(bool second)
+            {
+                await AssertVersionRequestAsync(tls, token);
+                string version = condition == "early-system" || (second && condition == "late-system")
+                    ? "7.22 (stable)" : second && condition == "raw-drift" ? "7.21.1 (long-term)" : "7.21.1 (stable)";
+                await Row("!re", "=version=" + version);
+                await Row("!done");
+                await AssertPackageRequestAsync(tls, token);
+                string package = condition == "early-package" || (second && condition == "late-package") ? "7.22" : "7.21.1";
+                await Row("!re", "=name=user-manager", "=version=" + package, "=disabled=no",
+                    second && condition == "late-schedule" ? "=scheduled=upgrade" : "=scheduled=");
+                await Row("!done");
+            }
+            if (combined)
+            {
+                await Release(false);
+                if (condition is "early-system" or "early-package") { await Closed(); return; }
+            }
             if (condition == "v6") { await Closed(); return; }
             await Settings();
             await Account();
@@ -2693,6 +2727,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             if (groupPolicy) await GroupPolicy(true);
             if (individual) await IndividualPolicy(true);
             if (preactivation) await ActiveAccounting(true);
+            if (combined && condition != "pre-session-late") await Release(true);
             await Closed();
         });
         async Task<UserManager7Assignment?> Read()
@@ -2727,9 +2762,11 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                         UserManager7GroupPolicyAudit group;
                         if (individual)
                         {
-                            Task<UserManager7IndividualPolicyAudit> Review() => preactivation
-                                ? session.ReviewUm7PreactivationAsync(positive, expected, "1")
-                                : session.AuditUm7IndividualPolicyAsync(positive, expected, "1");
+                            Task<UserManager7IndividualPolicyAudit> Review() => combined
+                                ? session.ReviewUm7ReleaseBoundPreactivationAsync(positive, expected, "1", "7.21.1", "7.21.1")
+                                : preactivation
+                                    ? session.ReviewUm7PreactivationAsync(positive, expected, "1")
+                                    : session.AuditUm7IndividualPolicyAsync(positive, expected, "1");
                             if (!individualSuccess && condition != "v6")
                             {
                                 await Assert.ThrowsAsync<InvalidDataException>(Review);
