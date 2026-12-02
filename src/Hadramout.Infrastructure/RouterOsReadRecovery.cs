@@ -93,6 +93,33 @@ internal static class RouterOsReadRecovery
         ReadBoundAsync(databasePath, routerId, timeout,
             (session, token) => session.ReadVersionAsync(timeout, token), cancellationToken);
 
+    // Independent pinned release observation; not a signed statement or an
+    // authorization. Caller must hold managed generation and quiesce edits.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<UserManager7LabReleaseObservation> ObserveBoundUm7LabReleaseAsync(
+        string databasePath, UserManager7LabEvidenceScope expected,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        UserManager7SignedLabEvidence.RequireCompatibleRelease(expected.RouterOsVersion, expected.UserManagerVersion);
+        cancellationToken.ThrowIfCancellationRequested();
+        var journal = new UserManager7ProfileLinkJournal(databasePath);
+        var scope = journal.ReadPositiveLinkScope(expected.ReservationId);
+        var intent = scope.Creation.Intent;
+        if (intent.RouterId != expected.RouterId || intent.LeafSha256 != expected.LeafSha256 ||
+            scope.Claim.AccountRemoteId != expected.AccountRemoteId ||
+            scope.AssignmentRemoteId != expected.AssignmentRemoteId)
+            throw new InvalidOperationException("UM7 lab release scope does not match retained identity.");
+        var observed = await ReadBoundAsync(databasePath, intent.RouterId, timeout,
+            (session, token) => session.ObserveUm7LabReleaseAsync(expected.RouterOsVersion,
+                expected.UserManagerVersion, timeout, token), cancellationToken,
+            requiredPin: intent.LeafSha256).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (journal.ReadPositiveLinkScope(expected.ReservationId) != scope)
+            throw new InvalidOperationException("UM7 retained identity changed during release review.");
+        return observed;
+    }
+
     internal static Task<UserManager7Account?> FindUserManager7AccountAsync(string username,
         string host, string certificateName, ReadOnlyMemory<byte> login, ReadOnlyMemory<byte> password,
         int port = 8729, TimeSpan? timeout = null, ReadOnlyMemory<byte> trustedRootDer = default,
