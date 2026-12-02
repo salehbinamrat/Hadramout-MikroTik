@@ -20,10 +20,20 @@ internal sealed class UserManager7ActivationQualificationClaimStore(string datab
     {
         ArgumentNullException.ThrowIfNull(review);
         ValidateDigest(evidenceSha256);
-        var scope = review.GroupAudit.LinkAudit.Scope;
-        Guid id = scope.Creation.Intent.ReservationId;
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
+        bool claimed = TryClaim(c, tx, review, evidenceSha256);
+        if (claimed) tx.Commit();
+        return claimed;
+    }
+
+    internal static bool TryClaim(SqliteConnection c, SqliteTransaction tx,
+        UserManager7IndividualPolicyAudit review, string evidenceSha256)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        ValidateDigest(evidenceSha256);
+        var scope = review.GroupAudit.LinkAudit.Scope;
+        Guid id = scope.Creation.Intent.ReservationId;
         UserManager7ActivationPreparationStore.RequireMatchingReview(c, tx, review);
         if (UserManager7ActivationPreparationStore.Read(c, tx, id) != scope.AssignmentRemoteId)
             throw Conflict();
@@ -44,7 +54,6 @@ internal sealed class UserManager7ActivationQualificationClaimStore(string datab
         cmd.Parameters.AddWithValue("$remote", scope.AssignmentRemoteId);
         cmd.Parameters.AddWithValue("$digest", evidenceSha256);
         cmd.ExecuteNonQuery();
-        tx.Commit();
         return true;
     }
 
@@ -76,7 +85,7 @@ internal sealed class UserManager7ActivationQualificationClaimStore(string datab
         return Read(c, tx, id);
     }
 
-    private static UserManager7ActivationQualificationClaim? Read(SqliteConnection c, SqliteTransaction tx, Guid id)
+    internal static UserManager7ActivationQualificationClaim? Read(SqliteConnection c, SqliteTransaction tx, Guid id)
     {
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
