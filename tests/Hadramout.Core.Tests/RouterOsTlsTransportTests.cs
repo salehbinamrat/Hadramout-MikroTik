@@ -392,6 +392,92 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         finally { await serve; }
     }
 
+    [Theory]
+    [InlineData("match")]
+    [InlineData("numeric")]
+    [InlineData("system-mismatch")]
+    [InlineData("package-mismatch")]
+    [InlineData("disabled")]
+    [InlineData("unknown-disabled")]
+    [InlineData("scheduled")]
+    [InlineData("missing-scheduled")]
+    [InlineData("absent")]
+    [InlineData("late-system")]
+    [InlineData("late-package")]
+    [InlineData("late-schedule")]
+    [InlineData("raw-drift")]
+    [InlineData("v6")]
+    [InlineData("v8")]
+    public async Task Um7LabReleaseObservationRequiresTwoExactStableReads(string scenario)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        bool accepted = scenario is "match" or "numeric";
+        bool secondRead = accepted || scenario is "late-system" or "late-package" or "late-schedule" or "raw-drift";
+        Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+        {
+            await AssertLoginAsync(tls, token);
+            await RouterOsWireCodec.WriteSentenceAsync(tls, ["!done"u8.ToArray()], token);
+            async Task Inventory(bool second)
+            {
+                await AssertVersionRequestAsync(tls, token);
+                string version = scenario switch
+                {
+                    "v6" => "6.49.19 (long-term)",
+                    "v8" => "8.0",
+                    "system-mismatch" => "7.22 (stable)",
+                    "late-system" when second => "7.22 (stable)",
+                    "numeric" => "7.21.1",
+                    "raw-drift" when second => "7.21.1 (long-term)",
+                    _ => "7.21.1 (stable)"
+                };
+                await RouterOsWireCodec.WriteSentenceAsync(tls,
+                    ["!re"u8.ToArray(), Encoding.ASCII.GetBytes("=version=" + version)], token);
+                await RouterOsWireCodec.WriteSentenceAsync(tls, ["!done"u8.ToArray()], token);
+                if (scenario == "v8") return;
+                await AssertPackageRequestAsync(tls, token);
+                if (scenario != "absent")
+                {
+                    string package = scenario == "package-mismatch" || (second && scenario == "late-package")
+                        ? "7.22" : scenario == "v6" ? "6.49.19" : "7.21.1";
+                    var row = new List<ReadOnlyMemory<byte>>
+                    {
+                        "!re"u8.ToArray(), "=name=user-manager"u8.ToArray(),
+                        Encoding.ASCII.GetBytes("=version=" + package)
+                    };
+                    if (scenario != "unknown-disabled")
+                        row.Add(Encoding.ASCII.GetBytes(scenario == "disabled" ? "=disabled=yes" : "=disabled=no"));
+                    if (scenario != "missing-scheduled")
+                        row.Add(Encoding.ASCII.GetBytes(scenario == "scheduled" || (second && scenario == "late-schedule")
+                            ? "=scheduled=upgrade" : "=scheduled="));
+                    await RouterOsWireCodec.WriteSentenceAsync(tls, row.ToArray(), token);
+                }
+                await RouterOsWireCodec.WriteSentenceAsync(tls, ["!done"u8.ToArray()], token);
+            }
+            await Inventory(false);
+            if (secondRead) await Inventory(true);
+            byte[] buffer = new byte[1];
+            Assert.Equal(0, await tls.ReadAsync(buffer, token));
+        });
+        try
+        {
+            using var session = await ConnectSessionAsync(server, certificates);
+            if (accepted)
+            {
+                var result = await session.ObserveUm7LabReleaseAsync("7.21.1", "7.21.1");
+                Assert.Equal(scenario == "numeric" ? "7.21.1" : "7.21.1 (stable)", result.SystemVersionRaw);
+                Assert.Equal(new RouterOsPackage("user-manager", "7.21.1", false, ""), result.Package);
+            }
+            else
+            {
+                await Assert.ThrowsAsync<InvalidDataException>(() =>
+                    session.ObserveUm7LabReleaseAsync("7.21.1", "7.21.1"));
+                await Assert.ThrowsAsync<ObjectDisposedException>(() => session.ReadVersionAsync());
+            }
+        }
+        finally { await serve; }
+    }
+
     [Fact]
     public async Task UnsupportedVersionDoesNotQueryPackages()
     {
