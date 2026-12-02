@@ -32,7 +32,8 @@ internal sealed class UserManager7ReviewChallengeStore(string databasePath)
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
         RequirePrepared(c, tx, review, id);
-        if (Read(c, tx, id) is not null) throw Conflict();
+        if (Read(c, tx, id) is not null ||
+            UserManager7ActivationQualificationClaimStore.Read(c, tx, id) is not null) throw Conflict();
         // No renewal or replacement: expiry or cancellation requires reconciliation.
         var expires = nowUtc.AddMinutes(5);
         var challenge = new UserManager7ReviewChallenge(Guid.NewGuid(), digest, reviewerPin,
@@ -62,7 +63,21 @@ internal sealed class UserManager7ReviewChallengeStore(string databasePath)
         UserManager7LabEvidenceScope expected, string reviewerId, ReadOnlySpan<byte> reviewerKey,
         string reviewerPin, ReadOnlySpan<byte> trace, ReadOnlySpan<byte> evidenceSignature,
         UserManager7OperatorReview approval, string operatorId, ReadOnlySpan<byte> operatorKey,
-        string operatorPin, ReadOnlySpan<byte> approvalSignature, DateTimeOffset nowUtc)
+        string operatorPin, ReadOnlySpan<byte> approvalSignature, DateTimeOffset nowUtc) =>
+        ConsumeCore(review, evidence, expected, reviewerId, reviewerKey, reviewerPin, trace, evidenceSignature, approval, operatorId, operatorKey, operatorPin, approvalSignature, nowUtc, false);
+
+    internal bool ConsumeAndClaimForQualification(UserManager7IndividualPolicyAudit review, UserManager7LabEvidence evidence,
+        UserManager7LabEvidenceScope expected, string reviewerId, ReadOnlySpan<byte> reviewerKey,
+        string reviewerPin, ReadOnlySpan<byte> trace, ReadOnlySpan<byte> evidenceSignature,
+        UserManager7OperatorReview approval, string operatorId, ReadOnlySpan<byte> operatorKey,
+        string operatorPin, ReadOnlySpan<byte> approvalSignature, DateTimeOffset nowUtc) =>
+        ConsumeCore(review, evidence, expected, reviewerId, reviewerKey, reviewerPin, trace, evidenceSignature, approval, operatorId, operatorKey, operatorPin, approvalSignature, nowUtc, true);
+
+    private bool ConsumeCore(UserManager7IndividualPolicyAudit review, UserManager7LabEvidence evidence,
+        UserManager7LabEvidenceScope expected, string reviewerId, ReadOnlySpan<byte> reviewerKey,
+        string reviewerPin, ReadOnlySpan<byte> trace, ReadOnlySpan<byte> evidenceSignature,
+        UserManager7OperatorReview approval, string operatorId, ReadOnlySpan<byte> operatorKey,
+        string operatorPin, ReadOnlySpan<byte> approvalSignature, DateTimeOffset nowUtc, bool claimAtomically)
     {
         ArgumentNullException.ThrowIfNull(approval);
         var id = RequireScope(review, expected);
@@ -80,11 +95,17 @@ internal sealed class UserManager7ReviewChallengeStore(string databasePath)
         string digest = UserManager7DualSignedReview.Verify(evidence, expected, reviewerId, reviewerKey,
             reviewerPin, trace, evidenceSignature, approval, retained.ChallengeId, operatorId,
             operatorKey, operatorPin, approvalSignature, nowUtc);
+        var existingClaim = UserManager7ActivationQualificationClaimStore.Read(c, tx, id);
+        var integrated = UserManager7ReviewedActivationClaimStore.Read(c, tx, id);
         if (retained.ApprovalSha256 is not null)
         {
-            if (retained.ApprovalSha256 != digest) throw Conflict();
+            if (retained.ApprovalSha256 != digest ||
+                (claimAtomically && integrated is null)) throw Conflict();
             return false;
         }
+        // An older independent claim cannot be retrospectively upgraded. Also
+        // prevent consuming a challenge separately after any claim already exists.
+        if (existingClaim is not null || integrated is not null) throw Conflict();
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -94,6 +115,12 @@ internal sealed class UserManager7ReviewChallengeStore(string databasePath)
         cmd.Parameters.AddWithValue("$id", id);
         cmd.Parameters.AddWithValue("$approval", digest);
         if (cmd.ExecuteNonQuery() != 1) throw Conflict();
+        if (claimAtomically)
+        {
+            if (!UserManager7ActivationQualificationClaimStore.TryClaim(c, tx, review, retained.EvidenceSha256))
+                throw Conflict();
+            UserManager7ReviewedActivationClaimStore.Insert(c, tx, id, retained.ChallengeId, digest);
+        }
         tx.Commit();
         return true;
     }
@@ -128,7 +155,7 @@ internal sealed class UserManager7ReviewChallengeStore(string databasePath)
         return Read(c, tx, id);
     }
 
-    private static UserManager7ReviewChallenge? Read(SqliteConnection c, SqliteTransaction tx, Guid id)
+    internal static UserManager7ReviewChallenge? Read(SqliteConnection c, SqliteTransaction tx, Guid id)
     {
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
