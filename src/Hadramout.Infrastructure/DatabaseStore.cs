@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 26;
+    public const int CurrentSchemaVersion = 27;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -247,6 +247,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV26);
             Execute(connection, tx, "PRAGMA user_version=26;");
             version = 26;
+        }
+
+        if (version == 26)
+        {
+            Execute(connection, tx, SchemaV27);
+            Execute(connection, tx, "PRAGMA user_version=27;");
+            version = 27;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1035,5 +1042,48 @@ public static class DatabaseStore
         BEGIN SELECT RAISE(ABORT,'UM7 qualification claim cannot be rearmed or replaced'); END;
         CREATE TRIGGER um7_activation_qualification_no_delete BEFORE DELETE ON um7_activation_qualification_claims
         BEGIN SELECT RAISE(ABORT,'UM7 qualification claim is retained'); END;
+        """;
+
+    // Offline isolated review only. One challenge per prepared reservation;
+    // consumption is a historical record, never an activation capability.
+    private const string SchemaV27 = """
+        CREATE TABLE um7_review_challenges (
+            ReservationId TEXT NOT NULL PRIMARY KEY REFERENCES um7_activation_preparations(ReservationId) ON DELETE RESTRICT,
+            ChallengeId TEXT COLLATE BINARY NOT NULL UNIQUE CHECK(typeof(ChallengeId)='text'
+                AND length(ChallengeId)=32 AND ChallengeId NOT GLOB '*[^0-9a-f]*'
+                AND ChallengeId<>'00000000000000000000000000000000'),
+            EvidenceSha256 TEXT COLLATE BINARY NOT NULL CHECK(typeof(EvidenceSha256)='text'
+                AND length(EvidenceSha256)=64 AND EvidenceSha256 NOT GLOB '*[^0-9A-F]*'
+                AND EvidenceSha256<>hex(zeroblob(32)) AND instr(EvidenceSha256,char(0))=0),
+            ReviewerPin TEXT COLLATE BINARY NOT NULL CHECK(typeof(ReviewerPin)='text'
+                AND length(ReviewerPin)=64 AND ReviewerPin NOT GLOB '*[^0-9A-F]*' AND ReviewerPin<>hex(zeroblob(32))),
+            OperatorPin TEXT COLLATE BINARY NOT NULL CHECK(typeof(OperatorPin)='text'
+                AND length(OperatorPin)=64 AND OperatorPin NOT GLOB '*[^0-9A-F]*' AND OperatorPin<>hex(zeroblob(32))
+                AND OperatorPin<>ReviewerPin),
+            ReviewerId TEXT COLLATE BINARY NOT NULL CHECK(typeof(ReviewerId)='text' AND length(ReviewerId) BETWEEN 1 AND 128
+                AND ReviewerId NOT GLOB '*[^A-Za-z0-9._-]*' AND instr(ReviewerId,char(0))=0),
+            OperatorId TEXT COLLATE BINARY NOT NULL CHECK(typeof(OperatorId)='text' AND length(OperatorId) BETWEEN 1 AND 128
+                AND OperatorId NOT GLOB '*[^A-Za-z0-9._-]*' AND instr(OperatorId,char(0))=0
+                AND OperatorId<>ReviewerId COLLATE NOCASE),
+            IssuedTicks INTEGER NOT NULL CHECK(typeof(IssuedTicks)='integer' AND IssuedTicks BETWEEN 0 AND 3155378975999999999),
+            ExpiresTicks INTEGER NOT NULL CHECK(typeof(ExpiresTicks)='integer' AND ExpiresTicks BETWEEN 1 AND 3155378975999999999
+                AND ExpiresTicks>IssuedTicks AND ExpiresTicks-IssuedTicks<=3000000000),
+            ApprovalSha256 TEXT COLLATE BINARY NULL CHECK(ApprovalSha256 IS NULL OR
+                (typeof(ApprovalSha256)='text' AND length(ApprovalSha256)=64 AND ApprovalSha256 NOT GLOB '*[^0-9A-F]*'
+                    AND ApprovalSha256<>hex(zeroblob(32)) AND instr(ApprovalSha256,char(0))=0))
+        );
+        CREATE TRIGGER um7_review_challenge_insert_guard BEFORE INSERT ON um7_review_challenges
+        WHEN NEW.ApprovalSha256 IS NOT NULL OR EXISTS (SELECT 1 FROM um7_review_challenges
+                WHERE ReservationId=NEW.ReservationId OR ChallengeId=NEW.ChallengeId)
+        BEGIN SELECT RAISE(ABORT,'Unique unconsumed UM7 review challenge required'); END;
+        CREATE TRIGGER um7_review_challenge_update_guard BEFORE UPDATE ON um7_review_challenges
+        WHEN NEW.ReservationId<>OLD.ReservationId OR NEW.ChallengeId<>OLD.ChallengeId
+            OR NEW.EvidenceSha256<>OLD.EvidenceSha256 OR NEW.ReviewerPin<>OLD.ReviewerPin
+            OR NEW.OperatorPin<>OLD.OperatorPin OR NEW.ReviewerId<>OLD.ReviewerId OR NEW.OperatorId<>OLD.OperatorId
+            OR NEW.IssuedTicks<>OLD.IssuedTicks OR NEW.ExpiresTicks<>OLD.ExpiresTicks
+            OR OLD.ApprovalSha256 IS NOT NULL OR NEW.ApprovalSha256 IS NULL
+        BEGIN SELECT RAISE(ABORT,'UM7 review challenge cannot be rearmed or replaced'); END;
+        CREATE TRIGGER um7_review_challenge_no_delete BEFORE DELETE ON um7_review_challenges
+        BEGIN SELECT RAISE(ABORT,'UM7 review challenge is retained'); END;
         """;
 }
