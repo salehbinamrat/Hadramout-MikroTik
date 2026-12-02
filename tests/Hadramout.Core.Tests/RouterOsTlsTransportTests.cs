@@ -478,6 +478,126 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         finally { await serve; }
     }
 
+    [Theory]
+    [InlineData("user-v6")]
+    [InlineData("user-v7")]
+    [InlineData("profile-v6")]
+    [InlineData("profile-v7")]
+    [InlineData("user-empty")]
+    [InlineData("profile-empty")]
+    [InlineData("user-unknown")]
+    [InlineData("user-overflow")]
+    [InlineData("user-wrong-name")]
+    [InlineData("user-bad-id")]
+    [InlineData("user-bad-disabled")]
+    [InlineData("user-duplicate")]
+    [InlineData("profile-wrong-name")]
+    [InlineData("profile-duplicate")]
+    [InlineData("profile-trap")]
+    [InlineData("user-unsupported")]
+    public async Task HotspotLocalReadRequiresExactNonsecretBoundedProjection(string scenario)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        bool profile = scenario.StartsWith("profile-", StringComparison.Ordinal);
+        bool absent = scenario.EndsWith("-empty", StringComparison.Ordinal);
+        bool rejected = scenario is "user-wrong-name" or "user-bad-id" or "user-bad-disabled" or
+            "user-duplicate" or "profile-wrong-name" or "profile-duplicate" or "profile-trap";
+        bool unsupported = scenario == "user-unsupported";
+        Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+        {
+            await PrepareProbePeerAsync(tls, token, unsupported ? "8.0" :
+                scenario.EndsWith("-v6", StringComparison.Ordinal) ? "6.49.19" : "7.21.1 (stable)");
+            async Task Row(params string[] words) => await RouterOsWireCodec.WriteSentenceAsync(tls,
+                words.Select(w => (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(w)).ToArray(), token);
+            if (!unsupported)
+            {
+                var request = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
+                Assert.Equal(profile
+                    ? new[] { "/ip/hotspot/user/profile/print", "=.proplist=.id,name,rate-limit,shared-users,session-timeout,idle-timeout", "?name=day" }
+                    : new[] { "/ip/hotspot/user/print", "=.proplist=.id,name,disabled,server,profile,bytes-in,bytes-out,uptime,limit-bytes-in,limit-bytes-out,limit-bytes-total,limit-uptime", "?name=001" },
+                    request.Select(w => Encoding.UTF8.GetString(w)).ToArray());
+                if (scenario == "profile-trap") await Row("!trap", "=category=2");
+                else if (!absent)
+                {
+                    var words = new List<string> { "!re", scenario == "user-bad-id" ? "=.id=invalid" : "=.id=*7",
+                        scenario.EndsWith("-wrong-name", StringComparison.Ordinal) ? "=name=other" : profile ? "=name=day" : "=name=001" };
+                    if (profile)
+                        words.AddRange(["=rate-limit=512k/1M", "=shared-users=1", "=session-timeout=1h", "=idle-timeout=5m"]);
+                    else if (scenario != "user-unknown")
+                        words.AddRange([scenario == "user-bad-disabled" ? "=disabled=maybe" : "=disabled=no",
+                            "=server=all", "=profile=day", scenario == "user-overflow" ? "=bytes-in=18446744073709551615" : "=bytes-in=10",
+                            "=bytes-out=20", "=uptime=1m", "=limit-bytes-in=0", "=limit-bytes-out=100",
+                            "=limit-bytes-total=200", "=limit-uptime=1h"]);
+                    await Row(words.ToArray());
+                    if (scenario.EndsWith("-duplicate", StringComparison.Ordinal)) await Row(words.ToArray());
+                }
+                // Malformed/duplicate row and trap reject before completion.
+                // Do not send a pending !done in early-abort fixtures.
+                if (!rejected) await Row("!done");
+            }
+            Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+        });
+        try
+        {
+            using var session = await ConnectSessionAsync(server, certificates);
+            if (unsupported)
+                await Assert.ThrowsAsync<NotSupportedException>(() => session.FindHotspotLocalUserAsync("001"));
+            else if (rejected)
+            {
+                if (profile) await Assert.ThrowsAsync<InvalidDataException>(() => session.FindHotspotLocalProfileAsync("day"));
+                else await Assert.ThrowsAsync<InvalidDataException>(() => session.FindHotspotLocalUserAsync("001"));
+            }
+            else if (profile)
+            {
+                var result = await session.FindHotspotLocalProfileAsync("day");
+                if (absent) Assert.Null(result);
+                else Assert.Equal(new HotspotLocalProfile("*7", "day", "512k/1M", "1", "1h", "5m"), result);
+            }
+            else
+            {
+                var result = await session.FindHotspotLocalUserAsync("001");
+                if (absent) Assert.Null(result);
+                else
+                {
+                    Assert.NotNull(result);
+                    Assert.Equal("*7", result.RemoteId);
+                    Assert.Equal("001", result.Username);
+                    if (scenario == "user-unknown")
+                    {
+                        Assert.Null(result.Disabled);
+                        Assert.Null(result.Profile);
+                        Assert.Null(result.UploadUsed.Bytes);
+                        Assert.Null(result.ObservedTransferBytes);
+                    }
+                    else
+                    {
+                        Assert.Equal(false, result.Disabled);
+                        Assert.Equal("all", result.Server);
+                        Assert.Equal("day", result.Profile);
+                        Assert.Equal(20UL, result.DownloadUsed.Bytes);
+                        Assert.Equal(0UL, result.UploadLimit.Bytes);
+                        Assert.Equal(200UL, result.TotalLimit.Bytes);
+                        Assert.Equal("1h", result.UptimeLimitRaw);
+                        Assert.Equal(scenario == "user-overflow" ? (ulong?)null : 30UL, result.ObservedTransferBytes);
+                    }
+                }
+            }
+            if (unsupported || rejected)
+                await Assert.ThrowsAsync<ObjectDisposedException>(() => session.ReadVersionAsync());
+        }
+        finally { await serve; }
+        Assert.False(server.HasPendingConnection);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("*1")]
+    [InlineData(" user")]
+    [InlineData("user\nname")]
+    public void HotspotLookupRejectsInvalidNames(string name) =>
+        Assert.Throws<ArgumentException>(() => HotspotRecords.ValidateName(name, nameof(name)));
+
     [Fact]
     public async Task UnsupportedVersionDoesNotQueryPackages()
     {
