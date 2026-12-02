@@ -37,28 +37,37 @@ internal static class UserManager7SignedLabEvidence
             !IsHex(evidence.TraceSha256, 64, upper: true) ||
             Convert.ToHexString(SHA256.HashData(sanitizedTrace)) != evidence.TraceSha256)
             throw new InvalidDataException("UM7 sanitized trace digest mismatch.");
+        byte[] canonical = Encode(evidence);
+        VerifyPinnedSignature(canonical, trustedPublicKey, trustedKeySha256, signature);
+        // A hash of the signed canonical statement, not a live permission token.
+        return Convert.ToHexString(SHA256.HashData(canonical));
+    }
+
+    // Require canonical SPKI as exported by the platform. This also prevents
+    // encoding aliases of a single EC key from bypassing role separation.
+    internal static void VerifyPinnedSignature(ReadOnlySpan<byte> canonical,
+        ReadOnlySpan<byte> trustedPublicKey, string trustedKeySha256, ReadOnlySpan<byte> signature)
+    {
         if (trustedPublicKey.Length is < 1 or > 512 || signature.Length != 64 ||
             !IsHex(trustedKeySha256, 64, upper: true) ||
             Convert.ToHexString(SHA256.HashData(trustedPublicKey)) != trustedKeySha256)
-            throw new InvalidDataException("UM7 reviewer key pin or signature size mismatch.");
+            throw new InvalidDataException("UM7 signer key pin or signature size mismatch.");
 
-        byte[] canonical = Encode(evidence);
         try
         {
             using var key = ECDsa.Create();
             key.ImportSubjectPublicKeyInfo(trustedPublicKey, out int consumed);
             if (consumed != trustedPublicKey.Length || key.KeySize != 256 ||
                 key.ExportParameters(false).Curve.Oid.Value != "1.2.840.10045.3.1.7" ||
+                !trustedPublicKey.SequenceEqual(key.ExportSubjectPublicKeyInfo()) ||
                 !key.VerifyData(canonical, signature, HashAlgorithmName.SHA256,
                     DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
-                throw new InvalidDataException("UM7 lab evidence signature rejected.");
+                throw new InvalidDataException("UM7 signed statement rejected.");
         }
         catch (CryptographicException ex)
         {
-            throw new InvalidDataException("UM7 reviewer key or signature invalid.", ex);
+            throw new InvalidDataException("UM7 signer key or signature invalid.", ex);
         }
-        // A hash of the signed canonical statement, not a live permission token.
-        return Convert.ToHexString(SHA256.HashData(canonical));
     }
 
     // Versioned binary encoding: BinaryWriter little-endian numbers and
@@ -107,7 +116,7 @@ internal static class UserManager7SignedLabEvidence
         ValidateToken(scope.LabId);
     }
 
-    private static void ValidateToken(string? value)
+    internal static void ValidateToken(string? value)
     {
         if (value is null || value.Length is < 1 or > 128 ||
             !value.All(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9')
@@ -115,7 +124,7 @@ internal static class UserManager7SignedLabEvidence
             throw new InvalidDataException("UM7 lab evidence identifier invalid.");
     }
 
-    private static bool IsHex(string? value, int length, bool upper) =>
+    internal static bool IsHex(string? value, int length, bool upper) =>
         value is not null && value.Length == length && value.Any(c => c != '0') &&
         value.All(c => c is >= '0' and <= '9' || (upper ? c is >= 'A' and <= 'F' : c is >= 'a' and <= 'f'));
 }
