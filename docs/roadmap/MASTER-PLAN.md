@@ -15,3 +15,6 @@ Do not mark steps complete until evidence exists.
 | 10 | P46 cleanup; P47 performance; P48 real RouterOS; P49 install/upgrade/restore; P50 release | Full evidence and sign-off |
 
 Every PR: inspect, write regression tests, implement, review, run Windows Core and Windows Release in parallel. Release tests precede packaging. No merge unless both succeed on exact head. Never bypass failures; diagnose root cause. Four packages with SHA256. No live production router changes without approval. No secrets in Git. No runtime web stack or empty placeholder projects.
+
+## Development checkpoint — P18a
+P17b.6c.8 passed hosted CI; actual UM6/UM7 activation and P15/P17 field gates remain open (see qualification records). Do not treat the synthetic reviews, signatures or local preparation as live activation permission. Begin independent read-only P18 work on the existing transport while the isolated UM field environment is unavailable, as with earlier independent P17 reads. This sequencing does not waive any exit gate. No production release or mutation until the applicable field evidence is accepted. P18a: local Hotspot user/profile exact reads; subsequent P18 work must qualify active sessions, effective scope and safe mutation in an isolated lab before operational use. P19 and later phases remain pending.
