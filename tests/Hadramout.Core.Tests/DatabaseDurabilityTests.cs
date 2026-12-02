@@ -2449,7 +2449,7 @@ public sealed class DatabaseDurabilityTests
             RecreateLegacyFixture(c, 19);
         }
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(26L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
         Assert.Equal(new UserManager7AcknowledgedLinkScope(creation, claim, new("*4")), journal.ReadAcknowledgedLinkScope(id));
         Assert.Null(journal.ReadLinkObservationId(id));
     }
@@ -2647,7 +2647,7 @@ public sealed class DatabaseDurabilityTests
             RecreateLegacyFixture(c, 20);
         }
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(26L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
         Assert.Equal(scope, journal.ReadUncertainLinkScope(id));
         Assert.Null(journal.ReadLinkRecovery(id));
     }
@@ -2777,7 +2777,7 @@ public sealed class DatabaseDurabilityTests
         var expected = ExpectedUm7Policy(file.Path);
         using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 21);
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(26L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
         var store = new UserManager7ExpectedPolicyStore(file.Path);
         Assert.Null(store.Read(expected.PlanId));
         Assert.True(store.Register(expected));
@@ -2885,7 +2885,7 @@ public sealed class DatabaseDurabilityTests
         Assert.True(new UserManager7ExpectedPolicyStore(file.Path).Register(plan));
         using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 22);
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(26L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
         var store = new UserManager7ExpectedGroupPolicyStore(file.Path);
         Assert.Null(store.Read(plan.PlanId));
         using (var c = DatabaseStore.OpenExisting(file.Path))
@@ -2979,7 +2979,7 @@ public sealed class DatabaseDurabilityTests
         var plan = SeedUm7IndividualBaseline(file.Path);
         using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 23);
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(26L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
         var store = new UserManager7ExpectedIndividualPolicyStore(file.Path);
         Assert.Null(store.Read(plan.PlanId));
         Assert.True(store.Register(plan.PlanId, 1));
@@ -3160,7 +3160,7 @@ public sealed class DatabaseDurabilityTests
         var id = review.GroupAudit.LinkAudit.Scope.Creation.Intent.ReservationId;
         using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 24);
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(26L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
         var store = new UserManager7ActivationPreparationStore(file.Path);
         Assert.Null(store.Read(id));
         Assert.True(store.TryPrepare(review));
@@ -3290,7 +3290,7 @@ public sealed class DatabaseDurabilityTests
         Assert.True(new UserManager7ActivationPreparationStore(file.Path).TryPrepare(review));
         using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 25);
         using (var c = DatabaseStore.OpenExisting(file.Path))
-            Assert.Equal(26L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
         var store = new UserManager7ActivationQualificationClaimStore(file.Path);
         Assert.Null(store.Read(id));
         Assert.True(store.TryClaimForQualification(review, new string('A', 64)));
@@ -3346,13 +3346,14 @@ public sealed class DatabaseDurabilityTests
     // guard in sync with new migrations; never silently leave a newer table behind.
     internal static void RecreateLegacyFixture(SqliteConnection c, int version)
     {
-        if (version is < 1 or > 25) throw new ArgumentOutOfRangeException(nameof(version));
-        Assert.Equal(26, DatabaseStore.CurrentSchemaVersion);
-        Assert.Equal(26L, Scalar(c, "PRAGMA user_version;"));
+        if (version is < 1 or > 26) throw new ArgumentOutOfRangeException(nameof(version));
+        Assert.Equal(27, DatabaseStore.CurrentSchemaVersion);
+        Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
         using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "DROP TABLE um7_activation_qualification_claims;";
+        cmd.CommandText = "DROP TABLE um7_review_challenges;";
+        if (version < 26) cmd.CommandText += " DROP TABLE um7_activation_qualification_claims;";
         if (version < 25) cmd.CommandText += " DROP TABLE um7_activation_preparations;";
         if (version < 24) cmd.CommandText += " DROP TABLE um7_expected_individual_policies;";
         if (version < 23) cmd.CommandText += " DROP TABLE um7_expected_group_policies;";
@@ -3384,7 +3385,7 @@ public sealed class DatabaseDurabilityTests
 
         cmd.Transaction = null;
         cmd.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%';";
-        Assert.Equal(version == 25 ? 29L : version == 24 ? 28L : version == 23 ? 27L : version == 22 ? 26L : version == 21 ? 25L : version == 20 ? 24L : version == 19 ? 23L : version == 18 ? 22L : version == 17 ? 21L : version == 16 ? 20L : version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
+        Assert.Equal(version == 26 ? 30L : version == 25 ? 29L : version == 24 ? 28L : version == 23 ? 27L : version == 22 ? 26L : version == 21 ? 25L : version == 20 ? 24L : version == 19 ? 23L : version == 18 ? 22L : version == 17 ? 21L : version == 16 ? 20L : version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
         Assert.Equal((long)version, Scalar(c, "PRAGMA user_version;"));
     }
 
@@ -3414,6 +3415,7 @@ public sealed class DatabaseDurabilityTests
     [InlineData(23)]
     [InlineData(24)]
     [InlineData(25)]
+    [InlineData(26)]
     public void EveryLegacyFixtureHasOnlyItsOwnSchemaAndUpgrades(int version)
     {
         using var file = new TestFile();
