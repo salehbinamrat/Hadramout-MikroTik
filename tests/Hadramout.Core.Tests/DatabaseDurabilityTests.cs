@@ -3431,6 +3431,7 @@ public sealed class DatabaseDurabilityTests
     [InlineData("recovered")]
     [InlineData("concurrent")]
     [InlineData("standalone-consumed")]
+    [InlineData("legacy-pair-migration")]
     [InlineData("legacy-claim")]
     [InlineData("claim-after-issue")]
     [InlineData("bad-signature")]
@@ -3493,6 +3494,19 @@ public sealed class DatabaseDurabilityTests
             evidence, expected, evidence.ReviewerId, reviewerKey, reviewerPin, trace, evidenceSignature, approval,
             challenge.OperatorId, operatorKey, operatorPin, signature, clock);
 
+        if (scenario == "legacy-pair-migration")
+        {
+            Assert.True(Consume());
+            Assert.True(claims.TryClaimForQualification(review, challenge.EvidenceSha256));
+            using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 27);
+            using (var c = DatabaseStore.OpenExisting(file.Path))
+                Assert.Equal(28L, Scalar(c, "PRAGMA user_version;"));
+            Assert.NotNull(challenges.Read(i.ReservationId)!.ApprovalSha256);
+            Assert.NotNull(claims.Read(i.ReservationId));
+            Assert.Null(provenance.Read(i.ReservationId));
+            Assert.Throws<InvalidOperationException>(() => Atomic());
+            return;
+        }
         if (scenario == "standalone-consumed")
         {
             Assert.True(Consume());
