@@ -15,6 +15,15 @@ internal sealed record HotspotLocalUser(string RemoteId, string Username, bool? 
 internal sealed record HotspotLocalProfile(string RemoteId, string Name, string? RateLimitRaw,
     string? SharedUsersRaw, string? SessionTimeoutRaw, string? IdleTimeoutRaw);
 
+// Name-matched observations may include RADIUS or trial sessions; never
+// attribute them to the local credential or sum them into its counters.
+internal sealed record HotspotActiveSession(string RemoteId, string Username, string Server,
+    string? Domain, string? LoginBy, string? UptimeRaw, string? SessionTimeLeftRaw,
+    string? IdleTimeRaw);
+
+internal sealed record HotspotLocalReview(HotspotLocalUser User, HotspotLocalProfile Profile,
+    IReadOnlyList<HotspotActiveSession> VisibleNameMatches);
+
 internal static class HotspotRecords
 {
     internal static void ValidateName(string value, string parameter)
@@ -60,4 +69,28 @@ internal static class HotspotRecords
             UserManager6Records.ReadText(words, "shared-users", 64),
             UserManager6Records.ReadText(words, "session-timeout", 128),
             UserManager6Records.ReadText(words, "idle-timeout", 128));
+
+    internal static HotspotActiveSession ParseActiveSession(byte[][] words, string username)
+    {
+        if (UserManager6Records.ReadText(words, "user", 128) != username)
+            throw new InvalidDataException("Hotspot session username differs.");
+        string? id = UserManager6Records.ReadText(words, ".id", 33);
+        string? server = UserManager6Records.ReadText(words, "server", 128);
+        if (!UserManager6Records.IsOpaqueRemoteId(id) || server is null)
+            throw new InvalidDataException("Hotspot session identity missing.");
+        try { ValidateName(server, nameof(server)); }
+        catch (ArgumentException ex) { throw new InvalidDataException("Invalid Hotspot session server.", ex); }
+        return new(id!, username, server, UserManager6Records.ReadText(words, "domain", 128),
+            UserManager6Records.ReadText(words, "login-by", 128), UserManager6Records.ReadText(words, "uptime", 128),
+            UserManager6Records.ReadText(words, "session-time-left", 128), UserManager6Records.ReadText(words, "idle-time", 128));
+    }
+
+    // Counters/uptime can legitimately change during the review. Compare only
+    // the observed configuration and identity; return the later user counters.
+    internal static bool SameUserScope(HotspotLocalUser first, HotspotLocalUser second) =>
+        first.RemoteId == second.RemoteId && first.Username == second.Username &&
+        first.Disabled == second.Disabled && first.Server == second.Server && first.Profile == second.Profile &&
+        first.UploadLimit == second.UploadLimit && first.DownloadLimit == second.DownloadLimit &&
+        first.TotalLimit == second.TotalLimit && first.UptimeLimitRaw == second.UptimeLimitRaw;
+
 }
