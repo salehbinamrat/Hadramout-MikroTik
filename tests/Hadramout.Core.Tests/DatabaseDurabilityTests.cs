@@ -3462,7 +3462,13 @@ public sealed class DatabaseDurabilityTests
         var challenges = new UserManager7ReviewChallengeStore(file.Path);
         var claims = new UserManager7ActivationQualificationClaimStore(file.Path);
         var provenance = new UserManager7ReviewedActivationClaimStore(file.Path);
+        var recovery = new UserManager7ActivationRecoveryReview(file.Path);
+        UserManager7ActivationRecoverySnapshot Snapshot(DateTimeOffset clock) => recovery.Read(i.ReservationId, clock);
+        void RequireState(UserManager7ActivationRecoveryState state, DateTimeOffset clock) =>
+            Assert.Equal(state, Snapshot(clock).State);
+        RequireState(UserManager7ActivationRecoveryState.NoLocalPreparation, now);
         Assert.True(new UserManager7ActivationPreparationStore(file.Path).TryPrepare(review));
+        RequireState(UserManager7ActivationRecoveryState.PreparedOnly, now);
         UserManager7ReviewChallenge Issue() => challenges.Issue(review, evidence, expected, evidence.ReviewerId,
             reviewerKey, reviewerPin, trace, evidenceSignature, "operator-01", operatorPin, now);
         if (scenario == "legacy-claim")
@@ -3470,9 +3476,19 @@ public sealed class DatabaseDurabilityTests
             Assert.True(claims.TryClaimForQualification(review, new string('A', 64)));
             Assert.Throws<InvalidOperationException>(() => Issue());
             Assert.Null(provenance.Read(i.ReservationId));
+            RequireState(UserManager7ActivationRecoveryState.LegacyClaim, now);
+            Assert.True(claims.TryMarkIndeterminate(i.ReservationId));
+            RequireState(UserManager7ActivationRecoveryState.LegacyClaimIndeterminate, now);
             return;
         }
         var challenge = Issue();
+        RequireState(UserManager7ActivationRecoveryState.ChallengeNotYetValid, now.AddTicks(-1));
+        RequireState(UserManager7ActivationRecoveryState.ChallengeIssued, now);
+        RequireState(UserManager7ActivationRecoveryState.ChallengeIssued, challenge.ExpiresAtUtc.AddTicks(-1));
+        RequireState(UserManager7ActivationRecoveryState.ChallengeExpired, challenge.ExpiresAtUtc);
+        Assert.Equal(new UserManager7ActivationRecoverySnapshot(i.ReservationId,
+            UserManager7ActivationRecoveryState.ChallengeIssued, scope.AssignmentRemoteId, challenge.ChallengeId, null),
+            Snapshot(now));
         if (scenario == "migration")
         {
             using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 27);
@@ -3504,12 +3520,15 @@ public sealed class DatabaseDurabilityTests
             Assert.NotNull(challenges.Read(i.ReservationId)!.ApprovalSha256);
             Assert.NotNull(claims.Read(i.ReservationId));
             Assert.Null(provenance.Read(i.ReservationId));
+            RequireState(UserManager7ActivationRecoveryState.IndependentRecordsRequireReconciliation, now);
             Assert.Throws<InvalidOperationException>(() => Atomic());
             return;
         }
         if (scenario == "standalone-consumed")
         {
             Assert.True(Consume());
+            RequireState(UserManager7ActivationRecoveryState.StandaloneConsumed, now);
+            RequireState(UserManager7ActivationRecoveryState.StandaloneConsumed, challenge.ExpiresAtUtc);
             Assert.Throws<InvalidOperationException>(() => Atomic());
             Assert.Null(claims.Read(i.ReservationId));
             Assert.Null(provenance.Read(i.ReservationId));
@@ -3522,6 +3541,7 @@ public sealed class DatabaseDurabilityTests
             Assert.Throws<InvalidOperationException>(() => Consume());
             Assert.Equal(challenge, challenges.Read(i.ReservationId));
             Assert.Null(provenance.Read(i.ReservationId));
+            RequireState(UserManager7ActivationRecoveryState.IndependentRecordsRequireReconciliation, now);
             return;
         }
         if (scenario == "bad-signature") signature[0] ^= 1;
@@ -3559,7 +3579,13 @@ public sealed class DatabaseDurabilityTests
         Assert.Equal(new UserManager7ActivationQualificationClaim(scope.AssignmentRemoteId,
             challenge.EvidenceSha256, UserManager7ActivationQualificationState.Claimed), claims.Read(i.ReservationId));
         Assert.Equal(new UserManager7ReviewedActivationClaim(challenge.ChallengeId, digest), provenance.Read(i.ReservationId));
+        RequireState(UserManager7ActivationRecoveryState.ReviewedClaimed, now);
+        RequireState(UserManager7ActivationRecoveryState.ReviewedClaimed, challenge.ExpiresAtUtc);
         Assert.True(claims.TryMarkIndeterminate(i.ReservationId));
+        RequireState(UserManager7ActivationRecoveryState.ReviewedIndeterminate, now);
+        Assert.Equal(new UserManager7ActivationRecoverySnapshot(i.ReservationId,
+            UserManager7ActivationRecoveryState.ReviewedIndeterminate, scope.AssignmentRemoteId,
+            challenge.ChallengeId, UserManager7ActivationQualificationState.Indeterminate), Snapshot(now));
         Assert.False(Atomic());
         Assert.Equal(UserManager7ActivationQualificationState.Indeterminate, claims.Read(i.ReservationId)!.State);
         using (var c = DatabaseStore.OpenExisting(file.Path))
@@ -3573,6 +3599,43 @@ public sealed class DatabaseDurabilityTests
         UserManager7ReviewedActivationClaimStore.RequireEquivalentForRestore(file.Path, same.Path);
         Assert.Throws<InvalidOperationException>(() => UserManager7ReviewedActivationClaimStore.RequireEquivalentForRestore(file.Path, before.Path));
         Assert.Throws<InvalidOperationException>(() => UserManager7ReviewedActivationClaimStore.RequireEquivalentForRestore(before.Path, file.Path));
+        // Simulate a privileged writer bypassing an immutable-row trigger.
+        // Corruption must not be downgraded to a legacy or absent claim.
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        {
+            Execute(c, "DROP TRIGGER um7_reviewed_claim_no_update;");
+            Execute(c, "UPDATE um7_reviewed_activation_claims SET ApprovalSha256=hex(zeroblob(32));");
+        }
+        Assert.Throws<InvalidOperationException>(() => Snapshot(now));
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void Um7ActivationRecoveryRejectsStalePreparedScope()
+    {
+        using var file = new TestFile();
+        var review = SeedUm7ActivationReview(file.Path);
+        Guid id = review.GroupAudit.LinkAudit.Scope.Creation.Intent.ReservationId;
+        Assert.True(new UserManager7ActivationPreparationStore(file.Path).TryPrepare(review));
+        var reader = new UserManager7ActivationRecoveryReview(file.Path);
+        var now = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+            Execute(c, "UPDATE plans SET Name='changed';");
+        Assert.Throws<InvalidOperationException>(() => reader.Read(id, now));
+    }
+
+    [Fact]
+    public void Um7ActivationRecoveryRejectsInvalidInputAndDoesNotCreateMissingDatabase()
+    {
+        using var file = new TestFile();
+        var reader = new UserManager7ActivationRecoveryReview(file.Path);
+        var now = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+        Assert.Throws<ArgumentException>(() => reader.Read(Guid.Empty, now));
+        Assert.Throws<ArgumentException>(() => reader.Read(Guid.NewGuid(), now.ToOffset(TimeSpan.FromHours(3))));
+        Assert.Throws<ArgumentException>(() => new UserManager7ActivationRecoveryReview("relative.db").Read(Guid.NewGuid(), now));
+        string missing = Path.Combine(Path.GetDirectoryName(file.Path)!, Guid.NewGuid().ToString("N") + ".db");
+        Assert.Throws<SqliteException>(() => new UserManager7ActivationRecoveryReview(missing).Read(Guid.NewGuid(), now));
+        Assert.False(File.Exists(missing));
     }
 
     private static Guid SeedUm7SecretIntent(string path)
