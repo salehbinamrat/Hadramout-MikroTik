@@ -165,6 +165,49 @@ internal sealed class RouterOsSession : IDisposable
     }
 
     // UM7 uses its own menu and name identity; never fall back to the legacy menu.
+    // Local Hotspot adapter; never queries RADIUS credentials or remote secrets.
+    internal Task<HotspotLocalUser?> FindHotspotLocalUserAsync(string username,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        HotspotRecords.ValidateName(username, nameof(username));
+        return WithReadSessionAsync<HotspotLocalUser?>(async (stream, token) =>
+        {
+            await RequireHotspotFamilyAsync(stream, token).ConfigureAwait(false);
+            var rows = await ReadCommandAsync(stream,
+                ["/ip/hotspot/user/print"u8.ToArray(),
+                    "=.proplist=.id,name,disabled,server,profile,bytes-in,bytes-out,uptime,limit-bytes-in,limit-bytes-out,limit-bytes-total,limit-uptime"u8.ToArray(),
+                    UserManager6Records.Query("name", username)],
+                words => HotspotRecords.ParseUser(words, username), 1, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return rows.Count == 0 ? null : rows[0];
+        }, timeout, cancellationToken);
+    }
+
+    internal Task<HotspotLocalProfile?> FindHotspotLocalProfileAsync(string name,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        HotspotRecords.ValidateName(name, nameof(name));
+        return WithReadSessionAsync<HotspotLocalProfile?>(async (stream, token) =>
+        {
+            await RequireHotspotFamilyAsync(stream, token).ConfigureAwait(false);
+            var rows = await ReadCommandAsync(stream,
+                ["/ip/hotspot/user/profile/print"u8.ToArray(),
+                    "=.proplist=.id,name,rate-limit,shared-users,session-timeout,idle-timeout"u8.ToArray(),
+                    UserManager6Records.Query("name", name)],
+                words => HotspotRecords.ParseProfile(words, name), 1, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return rows.Count == 0 ? null : rows[0];
+        }, timeout, cancellationToken);
+    }
+
+    private static async Task RequireHotspotFamilyAsync(Stream stream, CancellationToken token)
+    {
+        var family = RouterOsInventory.ClassifyVersion(
+            await ReadVersionCoreAsync(stream, token).ConfigureAwait(false));
+        if (family is not (RouterOsFamily.V6 or RouterOsFamily.V7))
+            throw new NotSupportedException("Unsupported RouterOS family for Hotspot local read.");
+    }
+
     internal Task<UserManager7Account?> FindUserManager7AccountAsync(string username,
         TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {
