@@ -3599,6 +3599,14 @@ public sealed class DatabaseDurabilityTests
         UserManager7ReviewedActivationClaimStore.RequireEquivalentForRestore(file.Path, same.Path);
         Assert.Throws<InvalidOperationException>(() => UserManager7ReviewedActivationClaimStore.RequireEquivalentForRestore(file.Path, before.Path));
         Assert.Throws<InvalidOperationException>(() => UserManager7ReviewedActivationClaimStore.RequireEquivalentForRestore(before.Path, file.Path));
+        // Simulate a privileged writer bypassing an immutable-row trigger.
+        // Corruption must not be downgraded to a legacy or absent claim.
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        {
+            Execute(c, "DROP TRIGGER um7_reviewed_claim_no_update;");
+            Execute(c, "UPDATE um7_reviewed_activation_claims SET ApprovalSha256=hex(zeroblob(32));");
+        }
+        Assert.Throws<InvalidOperationException>(() => Snapshot(now));
     }
 
     [Fact]
