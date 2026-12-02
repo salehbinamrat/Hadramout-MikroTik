@@ -10,7 +10,7 @@ public sealed class UserManager7SignedLabEvidenceTests
 
     private static UserManager7LabEvidenceScope Scope() =>
         new(Guid.NewGuid(), Guid.NewGuid(), new string('A', 64), "*1", "*4",
-            new string('b', 40), "isolated-lab-01");
+            new string('b', 40), "isolated-lab-01", "7.21.1", "7.21.1");
 
     private static byte[] Trace() => "synthetic sanitized fixture only"u8.ToArray();
     private static string Hash(byte[] value) => Convert.ToHexString(SHA256.HashData(value));
@@ -52,6 +52,9 @@ public sealed class UserManager7SignedLabEvidenceTests
     [InlineData("trace")]
     [InlineData("signature")]
     [InlineData("version-tamper")]
+    [InlineData("different-signed-release")]
+    [InlineData("different-expected-release")]
+    [InlineData("package-tamper")]
     [InlineData("key-pin")]
     [InlineData("different-key")]
     [InlineData("trailing-key")]
@@ -94,6 +97,15 @@ public sealed class UserManager7SignedLabEvidenceTests
             case "trace": trace[0] ^= 1; break;
             case "signature": signature[0] ^= 1; break;
             case "version-tamper": evidence = evidence with { RouterOsVersion = "7.22" }; break;
+            case "package-tamper": evidence = evidence with { UserManagerVersion = "7.22" }; break;
+            case "different-signed-release":
+                evidence = evidence with { Scope = expected with { RouterOsVersion = "7.22", UserManagerVersion = "7.22" },
+                    RouterOsVersion = "7.22", UserManagerVersion = "7.22" };
+                signature = Sign(key, evidence);
+                break;
+            case "different-expected-release":
+                expected = expected with { RouterOsVersion = "7.22", UserManagerVersion = "7.22" };
+                break;
             case "key-pin": pin = new string('F', 64); break;
             case "different-key": publicKey = other.ExportSubjectPublicKeyInfo(); pin = Hash(publicKey); break;
             case "trailing-key": publicKey = [.. publicKey, 0]; pin = Hash(publicKey); break;
@@ -131,4 +143,23 @@ public sealed class UserManager7SignedLabEvidenceTests
         };
         Assert.Throws<InvalidDataException>(() => UserManager7SignedLabEvidence.Encode(evidence));
     }
+
+    [Theory]
+    [InlineData("7.21.1", "7.21.1", true)]
+    [InlineData("7.22", "7.22", true)]
+    [InlineData("7.21.1", "7.21.2", false)]
+    [InlineData("7.21", "7.21.0", false)]
+    [InlineData("6.49.18", "6.49.18", false)]
+    [InlineData("7.21.1 (stable)", "7.21.1 (stable)", false)]
+    [InlineData("7.22rc1", "7.22rc1", false)]
+    [InlineData("7.022", "7.022", false)]
+    [InlineData("7.21.1.0", "7.21.1.0", false)]
+    [InlineData("", "", false)]
+    [InlineData(null, null, false)]
+    public void RequiresExactNumericMatchingV7Release(string? router, string? package, bool valid)
+    {
+        if (valid) UserManager7SignedLabEvidence.RequireCompatibleRelease(router, package);
+        else Assert.Throws<InvalidDataException>(() => UserManager7SignedLabEvidence.RequireCompatibleRelease(router, package));
+    }
+
 }

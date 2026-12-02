@@ -3322,7 +3322,7 @@ public sealed class DatabaseDurabilityTests
         var scope = review.GroupAudit.LinkAudit.Scope;
         var i = scope.Creation.Intent;
         var expected = new UserManager7LabEvidenceScope(i.RouterId, i.ReservationId, i.LeafSha256,
-            scope.Claim.AccountRemoteId, scope.AssignmentRemoteId, new string('b', 40), "isolated-test");
+            scope.Claim.AccountRemoteId, scope.AssignmentRemoteId, new string('b', 40), "isolated-test", "7.21.1", "7.21.1");
         var now = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
         byte[] trace = "synthetic fixture only"u8.ToArray();
         var evidence = new UserManager7LabEvidence(expected, "7.21.1", "7.21.1", "reviewer-01",
@@ -3448,7 +3448,7 @@ public sealed class DatabaseDurabilityTests
         var scope = review.GroupAudit.LinkAudit.Scope;
         var i = scope.Creation.Intent;
         var expected = new UserManager7LabEvidenceScope(i.RouterId, i.ReservationId, i.LeafSha256,
-            scope.Claim.AccountRemoteId, scope.AssignmentRemoteId, new string('b', 40), "isolated-test");
+            scope.Claim.AccountRemoteId, scope.AssignmentRemoteId, new string('b', 40), "isolated-test", "7.21.1", "7.21.1");
         var now = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
         byte[] trace = "synthetic fixture only"u8.ToArray();
         var evidence = new UserManager7LabEvidence(expected, "7.21.1", "7.21.1", "reviewer-01",

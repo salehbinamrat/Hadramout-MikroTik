@@ -4,7 +4,8 @@ using System.Text;
 namespace Hadramout.Infrastructure;
 
 internal sealed record UserManager7LabEvidenceScope(Guid RouterId, Guid ReservationId,
-    string LeafSha256, string AccountRemoteId, string AssignmentRemoteId, string TestedCommit, string LabId);
+    string LeafSha256, string AccountRemoteId, string AssignmentRemoteId, string TestedCommit, string LabId,
+    string RouterOsVersion, string UserManagerVersion);
 
 internal sealed record UserManager7LabEvidence(UserManager7LabEvidenceScope Scope,
     string RouterOsVersion, string UserManagerVersion, string ReviewerId,
@@ -76,8 +77,11 @@ internal static class UserManager7SignedLabEvidence
     {
         ArgumentNullException.ThrowIfNull(evidence);
         ValidateScope(evidence.Scope);
-        ValidateToken(evidence.RouterOsVersion);
-        ValidateToken(evidence.UserManagerVersion);
+        // The same version fields are already signed by the v1 encoding.
+        // They must now also match the independently expected scope.
+        if (evidence.RouterOsVersion != evidence.Scope.RouterOsVersion ||
+            evidence.UserManagerVersion != evidence.Scope.UserManagerVersion)
+            throw new InvalidDataException("UM7 lab evidence release differs from expected scope.");
         ValidateToken(evidence.ReviewerId);
         if (evidence.CompletedAtUtc.Offset != TimeSpan.Zero ||
             !IsHex(evidence.TraceSha256, 64, upper: true) ||
@@ -114,6 +118,16 @@ internal static class UserManager7SignedLabEvidence
             !UserManager6Records.IsOpaqueRemoteId(scope.AssignmentRemoteId))
             throw new InvalidDataException("UM7 lab evidence scope invalid.");
         ValidateToken(scope.LabId);
+        RequireCompatibleRelease(scope.RouterOsVersion, scope.UserManagerVersion);
+    }
+
+    // Deliberately accept only the exact same stable numeric v7 release
+    // for the system and package. Channel suffixes are not signed release IDs.
+    internal static void RequireCompatibleRelease(string? routerOs, string? userManager)
+    {
+        if (routerOs is null || userManager is null || routerOs != userManager ||
+            routerOs.Contains(' ') || RouterOsInventory.ClassifyVersion(routerOs) != RouterOsFamily.V7)
+            throw new InvalidDataException("Explicit matching numeric RouterOS v7 and User Manager releases required.");
     }
 
     internal static void ValidateToken(string? value)
