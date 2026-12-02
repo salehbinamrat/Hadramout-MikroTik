@@ -3296,6 +3296,136 @@ public sealed class DatabaseDurabilityTests
         Assert.True(store.TryClaimForQualification(review, new string('A', 64)));
     }
 
+    private static string ReviewHash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("recovered")]
+    [InlineData("concurrent")]
+    [InlineData("missing-preparation")]
+    [InlineData("wrong-scope")]
+    [InlineData("bad-signature")]
+    [InlineData("wrong-challenge")]
+    [InlineData("expired")]
+    [InlineData("before-issue")]
+    [InlineData("beyond-window")]
+    [InlineData("changed-pin")]
+    [InlineData("migration")]
+    [SupportedOSPlatform("windows")]
+    public void Um7DurableReviewChallengeIsBoundAndCannotBeReused(string scenario)
+    {
+        using var file = new TestFile();
+        using var before = new TestFile();
+        using var issued = new TestFile();
+        using var same = new TestFile();
+        var review = SeedUm7ActivationReview(file.Path, scenario == "recovered");
+        var scope = review.GroupAudit.LinkAudit.Scope;
+        var i = scope.Creation.Intent;
+        var expected = new UserManager7LabEvidenceScope(i.RouterId, i.ReservationId, i.LeafSha256,
+            scope.Claim.AccountRemoteId, scope.AssignmentRemoteId, new string('b', 40), "isolated-test");
+        var now = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+        byte[] trace = "synthetic fixture only"u8.ToArray();
+        var evidence = new UserManager7LabEvidence(expected, "7.21.1", "7.21.1", "reviewer-01",
+            now.AddHours(-1), ReviewHash(trace), UserManager7SignedLabEvidence.RequiredCaseMask);
+        using var reviewer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var op = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        byte[] reviewerKey = reviewer.ExportSubjectPublicKeyInfo(), operatorKey = op.ExportSubjectPublicKeyInfo();
+        string reviewerPin = ReviewHash(reviewerKey), operatorPin = ReviewHash(operatorKey);
+        byte[] evidenceBytes = UserManager7SignedLabEvidence.Encode(evidence);
+        byte[] evidenceSignature = reviewer.SignData(evidenceBytes, HashAlgorithmName.SHA256,
+            DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        var store = new UserManager7ReviewChallengeStore(file.Path);
+        UserManager7ReviewChallenge Issue() => store.Issue(review, evidence, expected, evidence.ReviewerId,
+            reviewerKey, reviewerPin, trace, evidenceSignature, "operator-01", operatorPin, now);
+        if (scenario == "missing-preparation")
+        {
+            Assert.Throws<InvalidOperationException>(() => Issue());
+            Assert.Null(store.Read(i.ReservationId));
+            return;
+        }
+        Assert.True(new UserManager7ActivationPreparationStore(file.Path).TryPrepare(review));
+        if (scenario == "wrong-scope")
+        {
+            expected = expected with { RouterId = Guid.NewGuid() };
+            evidence = evidence with { Scope = expected };
+            evidenceSignature = reviewer.SignData(UserManager7SignedLabEvidence.Encode(evidence),
+                HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+            Assert.Throws<InvalidOperationException>(() => Issue());
+            Assert.Null(store.Read(i.ReservationId));
+            return;
+        }
+        if (scenario == "migration")
+        {
+            using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 26);
+            using (var c = DatabaseStore.OpenExisting(file.Path))
+                Assert.Equal(27L, Scalar(c, "PRAGMA user_version;"));
+            Assert.Null(store.Read(i.ReservationId));
+        }
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        using (var copy = before.OpenRaw()) c.BackupDatabase(copy);
+        var challenge = Issue();
+        Assert.Equal(challenge, store.Read(i.ReservationId));
+        Assert.Throws<InvalidOperationException>(() => Issue());
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        using (var copy = issued.OpenRaw()) c.BackupDatabase(copy);
+
+        var approval = new UserManager7OperatorReview(challenge.ChallengeId, challenge.OperatorId,
+            challenge.EvidenceSha256, reviewerPin, now, now.AddMinutes(4));
+        var clock = now.AddMinutes(1);
+        approval = scenario switch
+        {
+            "wrong-challenge" => approval with { ChallengeId = Guid.NewGuid() },
+            "before-issue" => approval with { IssuedAtUtc = now.AddSeconds(-1) },
+            "beyond-window" => approval with { IssuedAtUtc = now.AddMinutes(1), ExpiresAtUtc = now.AddMinutes(6) },
+            _ => approval
+        };
+        if (scenario == "expired") clock = challenge.ExpiresAtUtc;
+        byte[] signature = op.SignData(UserManager7DualSignedReview.Encode(approval),
+            HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+        if (scenario == "bad-signature") signature[0] ^= 1;
+        if (scenario == "changed-pin") operatorPin = new string('F', 64);
+        bool Consume() => new UserManager7ReviewChallengeStore(file.Path).Consume(review, evidence, expected,
+            evidence.ReviewerId, reviewerKey, reviewerPin, trace, evidenceSignature, approval,
+            challenge.OperatorId, operatorKey, operatorPin, signature, clock);
+
+        if (scenario is "bad-signature" or "wrong-challenge")
+        {
+            Assert.Throws<InvalidDataException>(() => Consume());
+            Assert.Equal(challenge, store.Read(i.ReservationId));
+            return;
+        }
+        if (scenario is "expired" or "before-issue" or "beyond-window" or "changed-pin")
+        {
+            Assert.Throws<InvalidOperationException>(() => Consume());
+            Assert.Equal(challenge, store.Read(i.ReservationId));
+            return;
+        }
+        if (scenario == "concurrent")
+        {
+            bool first = false, second = false;
+            Parallel.Invoke(() => first = Consume(), () => second = Consume());
+            Assert.NotEqual(first, second);
+        }
+        else Assert.True(Consume());
+        Assert.False(Consume());
+        string approvalDigest = ReviewHash(UserManager7DualSignedReview.Encode(approval));
+        Assert.Equal(challenge with { ApprovalSha256 = approvalDigest }, store.Read(i.ReservationId));
+        Assert.Throws<InvalidOperationException>(() => Issue());
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+        {
+            Assert.Throws<SqliteException>(() => Execute(c, "UPDATE um7_review_challenges SET ApprovalSha256=NULL;"));
+            Assert.Throws<SqliteException>(() => Execute(c, "UPDATE um7_review_challenges SET ApprovalSha256=hex(randomblob(32));"));
+            Assert.Throws<SqliteException>(() => Execute(c, "DELETE FROM um7_review_challenges;"));
+            Assert.Throws<SqliteException>(() => Execute(c, "INSERT OR REPLACE INTO um7_review_challenges SELECT ReservationId,ChallengeId,EvidenceSha256,ReviewerPin,OperatorPin,ReviewerId,OperatorId,IssuedTicks,ExpiresTicks,NULL FROM um7_review_challenges;"));
+            using var copy = same.OpenRaw();
+            c.BackupDatabase(copy);
+        }
+        UserManager7ReviewChallengeStore.RequireEquivalentForRestore(file.Path, same.Path);
+        Assert.Throws<InvalidOperationException>(() => UserManager7ReviewChallengeStore.RequireEquivalentForRestore(file.Path, before.Path));
+        Assert.Throws<InvalidOperationException>(() => UserManager7ReviewChallengeStore.RequireEquivalentForRestore(file.Path, issued.Path));
+        Assert.Throws<InvalidOperationException>(() => UserManager7ReviewChallengeStore.RequireEquivalentForRestore(issued.Path, file.Path));
+    }
+
     private static Guid SeedUm7SecretIntent(string path)
     {
         Guid id = SeedReservation(path, BackendKind.UserManager7);
