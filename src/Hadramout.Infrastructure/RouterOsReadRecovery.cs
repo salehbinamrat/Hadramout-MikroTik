@@ -440,15 +440,34 @@ internal static class RouterOsReadRecovery
         TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
         CompareRetainedUm7IndividualPolicyCoreAsync(databasePath, reservationId, true, timeout, cancellationToken);
 
+    // One pinned read of current releases and the full policy review.
+    // The caller-supplied scope is independently expected, not a trust token.
+    [SupportedOSPlatform("windows")]
+    internal static Task<UserManager7IndividualPolicyAudit> ReviewRetainedUm7ReleaseBoundPreactivationAsync(
+        string databasePath, UserManager7LabEvidenceScope expected,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        UserManager7SignedLabEvidence.RequireCompatibleRelease(expected.RouterOsVersion, expected.UserManagerVersion);
+        return CompareRetainedUm7IndividualPolicyCoreAsync(databasePath, expected.ReservationId,
+            true, timeout, cancellationToken, expected);
+    }
+
     [SupportedOSPlatform("windows")]
     private static async Task<UserManager7IndividualPolicyAudit> CompareRetainedUm7IndividualPolicyCoreAsync(
         string databasePath, Guid reservationId, bool preactivation,
-        TimeSpan? timeout, CancellationToken cancellationToken)
+        TimeSpan? timeout, CancellationToken cancellationToken,
+        UserManager7LabEvidenceScope? releaseScope = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var journal = new UserManager7ProfileLinkJournal(databasePath);
         var scope = journal.ReadPositiveLinkScope(reservationId);
         var intent = scope.Creation.Intent;
+        if (releaseScope is not null &&
+            (releaseScope.ReservationId != reservationId || releaseScope.RouterId != intent.RouterId ||
+             releaseScope.LeafSha256 != intent.LeafSha256 || releaseScope.AccountRemoteId != scope.Claim.AccountRemoteId ||
+             releaseScope.AssignmentRemoteId != scope.AssignmentRemoteId))
+            throw new InvalidOperationException("UM7 release-bound preactivation scope differs from retained identity.");
         var plans = new UserManager7ExpectedPolicyStore(databasePath);
         var groups = new UserManager7ExpectedGroupPolicyStore(databasePath);
         var expected = plans.Read(intent.PlanId)
@@ -463,9 +482,12 @@ internal static class RouterOsReadRecovery
         if (preactivation)
             UserManager7PreactivationChecks.RequireCompatibleProfile(expected.Policy.Profile, expectedSharedUsers);
         var audit = await ReadBoundAsync(databasePath, intent.RouterId, timeout,
-            (session, token) => preactivation
-                ? session.ReviewUm7PreactivationAsync(scope, group, expectedSharedUsers, timeout, token)
-                : session.AuditUm7IndividualPolicyAsync(scope, group, expectedSharedUsers, timeout, token),
+            (session, token) => releaseScope is not null
+                ? session.ReviewUm7ReleaseBoundPreactivationAsync(scope, group, expectedSharedUsers,
+                    releaseScope.RouterOsVersion, releaseScope.UserManagerVersion, timeout, token)
+                : preactivation
+                    ? session.ReviewUm7PreactivationAsync(scope, group, expectedSharedUsers, timeout, token)
+                    : session.AuditUm7IndividualPolicyAsync(scope, group, expectedSharedUsers, timeout, token),
             cancellationToken, requiredPin: intent.LeafSha256).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         var retained = plans.Read(intent.PlanId);
