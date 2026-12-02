@@ -42,7 +42,7 @@ public sealed class UserManager7DualSignedReviewTests
         using var op = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var scope = new UserManager7LabEvidenceScope(Guid.NewGuid(), Guid.NewGuid(),
-            new string('A', 64), "*1", "*4", new string('b', 40), "isolated-test");
+            new string('A', 64), "*1", "*4", new string('b', 40), "isolated-test", "7.21.1", "7.21.1");
         var expectedScope = scope;
         byte[] trace = "synthetic lab evidence"u8.ToArray();
         var evidence = new UserManager7LabEvidence(scope, "7.21.1", "7.21.1", "reviewer-01",
