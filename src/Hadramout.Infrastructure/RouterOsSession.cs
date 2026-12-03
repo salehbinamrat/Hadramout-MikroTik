@@ -265,6 +265,61 @@ internal sealed class RouterOsSession : IDisposable
         }, timeout, cancellationToken);
     }
 
+    // Conservative read-only preflight. A completed empty result is not a
+    // reservation, a guarantee of global uniqueness, or permission to create.
+    internal Task<HotspotCreatePreflight> ReviewHotspotCreateAsync(string username, string profileName,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        HotspotRecords.ValidateName(username, nameof(username));
+        HotspotRecords.ValidateName(profileName, nameof(profileName));
+        return WithReadSessionAsync<HotspotCreatePreflight>(async (stream, token) =>
+        {
+            await RequireHotspotFamilyAsync(stream, token).ConfigureAwait(false);
+            if (await FindHotspotLocalUserCoreAsync(stream, username, token).ConfigureAwait(false) is not null)
+                return new(HotspotCreatePreflightState.LocalNameVisible);
+            var profile = await FindHotspotLocalProfileCoreAsync(stream, profileName, token).ConfigureAwait(false);
+            if (profile is null) return new(HotspotCreatePreflightState.ProfileNotVisible);
+            if ((await ReadHotspotActiveSessionsCoreAsync(stream, username, token).ConfigureAwait(false)).Count != 0)
+                return new(HotspotCreatePreflightState.VisibleSessionConflict, profile);
+            if (await FindHotspotLocalProfileCoreAsync(stream, profileName, token).ConfigureAwait(false) != profile)
+                throw new InvalidDataException("Hotspot create profile changed during review.");
+            if (await FindHotspotLocalUserCoreAsync(stream, username, token).ConfigureAwait(false) is not null)
+                return new(HotspotCreatePreflightState.LocalNameVisible, profile);
+            var sessions = await ReadHotspotActiveSessionsCoreAsync(stream, username, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return new(sessions.Count == 0 ? HotspotCreatePreflightState.NoVisibleLocalConflict
+                : HotspotCreatePreflightState.VisibleSessionConflict, profile);
+        }, timeout, cancellationToken);
+    }
+
+    // Never infer that disabling an account disconnects a session. Refuse
+    // observed name matches even when their actual authentication source is unknown.
+    internal Task<HotspotDisablePreflight> ReviewHotspotDisableAsync(string username, string expectedRemoteId,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        HotspotRecords.ValidateName(username, nameof(username));
+        if (!UserManager6Records.IsOpaqueRemoteId(expectedRemoteId))
+            throw new ArgumentException("Exact previously observed account identity required.", nameof(expectedRemoteId));
+        return WithReadSessionAsync<HotspotDisablePreflight>(async (stream, token) =>
+        {
+            await RequireHotspotFamilyAsync(stream, token).ConfigureAwait(false);
+            var first = await FindHotspotLocalUserCoreAsync(stream, username, token).ConfigureAwait(false);
+            if (first is null) return new(HotspotDisablePreflightState.LocalUserNotVisible);
+            if (first.RemoteId != expectedRemoteId || first.Disabled is null)
+                throw new InvalidDataException("Hotspot disable identity or state differs.");
+            if (first.Disabled == true) return new(HotspotDisablePreflightState.AlreadyDisabled, first);
+            if ((await ReadHotspotActiveSessionsCoreAsync(stream, username, token).ConfigureAwait(false)).Count != 0)
+                return new(HotspotDisablePreflightState.VisibleSessionConflict, first);
+            var second = await FindHotspotLocalUserCoreAsync(stream, username, token).ConfigureAwait(false);
+            if (second is null || !HotspotRecords.SameUserScope(first, second))
+                throw new InvalidDataException("Hotspot disable account scope changed during review.");
+            var sessions = await ReadHotspotActiveSessionsCoreAsync(stream, username, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return new(sessions.Count == 0 ? HotspotDisablePreflightState.NoVisibleSessionConflict
+                : HotspotDisablePreflightState.VisibleSessionConflict, second);
+        }, timeout, cancellationToken);
+    }
+
     private static async Task RequireHotspotFamilyAsync(Stream stream, CancellationToken token)
     {
         var family = RouterOsInventory.ClassifyVersion(
