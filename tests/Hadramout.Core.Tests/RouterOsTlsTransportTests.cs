@@ -4482,6 +4482,152 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         finally { directory.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData("ack")]
+    [InlineData("bare-ack")]
+    [InlineData("lost-receipt")]
+    [InlineData("trap-receipt")]
+    [SupportedOSPlatform("windows")]
+    public async Task HotspotPinnedLifecycleNeverRearmsConsumedCreation(string scenario)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        var directory = Directory.CreateTempSubdirectory("hadramout-hotspot-lifecycle-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            string path = session.DatabasePath;
+            Guid id = DatabaseDurabilityTests.SeedReservation(path, BackendKind.Hotspot);
+            Guid router;
+            using (var c = DatabaseStore.OpenExisting(path))
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.CommandText = "SELECT RouterId FROM backends;";
+                router = Guid.Parse((string)cmd.ExecuteScalar()!);
+            }
+            string pin = Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData));
+            EnrollBoundRouter(path, router, server.Port, certificates);
+            new RouterCredentialStore(path).Save(router, "synthetic-user"u8, "synthetic-private-password"u8);
+            var intent = new HotspotCreateIntentStore(path).Prepare(id, "day");
+            new HotspotVoucherCredentialStore(path).SaveUsernameOnly(id);
+            var journal = new HotspotCreateClaimStore(path);
+            var service = new ManagedHotspotLoopbackQualification(session);
+            var selection = new HotspotLoopbackTarget(session.Generation, router, server.Port, "router.test", pin);
+            TimeSpan timeout = TimeSpan.FromSeconds(15);
+            bool acknowledged = scenario is "ack" or "bare-ack";
+            async Task Reply(SslStream tls, CancellationToken token, params string[] words) =>
+                await RouterOsWireCodec.WriteSentenceAsync(tls,
+                    words.Select(x => (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(x)).ToArray(), token);
+            async Task Request(SslStream tls, CancellationToken token, params string[] expected)
+            {
+                byte[][] words = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
+                Assert.Equal(expected, words.Select(x => Encoding.UTF8.GetString(x)).ToArray());
+            }
+            Task createPeer = server.RunAsync(reply: true, handler: async (tls, token) =>
+            {
+                await AssertLoginAsync(tls, token);
+                await Reply(tls, token, "!done");
+                async Task Server()
+                {
+                    await Request(tls, token, "/ip/hotspot/print", "=.proplist=.id,name,disabled", "?name=lab-server");
+                    await Reply(tls, token, "!re", "=.id=*10", "=name=lab-server", "=disabled=no");
+                    await Reply(tls, token, "!done");
+                }
+                async Task User()
+                {
+                    await Request(tls, token, "/ip/hotspot/user/print", "=.proplist=.id,name,disabled,server,profile,bytes-in,bytes-out,uptime,limit-bytes-in,limit-bytes-out,limit-bytes-total,limit-uptime", "?name=" + intent.Username);
+                    await Reply(tls, token, "!done");
+                }
+                async Task Profile()
+                {
+                    await Request(tls, token, "/ip/hotspot/user/profile/print", "=.proplist=.id,name,rate-limit,shared-users,session-timeout,idle-timeout", "?name=day");
+                    await Reply(tls, token, "!re", "=.id=*30", "=name=day");
+                    await Reply(tls, token, "!done");
+                }
+                async Task Sessions()
+                {
+                    await Request(tls, token, "/ip/hotspot/active/print", "=.proplist=.id,user,server,domain,login-by,uptime,session-time-left,idle-time", "?user=" + intent.Username);
+                    await Reply(tls, token, "!done");
+                }
+                await Server();
+                await AssertVersionRequestAsync(tls, token);
+                await Reply(tls, token, "!re", "=version=6.49.23");
+                await Reply(tls, token, "!done");
+                await User(); await Profile(); await Sessions();
+                await Profile(); await User(); await Sessions(); await Server();
+                await Request(tls, token, "/ip/hotspot/user/add", "=name=" + intent.Username, "=profile=day",
+                    "=server=lab-server", "=password=", "=disabled=yes", "=comment=hmk-hotspot-create:" + id.ToString("N"));
+                Assert.Equal(HotspotCreateClaimState.DispatchStarted, journal.Read(id));
+                if (scenario == "lost-receipt") return;
+                if (scenario == "ack") await Reply(tls, token, "!done", "=ret=*AB");
+                else if (scenario == "bare-ack") await Reply(tls, token, "!done");
+                else await Reply(tls, token, "!trap", "=message=synthetic rejection");
+                // No further commands on the mutation session.
+                Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+            });
+            try
+            {
+                Assert.Equal(acknowledged ? HotspotQualificationCreateOutcome.Acknowledged :
+                    HotspotQualificationCreateOutcome.Indeterminate,
+                    await service.CreateOnceAsync(selection, intent, "lab-server", timeout));
+            }
+            finally { await createPeer; }
+            Assert.False(server.HasPendingConnection);
+            Assert.Equal(acknowledged ? HotspotCreateClaimState.DispatchStarted : HotspotCreateClaimState.Indeterminate,
+                journal.Read(id));
+            var acknowledgement = journal.ReadAcknowledgement(id);
+            Assert.Equal(acknowledged, acknowledgement is not null);
+            Assert.Equal(scenario == "ack" ? "*AB" : null, acknowledgement?.ReturnedId);
+            Assert.Null(journal.ReadCreationRecovery(id));
+            Assert.Null(journal.ReadDisabledObservationId(id));
+
+            // A second create is rejected locally, before a socket is opened.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateOnceAsync(selection, intent, "lab-server", timeout));
+            Assert.False(server.HasPendingConnection);
+            var scope = journal.ReadReviewScope(id);
+            // Separate authentication and read-only review of absence, positive
+            // evidence, then repeated positive evidence; none can rearm the claim.
+            for (int review = 0; review < 3; review++)
+            {
+                bool visible = review != 0;
+                Task peer = server.RunAsync(reply: true, handler: async (tls, token) =>
+                {
+                    await AssertLoginAsync(tls, token);
+                    await Reply(tls, token, "!done");
+                    for (int i = 0; i < 2; i++)
+                    {
+                        await Request(tls, token, "/ip/hotspot/user/print", "=.proplist=.id,name,profile,server,disabled,comment", "?name=" + intent.Username);
+                        if (visible)
+                            await Reply(tls, token, "!re", "=.id=*AB", "=name=" + intent.Username,
+                                "=profile=day", "=server=lab-server", "=disabled=yes",
+                                "=comment=hmk-hotspot-create:" + id.ToString("N"));
+                        await Reply(tls, token, "!done");
+                    }
+                    Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+                });
+                try
+                {
+                    HotspotReviewOutcome expected = review == 0 ? HotspotReviewOutcome.NoVisibleMatch :
+                        acknowledged ? (review == 1 ? HotspotReviewOutcome.ObservationRecorded : HotspotReviewOutcome.ExistingObservationMatched) :
+                        (review == 1 ? HotspotReviewOutcome.RecoveryRecorded : HotspotReviewOutcome.ExistingRecoveryMatched);
+                    Assert.Equal(expected, await service.ReviewOnceAsync(selection, scope, timeout));
+                }
+                finally { await peer; }
+                Assert.False(server.HasPendingConnection);
+                Assert.Equal(visible && acknowledged ? "*AB" : null, journal.ReadDisabledObservationId(id));
+                Assert.Equal(visible && !acknowledged ? "*AB" : null, journal.ReadCreationRecovery(id)?.RemoteId);
+                Assert.Equal(acknowledgement, journal.ReadAcknowledgement(id));
+                Assert.Equal(scope, journal.ReadReviewScope(id));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.CreateOnceAsync(selection, intent, "lab-server", timeout));
+                Assert.False(server.HasPendingConnection);
+            }
+            using var released = session.AcquireQualificationOperation(session.Generation);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     private sealed class Certificates : IDisposable
     {
         private readonly RSA rootKey = RSA.Create(2048);
