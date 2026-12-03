@@ -11,6 +11,9 @@ namespace Hadramout.Infrastructure;
 public sealed class ManagedDatabaseSession : IDisposable
 {
     private FileStream? gate;
+    private readonly object operationLock = new();
+    private bool disposeRequested;
+    private bool qualificationActive;
     public Guid Generation { get; }
     public string DatabasePath { get; }
 
@@ -21,9 +24,53 @@ public sealed class ManagedDatabaseSession : IDisposable
         DatabasePath = path;
     }
 
+    // A qualification operation retains the generation gate until its local
+    // commit and stream cleanup finish, even if its owner disposes the session.
+    // This is cooperative admission, not authorization for arbitrary DB writers.
+    internal IDisposable AcquireQualificationOperation(Guid expectedGeneration)
+    {
+        lock (operationLock)
+        {
+            ObjectDisposedException.ThrowIf(disposeRequested || gate is null, this);
+            if (expectedGeneration == Guid.Empty || Generation != expectedGeneration)
+                throw new InvalidOperationException("Managed database generation differs; review required.");
+            if (qualificationActive)
+                throw new InvalidOperationException("A managed qualification operation is already running.");
+            qualificationActive = true;
+            return new QualificationLease(this);
+        }
+    }
+
+    private void ReleaseQualificationOperation()
+    {
+        lock (operationLock)
+        {
+            qualificationActive = false;
+            if (disposeRequested)
+            {
+                gate?.Dispose();
+                gate = null;
+            }
+        }
+    }
+
+    private sealed class QualificationLease(ManagedDatabaseSession owner) : IDisposable
+    {
+        private ManagedDatabaseSession? session = owner;
+        public void Dispose() => Interlocked.Exchange(ref session, null)?.ReleaseQualificationOperation();
+    }
+
     public void Dispose()
     {
-        Interlocked.Exchange(ref gate, null)?.Dispose();
+        lock (operationLock)
+        {
+            disposeRequested = true;
+            if (!qualificationActive)
+            {
+                gate?.Dispose();
+                gate = null;
+            }
+        }
     }
 }
 
