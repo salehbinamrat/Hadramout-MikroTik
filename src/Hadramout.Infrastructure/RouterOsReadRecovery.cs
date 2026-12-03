@@ -11,6 +11,11 @@ namespace Hadramout.Infrastructure;
 internal static class RouterOsReadRecovery
 {
     private static readonly RouterOsReadAdmission Admission = new(8);
+
+    // Share the process-local endpoint lease with managed synthetic qualification.
+    // A rejected operation never queues or opens another socket.
+    internal static IDisposable AcquireEndpoint(string host, int port, CancellationToken cancellationToken) =>
+        Admission.Acquire(host, port, cancellationToken);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(250);
 
     internal static Task<string> ReadVersionAsync(string host, string certificateName,
@@ -786,7 +791,7 @@ internal static class RouterOsReadRecovery
             throw new ArgumentOutOfRangeException(nameof(timeout));
         cancellationToken.ThrowIfCancellationRequested();
         // Hold admission across the complete operation, including reconnect and delay.
-        using var admission = Admission.Acquire(host, port, cancellationToken);
+        using var admission = AcquireEndpoint(host, port, cancellationToken);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(limit);
         try

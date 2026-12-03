@@ -66,6 +66,7 @@ internal sealed class ManagedHotspotLoopbackQualification(ManagedDatabaseSession
             throw Conflict();
         requireScope(path);
         token.ThrowIfCancellationRequested();
+        using var admission = RouterOsReadRecovery.AcquireEndpoint(target.Host, target.Port, token);
         using var credential = new RouterCredentialStore(path).LoadReadOnly(expected.RouterId)
             ?? throw new InvalidOperationException("Synthetic qualification credentials are not configured.");
         token.ThrowIfCancellationRequested();

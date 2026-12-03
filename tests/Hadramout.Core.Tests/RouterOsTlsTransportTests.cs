@@ -4477,6 +4477,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             Assert.Equal(scenario == "review" ? "*AB" : null, journal.ReadCreationRecovery(id)?.RemoteId);
             Assert.Equal(scenario == "create-ack" ? "*AB" : null, journal.ReadAcknowledgement(id)?.ReturnedId);
             if (scenario is "create-blocked" or "wrong-pin-create") Assert.Null(journal.Read(id));
+            using var releasedEndpoint = RouterOsReadRecovery.AcquireEndpoint("127.0.0.1", server.Port, CancellationToken.None);
             using var releasedAfter = session.AcquireQualificationOperation(session.Generation);
         }
         finally { directory.Delete(recursive: true); }
@@ -4523,9 +4524,17 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 byte[][] words = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
                 Assert.Equal(expected, words.Select(x => Encoding.UTF8.GetString(x)).ToArray());
             }
+            async Task RequireCompetingReadBlocked()
+            {
+                var busy = await Assert.ThrowsAsync<RouterOsReadBusyException>(() =>
+                    RouterOsReadRecovery.ReadBoundVersionAsync(path, router));
+                Assert.Equal(RouterOsReadBusyReason.EndpointBusy, busy.Reason);
+                Assert.False(server.HasPendingConnection);
+            }
             Task createPeer = server.RunAsync(reply: true, handler: async (tls, token) =>
             {
                 await AssertLoginAsync(tls, token);
+                await RequireCompetingReadBlocked();
                 await Reply(tls, token, "!done");
                 async Task Server()
                 {
@@ -4594,6 +4603,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 Task peer = server.RunAsync(reply: true, handler: async (tls, token) =>
                 {
                     await AssertLoginAsync(tls, token);
+                    await RequireCompetingReadBlocked();
                     await Reply(tls, token, "!done");
                     for (int i = 0; i < 2; i++)
                     {
@@ -4623,7 +4633,73 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     service.CreateOnceAsync(selection, intent, "lab-server", timeout));
                 Assert.False(server.HasPendingConnection);
             }
+            using var releasedEndpoint = RouterOsReadRecovery.AcquireEndpoint("127.0.0.1", server.Port, CancellationToken.None);
             using var released = session.AcquireQualificationOperation(session.Generation);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [SupportedOSPlatform("windows")]
+    public async Task HotspotQualificationRejectsAnEndpointOccupiedByOrdinaryRead(bool review)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        var directory = Directory.CreateTempSubdirectory("hadramout-hotspot-shared-admission-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            string path = session.DatabasePath;
+            Guid id = DatabaseDurabilityTests.SeedReservation(path, BackendKind.Hotspot);
+            Guid router;
+            using (var c = DatabaseStore.OpenExisting(path))
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.CommandText = "SELECT RouterId FROM backends;";
+                router = Guid.Parse((string)cmd.ExecuteScalar()!);
+            }
+            EnrollBoundRouter(path, router, server.Port, certificates);
+            new RouterCredentialStore(path).Save(router, "synthetic-user"u8, "synthetic-private-password"u8);
+            var intent = new HotspotCreateIntentStore(path).Prepare(id, "day");
+            new HotspotVoucherCredentialStore(path).SaveUsernameOnly(id);
+            var journal = new HotspotCreateClaimStore(path);
+            HotspotReviewScope? scope = null;
+            if (review)
+            {
+                using var claim = journal.TryClaimForQualification(intent, "lab-server");
+                Assert.NotNull(claim);
+                scope = journal.ReadReviewScope(id);
+            }
+            var service = new ManagedHotspotLoopbackQualification(session);
+            var selection = new HotspotLoopbackTarget(session.Generation, router, server.Port,
+                "router.test", intent.LeafSha256);
+            Task Qualify() => review
+                ? service.ReviewOnceAsync(selection, scope!, TimeSpan.FromSeconds(15))
+                : service.CreateOnceAsync(selection, intent, "lab-server", TimeSpan.FromSeconds(15));
+            Task peer = server.RunAsync(reply: true, handler: async (tls, token) =>
+            {
+                await AssertLoginAsync(tls, token);
+                var busy = await Assert.ThrowsAsync<RouterOsReadBusyException>(Qualify);
+                Assert.Equal(RouterOsReadBusyReason.EndpointBusy, busy.Reason);
+                Assert.False(server.HasPendingConnection);
+                Assert.Equal(review ? HotspotCreateClaimState.DispatchStarted : (HotspotCreateClaimState?)null,
+                    journal.Read(id));
+                Assert.Null(journal.ReadAcknowledgement(id));
+                Assert.Null(journal.ReadCreationRecovery(id));
+                // The rejected qualification released its managed generation lease.
+                using (session.AcquireQualificationOperation(session.Generation)) { }
+                await RouterOsWireCodec.WriteSentenceAsync(tls, ["!done"u8.ToArray()], token);
+                await AssertVersionRequestAsync(tls, token);
+                await RouterOsWireCodec.WriteSentenceAsync(tls, ["!re"u8.ToArray(), "=version=6.49.23"u8.ToArray()], token);
+                await RouterOsWireCodec.WriteSentenceAsync(tls, ["!done"u8.ToArray()], token);
+                Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+            });
+            try { Assert.Equal("6.49.23", await RouterOsReadRecovery.ReadBoundVersionAsync(path, router)); }
+            finally { await peer; }
+            Assert.False(server.HasPendingConnection);
+            using var released = RouterOsReadRecovery.AcquireEndpoint("127.0.0.1", server.Port, CancellationToken.None);
         }
         finally { directory.Delete(recursive: true); }
     }

@@ -31,14 +31,31 @@ function Invoke-Smoke([string] $Exe, [string] $Arch) {
                     }
                     if (-not $p.WaitForExit(5000)) { throw "Smoke process could not be stopped: $label/$stage" }
                 }
+                try { Write-Host "Smoke process CPU: $([long]$p.TotalProcessorTime.TotalMilliseconds)ms" }
+                catch { Write-Host 'Smoke process CPU unavailable' }
                 throw "Smoke timeout: $label/$Arch/$stage after $($timer.ElapsedMilliseconds)ms"
             }
             if ($p.ExitCode -ne 0) { throw "Smoke failed: $label/$Arch/$stage ($($p.ExitCode))" }
             if (-not (Test-Path $trace -PathType Leaf)) { throw "Missing smoke evidence: $label/$stage" }
             $lines = @(Get-Content -LiteralPath $trace)
-            if ($lines.Count -ne 2 -or $lines[0] -ne "START $stage $Arch" -or
-                $lines[1] -notmatch ('^PASS ' + [regex]::Escape($stage) + ' [0-9]+ms\z')) {
+            $checkpoints = @()
+            if ($stage -eq 'backup') {
+                $checkpoints = @('workspace-ready','source-open','source-seeded','snapshot-created','restore-prepared',
+                    'source-closed','candidate-open','candidate-checked','workspace-cleaned')
+            } elseif ($stage -eq 'encrypted-backup') {
+                $checkpoints = @('workspace-ready','source-open','source-seeded','source-closed','encrypted-created',
+                    'precaution-prepared','candidate-open','candidate-checked','workspace-cleaned')
+            }
+            if ($lines.Count -ne (2 + $checkpoints.Count) -or $lines[0] -ne "START $stage $Arch" -or
+                $lines[-1] -notmatch ('^PASS ' + [regex]::Escape($stage) + ' [0-9]+ms\z')) {
                 throw "Invalid smoke completion evidence: $label/$stage"
+            }
+            for ($i = 0; $i -lt $checkpoints.Count; $i++) {
+                $pattern = '^CHECKPOINT ' + [regex]::Escape($stage) + ' ' +
+                    [regex]::Escape($checkpoints[$i]) + ' [0-9]+ms\z'
+                if ($lines[$i + 1] -notmatch $pattern) {
+                    throw "Invalid smoke checkpoint: $label/$stage/$($checkpoints[$i])"
+                }
             }
             Write-Host "Smoke PASS $label/$Arch/$stage in $($timer.ElapsedMilliseconds)ms"
         }

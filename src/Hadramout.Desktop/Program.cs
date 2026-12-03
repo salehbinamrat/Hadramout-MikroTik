@@ -52,19 +52,21 @@ internal static class Program
     // a killed test process to reveal which probe began. No credential values.
     private static int RunSmokeStage(string expected, string stage, string evidence)
     {
+        var timer = Stopwatch.StartNew();
+        void Progress(string checkpoint) => File.AppendAllText(evidence,
+            $"CHECKPOINT {stage} {checkpoint} {timer.ElapsedMilliseconds}ms{Environment.NewLine}");
         Func<bool>? probe = stage switch
         {
             "shell" => VerifyShell,
             "database" => DatabaseProbe.Verify,
             "credential" => CredentialProbe.Verify,
-            "backup" => BackupProbe.Verify,
-            "encrypted-backup" => EncryptedBackupProbe.Verify,
+            "backup" => () => BackupProbe.Verify(Progress),
+            "encrypted-backup" => () => EncryptedBackupProbe.Verify(Progress),
             "restore-credential" => RestoreCredentialProbe.Verify,
             "managed-startup" => DatabaseProbe.VerifyManagedStartup,
             _ => null
         };
         if (probe is null || !Path.IsPathFullyQualified(evidence)) return 2;
-        var timer = Stopwatch.StartNew();
         try
         {
             File.WriteAllText(evidence, $"START {stage} {RuntimeInformation.ProcessArchitecture}{Environment.NewLine}");
