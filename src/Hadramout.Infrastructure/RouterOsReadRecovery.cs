@@ -160,6 +160,29 @@ internal static class RouterOsReadRecovery
             (session, token) => session.ReviewHotspotLocalUserAsync(username, timeout, token), cancellationToken);
     }
 
+    [SupportedOSPlatform("windows")]
+    internal static Task<HotspotCreatePreflight> ReviewBoundHotspotCreateAsync(
+        string databasePath, Guid routerId, string username, string profileName,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        HotspotRecords.ValidateName(username, nameof(username));
+        HotspotRecords.ValidateName(profileName, nameof(profileName));
+        return ReadBoundAsync(databasePath, routerId, timeout,
+            (session, token) => session.ReviewHotspotCreateAsync(username, profileName, timeout, token), cancellationToken);
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static Task<HotspotDisablePreflight> ReviewBoundHotspotDisableAsync(
+        string databasePath, Guid routerId, string username, string expectedRemoteId,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        HotspotRecords.ValidateName(username, nameof(username));
+        if (!UserManager6Records.IsOpaqueRemoteId(expectedRemoteId))
+            throw new ArgumentException("Exact previously observed account identity required.", nameof(expectedRemoteId));
+        return ReadBoundAsync(databasePath, routerId, timeout,
+            (session, token) => session.ReviewHotspotDisableAsync(username, expectedRemoteId, timeout, token), cancellationToken);
+    }
+
     internal static Task<UserManager7Account?> FindUserManager7AccountAsync(string username,
         string host, string certificateName, ReadOnlyMemory<byte> login, ReadOnlyMemory<byte> password,
         int port = 8729, TimeSpan? timeout = null, ReadOnlyMemory<byte> trustedRootDer = default,
