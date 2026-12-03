@@ -191,7 +191,7 @@ public static class DatabaseBackup
             throw new InvalidDataException("Backup belongs to another application.");
         cmd.CommandText = "PRAGMA user_version;";
         long version = (long)cmd.ExecuteScalar()!;
-        if (version != DatabaseStore.CurrentSchemaVersion && !(allowLegacyVersion && version is 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11 or 12 or 13 or 14 or 15 or 16 or 17 or 18 or 19 or 20 or 21 or 22 or 23 or 24 or 25 or 26 or 27 or 28 or 29 or 30 or 31 or 32 or 33))
+        if (version != DatabaseStore.CurrentSchemaVersion && !(allowLegacyVersion && version is 4 or 5 or 6 or 7 or 8 or 9 or 10 or 11 or 12 or 13 or 14 or 15 or 16 or 17 or 18 or 19 or 20 or 21 or 22 or 23 or 24 or 25 or 26 or 27 or 28 or 29 or 30 or 31 or 32 or 33 or 34))
             throw new InvalidDataException("Backup schema version is not supported by this release.");
     }
 
@@ -545,6 +545,17 @@ public static class DatabaseBackup
                 """;
             if ((long)cmd.ExecuteScalar()! != 4)
                 throw new InvalidDataException("Backup is missing Hotspot observation objects.");
+        }
+        if (version >= 35)
+        {
+            cmd.CommandText = """
+                SELECT count(*) FROM sqlite_schema WHERE
+                    (type='table' AND name='hotspot_creation_recoveries') OR
+                    (type='trigger' AND name IN ('hotspot_recovery_insert_guard','hotspot_recovery_no_update',
+                        'hotspot_recovery_no_delete','hotspot_recovery_no_ack'));
+                """;
+            if ((long)cmd.ExecuteScalar()! != 5)
+                throw new InvalidDataException("Backup is missing Hotspot recovery objects.");
         }
     }
 
