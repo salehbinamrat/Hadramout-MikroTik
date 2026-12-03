@@ -6,6 +6,7 @@ namespace Hadramout.Infrastructure;
 internal enum HotspotCreateClaimState { DispatchStarted = 2, Indeterminate = 3 }
 internal sealed record HotspotBoundClaimScope(HotspotCreateIntent Intent, string ServerName, HotspotCreateClaimState State);
 internal sealed record HotspotStoredAcknowledgement(string? ReturnedId);
+internal sealed record HotspotReviewScope(HotspotBoundClaimScope Scope, HotspotStoredAcknowledgement? Acknowledgement);
 internal sealed record HotspotStoredCreationRecovery(string RemoteId, HotspotCreateClaimState ObservedState);
 internal sealed record HotspotAcknowledgedScope(HotspotBoundClaimScope Scope, HotspotStoredAcknowledgement Acknowledgement);
 
@@ -495,6 +496,23 @@ internal sealed class HotspotCreateClaimStore(string databasePath)
                 a.GetInt32(3) != b.GetInt32(3) || a.GetString(4) != b.GetString(4))
                 throw Conflict();
         }
+    }
+
+    // Snapshot the exact current bound intent and receipt together. No permission
+    // to create, activate or connect is derived from this snapshot.
+    internal HotspotReviewScope ReadReviewScope(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        var scope = ReadBoundScope(c, tx, reservationId);
+        var ack = ReadAcknowledgement(c, tx, reservationId);
+        if (ack is not null && ReadCreationRecovery(c, tx, reservationId) is not null)
+            throw Conflict();
+        return new(scope, ack);
     }
 
     private static void ValidateServer(string serverName)
