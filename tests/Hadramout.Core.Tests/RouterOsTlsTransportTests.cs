@@ -4299,6 +4299,8 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("cancelled")]
     [InlineData("invalid-timeout")]
     [InlineData("wrong-enrolled-pin")]
+    [InlineData("wrong-pin-create")]
+    [InlineData("zero-enrolled-pin")]
     [InlineData("login-rejected")]
     [InlineData("stale-after-login")]
     [SupportedOSPlatform("windows")]
@@ -4319,16 +4321,29 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 cmd.CommandText = "SELECT RouterId FROM backends;";
                 router = Guid.Parse((string)cmd.ExecuteScalar()!);
             }
-            string pin = scenario == "wrong-enrolled-pin" ? new string('0', 64) :
-                Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData));
+            string actualPin = Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData));
+            // A zero sentinel is rejected by intent preparation. Use a distinct,
+            // canonical nonzero fingerprint to exercise the actual TLS mismatch.
+            string wrongPin = actualPin == new string('A', 64) ? new string('B', 64) : new string('A', 64);
+            string pin = scenario == "zero-enrolled-pin" ? new string('0', 64) :
+                scenario is "wrong-enrolled-pin" or "wrong-pin-create" ? wrongPin : actualPin;
             new RouterTargetStore(path).Enroll(router, scenario == "non-loopback" ? "192.0.2.1" : "127.0.0.1",
                 server.Port, "router.test", pin, certificates.Root.RawData);
             if (scenario != "missing-credentials")
                 new RouterCredentialStore(path).Save(router, "synthetic-user"u8, "synthetic-private-password"u8);
-            var intent = new HotspotCreateIntentStore(path).Prepare(id, "day");
+            var intents = new HotspotCreateIntentStore(path);
+            if (scenario == "zero-enrolled-pin")
+            {
+                Assert.Throws<InvalidOperationException>(() => intents.Prepare(id, "day"));
+                Assert.Null(intents.Read(id));
+                Assert.Null(new HotspotCreateClaimStore(path).Read(id));
+                Assert.False(server.HasPendingConnection);
+                return;
+            }
+            var intent = intents.Prepare(id, "day");
             new HotspotVoucherCredentialStore(path).SaveUsernameOnly(id);
             var journal = new HotspotCreateClaimStore(path);
-            bool create = scenario is "create-blocked" or "create-ack";
+            bool create = scenario is "create-blocked" or "create-ack" or "wrong-pin-create";
             HotspotReviewScope? review = null;
             if (!create)
             {
@@ -4340,7 +4355,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             var selection = new HotspotLoopbackTarget(
                 scenario == "wrong-generation" ? Guid.NewGuid() : session.Generation, router,
                 scenario == "wrong-port" ? (server.Port == 65535 ? server.Port - 1 : server.Port + 1) : server.Port,
-                "router.test", scenario == "wrong-selection-pin" ? new string('0', 64) : pin);
+                "router.test", scenario == "wrong-selection-pin" ? wrongPin : pin);
             using var cancellation = new CancellationTokenSource();
             if (scenario == "cancelled") cancellation.Cancel();
             var timeout = scenario == "invalid-timeout" ? TimeSpan.Zero : TimeSpan.FromSeconds(15);
@@ -4361,7 +4376,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
 
             Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
             {
-                if (scenario == "wrong-enrolled-pin")
+                if (scenario is "wrong-enrolled-pin" or "wrong-pin-create")
                 {
                     Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
                     return;
@@ -4445,6 +4460,9 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             {
                 if (scenario is "wrong-enrolled-pin" or "login-rejected")
                     await Assert.ThrowsAsync<AuthenticationException>(Review);
+                else if (scenario == "wrong-pin-create")
+                    await Assert.ThrowsAsync<AuthenticationException>(() =>
+                        service.CreateOnceAsync(selection, intent, "lab-server", timeout));
                 else if (scenario == "stale-after-login")
                     await Assert.ThrowsAsync<InvalidOperationException>(Review);
                 else if (create)
@@ -4458,7 +4476,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             Assert.False(server.HasPendingConnection);
             Assert.Equal(scenario == "review" ? "*AB" : null, journal.ReadCreationRecovery(id)?.RemoteId);
             Assert.Equal(scenario == "create-ack" ? "*AB" : null, journal.ReadAcknowledgement(id)?.ReturnedId);
-            if (scenario == "create-blocked") Assert.Null(journal.Read(id));
+            if (scenario is "create-blocked" or "wrong-pin-create") Assert.Null(journal.Read(id));
             using var releasedAfter = session.AcquireQualificationOperation(session.Generation);
         }
         finally { directory.Delete(recursive: true); }
