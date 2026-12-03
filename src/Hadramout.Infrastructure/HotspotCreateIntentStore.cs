@@ -69,7 +69,7 @@ internal sealed class HotspotCreateIntentStore(string databasePath)
         return Read(c, tx, reservationId);
     }
 
-    private static HotspotCreateIntent? Read(SqliteConnection c, SqliteTransaction tx, Guid id)
+    internal static HotspotCreateIntent? Read(SqliteConnection c, SqliteTransaction tx, Guid id)
     {
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
