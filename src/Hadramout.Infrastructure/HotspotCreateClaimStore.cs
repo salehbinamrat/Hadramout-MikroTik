@@ -5,6 +5,7 @@ namespace Hadramout.Infrastructure;
 
 internal enum HotspotCreateClaimState { DispatchStarted = 2, Indeterminate = 3 }
 internal sealed record HotspotBoundClaimScope(HotspotCreateIntent Intent, string ServerName, HotspotCreateClaimState State);
+internal sealed record HotspotStoredAcknowledgement(string? ReturnedId);
 
 // Local qualification only. No network I/O, production authorization,
 // evidence of remote execution or permission to automatically retry.
@@ -73,7 +74,7 @@ internal sealed class HotspotCreateClaimStore(string databasePath)
         using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "UPDATE hotspot_create_claims SET State=3 WHERE ReservationId=$id AND State=2;";
+        cmd.CommandText = "UPDATE hotspot_create_claims SET State=3 WHERE ReservationId=$id AND State=2 AND NOT EXISTS (SELECT 1 FROM hotspot_create_acknowledgements a WHERE a.ReservationId=$id);";
         cmd.Parameters.AddWithValue("$id", reservationId);
         bool changed = cmd.ExecuteNonQuery() == 1;
         tx.Commit();
@@ -115,6 +116,11 @@ internal sealed class HotspotCreateClaimStore(string databasePath)
         using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
         DatabaseBackup.RequireIdentity(c);
         using var tx = c.BeginTransaction(deferred: true);
+        return ReadBoundScope(c, tx, reservationId);
+    }
+
+    private static HotspotBoundClaimScope ReadBoundScope(SqliteConnection c, SqliteTransaction tx, Guid reservationId)
+    {
         var intent = HotspotCreateIntentStore.Read(c, tx, reservationId)
             ?? throw new InvalidOperationException("Current Hotspot intent required.");
         using var cmd = c.CreateCommand();
@@ -160,6 +166,104 @@ internal sealed class HotspotCreateClaimStore(string databasePath)
                 a.GetInt32(2) != b.GetInt32(2) || a.GetString(0) != b.GetString(0) ||
                 a.GetString(1) != b.GetString(1)) throw Conflict();
             ValidateServer(a.GetString(1));
+        }
+    }
+
+    // Only the qualification caller with the exclusive authenticated stream
+    // may supply the receipt. Persistence does not authenticate its provenance.
+    internal bool TryRecordAcknowledgement(HotspotBoundClaimScope expected, HotspotCreateWireReceipt receipt)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(receipt);
+        if (receipt.Outcome != HotspotCreateWireOutcome.Acknowledged ||
+            (receipt.ReturnedId is not null && !UserManager6Records.IsOpaqueRemoteId(receipt.ReturnedId)))
+            throw new ArgumentException("Valid Hotspot acknowledgement required.", nameof(receipt));
+        Guid id = expected.Intent.ReservationId;
+        ValidateId(id);
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        if (expected.State != HotspotCreateClaimState.DispatchStarted || ReadBoundScope(c, tx, id) != expected)
+            throw Conflict();
+        var existing = ReadAcknowledgement(c, tx, id);
+        if (existing is not null)
+        {
+            if (existing.ReturnedId != receipt.ReturnedId) throw Conflict();
+            return false;
+        }
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "INSERT INTO hotspot_create_acknowledgements(ReservationId,RemoteId) VALUES($id,$remote);";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$remote", (object?)receipt.ReturnedId ?? DBNull.Value);
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+        return true;
+    }
+
+    // Null record = no receipt. Null returned ID within a record = bare receipt.
+    internal HotspotStoredAcknowledgement? ReadAcknowledgement(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        return ReadAcknowledgement(c, tx, reservationId);
+    }
+
+    private static HotspotStoredAcknowledgement? ReadAcknowledgement(SqliteConnection c, SqliteTransaction tx, Guid id)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            SELECT a.RemoteId,claim.State,s.ServerName
+            FROM hotspot_create_acknowledgements a
+            LEFT JOIN hotspot_create_claims claim ON claim.ReservationId=a.ReservationId
+            LEFT JOIN hotspot_claim_servers s ON s.ReservationId=a.ReservationId
+            WHERE a.ReservationId=$id;
+            """;
+        cmd.Parameters.AddWithValue("$id", id);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        if (reader.IsDBNull(1) || reader.GetInt32(1) != 2 || reader.IsDBNull(2)) throw Conflict();
+        ValidateServer(reader.GetString(2));
+        string? returned = reader.IsDBNull(0) ? null : reader.GetString(0);
+        if (returned is not null && !UserManager6Records.IsOpaqueRemoteId(returned))
+            throw Conflict();
+        return new(returned);
+    }
+
+    internal static void RequireEquivalentAcknowledgementsForRestore(string currentPath, string candidatePath)
+    {
+        using var current = DatabaseBackup.OpenRaw(currentPath, SqliteOpenMode.ReadOnly);
+        using var candidate = DatabaseBackup.OpenRaw(candidatePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(current);
+        DatabaseBackup.RequireIdentity(candidate);
+        using var left = current.CreateCommand();
+        using var right = candidate.CreateCommand();
+        const string query = """
+            SELECT a.ReservationId,a.RemoteId,c.State,s.ServerName
+            FROM hotspot_create_acknowledgements a
+            LEFT JOIN hotspot_create_claims c ON c.ReservationId=a.ReservationId
+            LEFT JOIN hotspot_claim_servers s ON s.ReservationId=a.ReservationId
+            ORDER BY a.ReservationId COLLATE BINARY;
+            """;
+        left.CommandText = query;
+        right.CommandText = query;
+        using var a = left.ExecuteReader();
+        using var b = right.ExecuteReader();
+        while (true)
+        {
+            bool hasA = a.Read(), hasB = b.Read();
+            if (hasA != hasB) throw Conflict();
+            if (!hasA) return;
+            if (a.GetString(0) != b.GetString(0) || !Equals(a.GetValue(1), b.GetValue(1)) ||
+                a.IsDBNull(2) || b.IsDBNull(2) || a.GetInt32(2) != 2 || b.GetInt32(2) != 2 ||
+                a.IsDBNull(3) || b.IsDBNull(3) || a.GetString(3) != b.GetString(3) ||
+                (!a.IsDBNull(1) && !UserManager6Records.IsOpaqueRemoteId(a.GetString(1))))
+                throw Conflict();
+            ValidateServer(a.GetString(3));
         }
     }
 
