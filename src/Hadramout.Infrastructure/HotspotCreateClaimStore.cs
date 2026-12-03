@@ -4,6 +4,7 @@ using Microsoft.Data.Sqlite;
 namespace Hadramout.Infrastructure;
 
 internal enum HotspotCreateClaimState { DispatchStarted = 2, Indeterminate = 3 }
+internal sealed record HotspotBoundClaimScope(HotspotCreateIntent Intent, string ServerName, HotspotCreateClaimState State);
 
 // Local qualification only. No network I/O, production authorization,
 // evidence of remote execution or permission to automatically retry.
@@ -11,9 +12,10 @@ internal enum HotspotCreateClaimState { DispatchStarted = 2, Indeterminate = 3 }
 internal sealed class HotspotCreateClaimStore(string databasePath)
 {
     [SupportedOSPlatform("windows")]
-    internal HotspotVoucherCredentialLease? TryClaimForQualification(HotspotCreateIntent expected)
+    internal HotspotVoucherCredentialLease? TryClaimForQualification(HotspotCreateIntent expected, string serverName)
     {
         ArgumentNullException.ThrowIfNull(expected);
+        ValidateServer(serverName);
         Guid id = expected.ReservationId;
         ValidateId(id);
         using var c = DatabaseStore.OpenExisting(databasePath);
@@ -29,6 +31,10 @@ internal sealed class HotspotCreateClaimStore(string databasePath)
         if (secret is null) return null;
         try
         {
+            cmd.CommandText = "INSERT INTO hotspot_claim_servers(ReservationId,ServerName) VALUES($id,$server);";
+            cmd.Parameters.AddWithValue("$server", serverName);
+            cmd.ExecuteNonQuery();
+            cmd.Parameters.RemoveAt("$server");
             cmd.CommandText = "INSERT INTO hotspot_create_claims(ReservationId,State) VALUES($id,2);";
             cmd.ExecuteNonQuery();
             tx.Commit();
@@ -97,6 +103,71 @@ internal sealed class HotspotCreateClaimStore(string databasePath)
             if (a.GetString(0) != b.GetString(0) || a.GetInt32(1) is not (2 or 3) ||
                 a.GetInt32(1) != b.GetInt32(1)) throw Conflict();
         }
+    }
+
+    // Only a current, explicitly bound claim is eligible for later review.
+    // Historical unbound v31 claims remain consumed, not inferred or repaired.
+    internal HotspotBoundClaimScope ReadBoundScope(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        var intent = HotspotCreateIntentStore.Read(c, tx, reservationId)
+            ?? throw new InvalidOperationException("Current Hotspot intent required.");
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            SELECT s.ServerName,c.State FROM hotspot_claim_servers s
+            JOIN hotspot_create_claims c ON c.ReservationId=s.ReservationId
+            WHERE s.ReservationId=$id;
+            """;
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) throw new InvalidOperationException("Explicit bound Hotspot claim required.");
+        string server = reader.GetString(0);
+        ValidateServer(server);
+        int state = reader.GetInt32(1);
+        if (state is not (2 or 3)) throw new InvalidDataException("Invalid Hotspot claim state.");
+        return new(intent, server, (HotspotCreateClaimState)state);
+    }
+
+    internal static void RequireEquivalentServerScopesForRestore(string currentPath, string candidatePath)
+    {
+        using var current = DatabaseBackup.OpenRaw(currentPath, SqliteOpenMode.ReadOnly);
+        using var candidate = DatabaseBackup.OpenRaw(candidatePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(current);
+        DatabaseBackup.RequireIdentity(candidate);
+        using var left = current.CreateCommand();
+        using var right = candidate.CreateCommand();
+        const string query = """
+            SELECT s.ReservationId,s.ServerName,c.State
+            FROM hotspot_claim_servers s LEFT JOIN hotspot_create_claims c ON c.ReservationId=s.ReservationId
+            ORDER BY s.ReservationId COLLATE BINARY;
+            """;
+        left.CommandText = query;
+        right.CommandText = query;
+        using var a = left.ExecuteReader();
+        using var b = right.ExecuteReader();
+        while (true)
+        {
+            bool hasA = a.Read(), hasB = b.Read();
+            if (hasA != hasB) throw Conflict();
+            if (!hasA) return;
+            if (a.IsDBNull(2) || b.IsDBNull(2) || a.GetInt32(2) is not (2 or 3) ||
+                a.GetInt32(2) != b.GetInt32(2) || a.GetString(0) != b.GetString(0) ||
+                a.GetString(1) != b.GetString(1)) throw Conflict();
+            ValidateServer(a.GetString(1));
+        }
+    }
+
+    private static void ValidateServer(string serverName)
+    {
+        HotspotRecords.ValidateName(serverName, nameof(serverName));
+        if (string.Equals(serverName, "all", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("An explicit isolated Hotspot server is required.", nameof(serverName));
     }
 
     private static void ValidateId(Guid id)
