@@ -598,6 +598,154 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     public void HotspotLookupRejectsInvalidNames(string name) =>
         Assert.Throws<ArgumentException>(() => HotspotRecords.ValidateName(name, nameof(name)));
 
+    [Theory]
+    [InlineData("session-v6")]
+    [InlineData("session-v7")]
+    [InlineData("session-empty")]
+    [InlineData("session-wrong-user")]
+    [InlineData("session-missing-server")]
+    [InlineData("session-bad-id")]
+    [InlineData("session-duplicate")]
+    [InlineData("session-over-limit")]
+    [InlineData("session-trap")]
+    [InlineData("session-v8")]
+    [InlineData("review-match")]
+    [InlineData("review-empty")]
+    [InlineData("review-missing-profile")]
+    [InlineData("review-unknown-disabled")]
+    [InlineData("review-profile-absent")]
+    [InlineData("review-profile-drift")]
+    [InlineData("review-user-drift")]
+    [InlineData("review-limit-drift")]
+    [InlineData("review-user-disappears")]
+    public async Task HotspotSessionsAndCombinedReviewRejectAmbiguity(string scenario)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        bool review = scenario.StartsWith("review-", StringComparison.Ordinal);
+        bool unsupported = scenario == "session-v8";
+        bool success = scenario is "session-v6" or "session-v7" or "session-empty" or "review-match" or "review-empty";
+        Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+        {
+            await PrepareProbePeerAsync(tls, token, unsupported ? "8.0" :
+                scenario == "session-v6" ? "6.49.19" : "7.21.1");
+            async Task Expect(params string[] expected)
+            {
+                var request = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
+                Assert.Equal(expected, request.Select(w => Encoding.UTF8.GetString(w)).ToArray());
+            }
+            async Task Row(params string[] words) => await RouterOsWireCodec.WriteSentenceAsync(tls,
+                words.Select(w => (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(w)).ToArray(), token);
+            async Task Closed() => Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+            async Task User(bool second)
+            {
+                await Expect("/ip/hotspot/user/print",
+                    "=.proplist=.id,name,disabled,server,profile,bytes-in,bytes-out,uptime,limit-bytes-in,limit-bytes-out,limit-bytes-total,limit-uptime", "?name=001");
+                if (scenario != "review-empty" && !(second && scenario == "review-user-disappears"))
+                {
+                    var row = new List<string> { "!re", second && scenario == "review-user-drift" ? "=.id=*9" : "=.id=*1",
+                        "=name=001", "=server=all", second ? "=bytes-in=12" : "=bytes-in=10", "=bytes-out=20",
+                        second ? "=uptime=2m" : "=uptime=1m",
+                        second && scenario == "review-limit-drift" ? "=limit-bytes-total=201" : "=limit-bytes-total=200" };
+                    if (scenario != "review-missing-profile") row.Add("=profile=day");
+                    if (scenario != "review-unknown-disabled") row.Add("=disabled=no");
+                    await Row(row.ToArray());
+                }
+                await Row("!done");
+            }
+            async Task Profile(bool second)
+            {
+                await Expect("/ip/hotspot/user/profile/print",
+                    "=.proplist=.id,name,rate-limit,shared-users,session-timeout,idle-timeout", "?name=day");
+                if (scenario != "review-profile-absent")
+                    await Row("!re", "=.id=*2", "=name=day",
+                        second && scenario == "review-profile-drift" ? "=rate-limit=2M" : "=rate-limit=1M");
+                await Row("!done");
+            }
+            async Task Sessions()
+            {
+                await Expect("/ip/hotspot/active/print",
+                    "=.proplist=.id,user,server,domain,login-by,uptime,session-time-left,idle-time", "?user=001");
+                if (scenario == "session-trap") { await Row("!trap", "=category=2"); return; }
+                if (scenario == "session-over-limit")
+                {
+                    for (int i = 1; i <= 129; i++)
+                        await Row("!re", "=.id=*" + i.ToString("X", System.Globalization.CultureInfo.InvariantCulture),
+                            "=user=001", "=server=lab");
+                    return;
+                }
+                if (scenario != "session-empty")
+                {
+                    var row = new List<string> { "!re", scenario == "session-bad-id" ? "=.id=bad" : "=.id=*a",
+                        scenario == "session-wrong-user" ? "=user=other" : "=user=001",
+                        "=domain=radius-domain", "=login-by=http-chap", "=uptime=1m", "=session-time-left=59m" };
+                    if (scenario != "session-missing-server") row.Add("=server=lab");
+                    await Row(row.ToArray());
+                    if (scenario is "session-wrong-user" or "session-missing-server" or "session-bad-id") return;
+                    if (scenario == "session-duplicate") await Row("!re", "=.id=*A", "=user=001", "=server=other");
+                    else await Row("!re", "=.id=*b", "=user=001", "=server=other");
+                }
+                await Row("!done");
+            }
+            if (unsupported) { await Closed(); return; }
+            if (review)
+            {
+                await User(false);
+                if (scenario is "review-empty" or "review-missing-profile" or "review-unknown-disabled")
+                { await Closed(); return; }
+                await Profile(false);
+                if (scenario == "review-profile-absent") { await Closed(); return; }
+            }
+            await Sessions();
+            if (review)
+            {
+                await Profile(true);
+                await User(true);
+            }
+            await Closed();
+        });
+        try
+        {
+            using var session = await ConnectSessionAsync(server, certificates);
+            if (unsupported)
+                await Assert.ThrowsAsync<NotSupportedException>(() => session.ReadHotspotActiveSessionsAsync("001"));
+            else if (!success)
+            {
+                if (review) await Assert.ThrowsAsync<InvalidDataException>(() => session.ReviewHotspotLocalUserAsync("001"));
+                else await Assert.ThrowsAsync<InvalidDataException>(() => session.ReadHotspotActiveSessionsAsync("001"));
+            }
+            else if (review)
+            {
+                var result = await session.ReviewHotspotLocalUserAsync("001");
+                if (scenario == "review-empty") Assert.Null(result);
+                else
+                {
+                    Assert.NotNull(result);
+                    Assert.Equal("*1", result.User.RemoteId);
+                    Assert.Equal(32UL, result.User.ObservedTransferBytes);
+                    Assert.Equal("*2", result.Profile.RemoteId);
+                    Assert.Equal(2, result.VisibleNameMatches.Count);
+                    Assert.Equal("radius-domain", result.VisibleNameMatches[0].Domain);
+                }
+            }
+            else
+            {
+                var rows = await session.ReadHotspotActiveSessionsAsync("001");
+                Assert.Equal(scenario == "session-empty" ? 0 : 2, rows.Count);
+                if (rows.Count != 0)
+                {
+                    Assert.Equal(new HotspotActiveSession("*a", "001", "lab", "radius-domain",
+                        "http-chap", "1m", "59m", null), rows[0]);
+                    Assert.Null(rows[1].UptimeRaw);
+                }
+            }
+            if (!success)
+                await Assert.ThrowsAsync<ObjectDisposedException>(() => session.ReadVersionAsync());
+        }
+        finally { await serve; }
+        Assert.False(server.HasPendingConnection);
+    }
+
     [Fact]
     public async Task UnsupportedVersionDoesNotQueryPackages()
     {

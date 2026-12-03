@@ -173,14 +173,20 @@ internal sealed class RouterOsSession : IDisposable
         return WithReadSessionAsync<HotspotLocalUser?>(async (stream, token) =>
         {
             await RequireHotspotFamilyAsync(stream, token).ConfigureAwait(false);
-            var rows = await ReadCommandAsync(stream,
-                ["/ip/hotspot/user/print"u8.ToArray(),
-                    "=.proplist=.id,name,disabled,server,profile,bytes-in,bytes-out,uptime,limit-bytes-in,limit-bytes-out,limit-bytes-total,limit-uptime"u8.ToArray(),
-                    UserManager6Records.Query("name", username)],
-                words => HotspotRecords.ParseUser(words, username), 1, token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            return rows.Count == 0 ? null : rows[0];
+            return await FindHotspotLocalUserCoreAsync(stream, username, token).ConfigureAwait(false);
         }, timeout, cancellationToken);
+    }
+
+    private static async Task<HotspotLocalUser?> FindHotspotLocalUserCoreAsync(Stream stream,
+        string username, CancellationToken token)
+    {
+        var rows = await ReadCommandAsync(stream,
+            ["/ip/hotspot/user/print"u8.ToArray(),
+                "=.proplist=.id,name,disabled,server,profile,bytes-in,bytes-out,uptime,limit-bytes-in,limit-bytes-out,limit-bytes-total,limit-uptime"u8.ToArray(),
+                UserManager6Records.Query("name", username)],
+            words => HotspotRecords.ParseUser(words, username), 1, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return rows.Count == 0 ? null : rows[0];
     }
 
     internal Task<HotspotLocalProfile?> FindHotspotLocalProfileAsync(string name,
@@ -190,13 +196,72 @@ internal sealed class RouterOsSession : IDisposable
         return WithReadSessionAsync<HotspotLocalProfile?>(async (stream, token) =>
         {
             await RequireHotspotFamilyAsync(stream, token).ConfigureAwait(false);
-            var rows = await ReadCommandAsync(stream,
-                ["/ip/hotspot/user/profile/print"u8.ToArray(),
-                    "=.proplist=.id,name,rate-limit,shared-users,session-timeout,idle-timeout"u8.ToArray(),
-                    UserManager6Records.Query("name", name)],
-                words => HotspotRecords.ParseProfile(words, name), 1, token).ConfigureAwait(false);
+            return await FindHotspotLocalProfileCoreAsync(stream, name, token).ConfigureAwait(false);
+        }, timeout, cancellationToken);
+    }
+
+    private static async Task<HotspotLocalProfile?> FindHotspotLocalProfileCoreAsync(Stream stream,
+        string name, CancellationToken token)
+    {
+        var rows = await ReadCommandAsync(stream,
+            ["/ip/hotspot/user/profile/print"u8.ToArray(),
+                "=.proplist=.id,name,rate-limit,shared-users,session-timeout,idle-timeout"u8.ToArray(),
+                UserManager6Records.Query("name", name)],
+            words => HotspotRecords.ParseProfile(words, name), 1, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return rows.Count == 0 ? null : rows[0];
+    }
+
+    internal Task<IReadOnlyList<HotspotActiveSession>> ReadHotspotActiveSessionsAsync(string username,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        HotspotRecords.ValidateName(username, nameof(username));
+        return WithReadSessionAsync(async (stream, token) =>
+        {
+            await RequireHotspotFamilyAsync(stream, token).ConfigureAwait(false);
+            return await ReadHotspotActiveSessionsCoreAsync(stream, username, token).ConfigureAwait(false);
+        }, timeout, cancellationToken);
+    }
+
+    private static async Task<IReadOnlyList<HotspotActiveSession>> ReadHotspotActiveSessionsCoreAsync(
+        Stream stream, string username, CancellationToken token)
+    {
+        var rows = await ReadCommandAsync(stream,
+            ["/ip/hotspot/active/print"u8.ToArray(),
+                "=.proplist=.id,user,server,domain,login-by,uptime,session-time-left,idle-time"u8.ToArray(),
+                UserManager6Records.Query("user", username)],
+            words => HotspotRecords.ParseActiveSession(words, username), 128, token).ConfigureAwait(false);
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows)
+            if (!ids.Add(row.RemoteId)) throw new InvalidDataException("Duplicate Hotspot active session identity.");
+        token.ThrowIfCancellationRequested();
+        return rows;
+    }
+
+    // Bracket a single session observation with repeated account and profile
+    // reads. This is not an atomic snapshot or proof of local authentication.
+    internal Task<HotspotLocalReview?> ReviewHotspotLocalUserAsync(string username,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        HotspotRecords.ValidateName(username, nameof(username));
+        return WithReadSessionAsync<HotspotLocalReview?>(async (stream, token) =>
+        {
+            await RequireHotspotFamilyAsync(stream, token).ConfigureAwait(false);
+            var first = await FindHotspotLocalUserCoreAsync(stream, username, token).ConfigureAwait(false);
+            if (first is null) return null;
+            if (first.Profile is not string name || first.Disabled is null)
+                throw new InvalidDataException("Hotspot local review scope is incomplete.");
+            try { HotspotRecords.ValidateName(name, nameof(name)); }
+            catch (ArgumentException ex) { throw new InvalidDataException("Invalid Hotspot profile identity.", ex); }
+            var profile = await FindHotspotLocalProfileCoreAsync(stream, name, token).ConfigureAwait(false)
+                ?? throw new InvalidDataException("Hotspot referenced profile is not visible.");
+            var sessions = await ReadHotspotActiveSessionsCoreAsync(stream, username, token).ConfigureAwait(false);
+            var secondProfile = await FindHotspotLocalProfileCoreAsync(stream, name, token).ConfigureAwait(false);
+            var second = await FindHotspotLocalUserCoreAsync(stream, username, token).ConfigureAwait(false);
+            if (secondProfile != profile || second is null || !HotspotRecords.SameUserScope(first, second))
+                throw new InvalidDataException("Hotspot local account or profile changed during review.");
             token.ThrowIfCancellationRequested();
-            return rows.Count == 0 ? null : rows[0];
+            return new(second, profile, sessions);
         }, timeout, cancellationToken);
     }
 
