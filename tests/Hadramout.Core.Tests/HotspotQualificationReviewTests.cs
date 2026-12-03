@@ -27,6 +27,9 @@ public sealed partial class DatabaseDurabilityTests
     [InlineData("repeat")]
     [InlineData("recovery-conflict")]
     [InlineData("absence-after-positive")]
+    [InlineData("absent-stale-during")]
+    [InlineData("state-during")]
+    [InlineData("eof")]
     [SupportedOSPlatform("windows")]
     public async Task HotspotQualificationReviewUsesOnlyExactReadbackAndPersistsSafeEvidence(string scenario)
     {
@@ -76,18 +79,21 @@ public sealed partial class DatabaseDurabilityTests
         var review = new HotspotQualificationReview(file.Path);
         Action? onRead = scenario switch
         {
-            "stale-during" => () => { using var c = DatabaseStore.OpenExisting(file.Path); Execute(c, "UPDATE plans SET Name='changed';"); },
+            "stale-during" or "absent-stale-during" => () => { using var c = DatabaseStore.OpenExisting(file.Path); Execute(c, "UPDATE plans SET Name='changed';"); },
             "ack-during" => () => { Assert.True(journal.TryRecordAcknowledgement(scope, new(HotspotCreateWireOutcome.Acknowledged, "*AB"))); },
             "cancel-during" => cancellation.Cancel,
+            "state-during" => () => { Assert.True(journal.TryMarkIndeterminate(id)); },
             _ => null
         };
-        using var stream = new ReviewDuplex(await Reply(scenario == "absent",
+        using var stream = new ReviewDuplex(scenario == "eof" ? [] : await Reply(scenario is "absent" or "absent-stale-during",
             scenario == "wrong-id" ? "*CD" : "*AB", scenario == "wrong-marker" ? "other" : null,
             scenario == "duplicate", scenario == "trap"), onRead);
-        if (scenario is "stale-before" or "stale-during" or "ack-during")
+        if (scenario is "stale-before" or "stale-during" or "ack-during" or "absent-stale-during" or "state-during")
             await Assert.ThrowsAsync<InvalidOperationException>(() => review.ReviewOnceAsync(expected, stream, cancellation.Token));
         else if (scenario is "wrong-id" or "wrong-marker" or "duplicate" or "trap")
             await Assert.ThrowsAsync<InvalidDataException>(() => review.ReviewOnceAsync(expected, stream, cancellation.Token));
+        else if (scenario == "eof")
+            await Assert.ThrowsAnyAsync<IOException>(() => review.ReviewOnceAsync(expected, stream, cancellation.Token));
         else if (scenario is "cancel-before" or "cancel-during")
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => review.ReviewOnceAsync(expected, stream, cancellation.Token));
         else
@@ -126,7 +132,8 @@ public sealed partial class DatabaseDurabilityTests
         Assert.True(stream.Closed);
         if (scenario is "stale-before" or "cancel-before") Assert.Empty(stream.ToArray());
         if (scenario is "absent" or "wrong-id" or "wrong-marker" or "duplicate" or "trap" or
-            "stale-before" or "stale-during" or "ack-during" or "cancel-before" or "cancel-during")
+            "stale-before" or "stale-during" or "ack-during" or "cancel-before" or "cancel-during" or
+            "absent-stale-during" or "state-during" or "eof")
         {
             Assert.Null(journal.ReadDisabledObservationId(id));
             Assert.Null(journal.ReadCreationRecovery(id));
