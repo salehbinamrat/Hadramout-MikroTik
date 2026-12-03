@@ -192,3 +192,6 @@ PR #108 corrected exact head ce3c9d149e0445c4a6a0d5333b4ac7e02bb3e422: Core 4719
 
 ## P18c.11c verified / P18c.11d proposed — 2026-12-03
 PR #109 exact head 11ccf27577de853753b844799b397fbc8363614b passed Core 47197737293 job 144580445352 and Release 47197737262 job 144580445525: each 1398 passed, 0 failed/skipped, durations 184s and 217s, zero build warnings, 56/56 smoke PASS. Installed-x64 backup 1782ms, encrypted-backup 2705ms; earlier timeout not reproduced, root cause still unproven. Package artifact 15772420104, smoke 15772245879, release tests 15769789775. Squash merged a3d3f41ea3195aa63c2b2b87fde8988378aa3568. P18c.11d adds five synthetic TLS lifecycle fault cases, expected 1403 tests per path; no production code or schema change. Test-only trigger faults removed before separately authenticated readback, no automatic retry or activation. Hosted CI pending; no local Windows or physical RouterOS/VPN execution.
+
+## P18c.11d verified in CI / P18c.11e proposed
+PR #110 merged at ec8b221b870a0ca7f5fda0caf6c06811d9aa739e. Required PR checks Windows Core 47202621844 and Release 47202621847 passed; post-merge Windows Core 47207021701 and Release 47207021749 also passed. P18c.11e adds two synthetic retained-claim scenarios; Windows CI pending. This is not physical RouterOS/VPN evidence or acceptance of P18.
