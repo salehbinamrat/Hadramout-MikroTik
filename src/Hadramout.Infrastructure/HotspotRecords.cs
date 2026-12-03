@@ -24,6 +24,22 @@ internal sealed record HotspotActiveSession(string RemoteId, string Username, st
 internal sealed record HotspotLocalReview(HotspotLocalUser User, HotspotLocalProfile Profile,
     IReadOnlyList<HotspotActiveSession> VisibleNameMatches);
 
+// Diagnostic results only, never a dispatch permit or a claim that the
+// account name is globally available (external RADIUS is not queried).
+internal enum HotspotCreatePreflightState
+{
+    LocalNameVisible, ProfileNotVisible, VisibleSessionConflict, NoVisibleLocalConflict
+}
+internal sealed record HotspotCreatePreflight(HotspotCreatePreflightState State,
+    HotspotLocalProfile? Profile = null);
+
+internal enum HotspotDisablePreflightState
+{
+    LocalUserNotVisible, AlreadyDisabled, VisibleSessionConflict, NoVisibleSessionConflict
+}
+internal sealed record HotspotDisablePreflight(HotspotDisablePreflightState State,
+    HotspotLocalUser? User = null);
+
 internal static class HotspotRecords
 {
     internal static void ValidateName(string value, string parameter)
