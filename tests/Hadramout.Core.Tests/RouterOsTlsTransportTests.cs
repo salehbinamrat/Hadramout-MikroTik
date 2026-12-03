@@ -746,6 +746,160 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         Assert.False(server.HasPendingConnection);
     }
 
+    [Theory]
+    [InlineData("create-clear-v6")]
+    [InlineData("create-clear-v7")]
+    [InlineData("create-existing")]
+    [InlineData("create-profile-absent")]
+    [InlineData("create-session-first")]
+    [InlineData("create-session-late")]
+    [InlineData("create-name-late")]
+    [InlineData("create-profile-drift")]
+    [InlineData("create-trap")]
+    [InlineData("disable-clear")]
+    [InlineData("disable-absent")]
+    [InlineData("disable-already")]
+    [InlineData("disable-wrong-id")]
+    [InlineData("disable-unknown")]
+    [InlineData("disable-session-first")]
+    [InlineData("disable-session-late")]
+    [InlineData("disable-id-drift")]
+    [InlineData("disable-policy-drift")]
+    [InlineData("disable-disappears")]
+    [InlineData("disable-state-drift")]
+    public async Task HotspotOperationPreflightRejectsObservedConflictsWithoutMutation(string scenario)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        bool create = scenario.StartsWith("create-", StringComparison.Ordinal);
+        bool rejected = scenario is "create-profile-drift" or "create-trap" or
+            "disable-wrong-id" or "disable-unknown" or "disable-id-drift" or
+            "disable-policy-drift" or "disable-disappears" or "disable-state-drift";
+        Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+        {
+            await PrepareProbePeerAsync(tls, token, scenario == "create-clear-v6" ? "6.49.19" : "7.21.1");
+            async Task Expect(params string[] expected)
+            {
+                var request = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
+                Assert.Equal(expected, request.Select(w => Encoding.UTF8.GetString(w)).ToArray());
+            }
+            async Task Row(params string[] words) => await RouterOsWireCodec.WriteSentenceAsync(tls,
+                words.Select(w => (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(w)).ToArray(), token);
+            async Task Closed() => Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+            async Task User(bool second)
+            {
+                await Expect("/ip/hotspot/user/print",
+                    "=.proplist=.id,name,disabled,server,profile,bytes-in,bytes-out,uptime,limit-bytes-in,limit-bytes-out,limit-bytes-total,limit-uptime", "?name=001");
+                bool visible = create
+                    ? scenario == "create-existing" || (second && scenario == "create-name-late")
+                    : scenario != "disable-absent" && !(second && scenario == "disable-disappears");
+                if (visible)
+                {
+                    var row = new List<string> { "!re",
+                        scenario == "disable-wrong-id" || (second && scenario == "disable-id-drift") ? "=.id=*9" : "=.id=*1",
+                        "=name=001", "=server=all", "=profile=day",
+                        second ? "=bytes-in=12" : "=bytes-in=10", "=bytes-out=20",
+                        second && scenario == "disable-policy-drift" ? "=limit-bytes-total=201" : "=limit-bytes-total=200" };
+                    if (scenario != "disable-unknown")
+                        row.Add(scenario == "disable-already" || (second && scenario == "disable-state-drift")
+                            ? "=disabled=yes" : "=disabled=no");
+                    await Row(row.ToArray());
+                }
+                await Row("!done");
+            }
+            async Task Profile(bool second)
+            {
+                await Expect("/ip/hotspot/user/profile/print",
+                    "=.proplist=.id,name,rate-limit,shared-users,session-timeout,idle-timeout", "?name=day");
+                if (scenario != "create-profile-absent")
+                    await Row("!re", "=.id=*2", "=name=day",
+                        second && scenario == "create-profile-drift" ? "=rate-limit=2M" : "=rate-limit=1M");
+                await Row("!done");
+            }
+            async Task Sessions(bool second)
+            {
+                await Expect("/ip/hotspot/active/print",
+                    "=.proplist=.id,user,server,domain,login-by,uptime,session-time-left,idle-time", "?user=001");
+                if (scenario == "create-trap") { await Row("!trap", "=category=2"); return; }
+                if ((!second && scenario.EndsWith("-session-first", StringComparison.Ordinal)) ||
+                    (second && scenario.EndsWith("-session-late", StringComparison.Ordinal)))
+                    await Row("!re", "=.id=*a", "=user=001", "=server=lab", "=domain=radius-domain");
+                await Row("!done");
+            }
+            await User(false);
+            if (create)
+            {
+                if (scenario == "create-existing") { await Closed(); return; }
+                await Profile(false);
+                if (scenario == "create-profile-absent") { await Closed(); return; }
+                await Sessions(false);
+                if (scenario is "create-session-first" or "create-trap") { await Closed(); return; }
+                await Profile(true);
+                if (scenario == "create-profile-drift") { await Closed(); return; }
+                await User(true);
+                if (scenario == "create-name-late") { await Closed(); return; }
+                await Sessions(true);
+            }
+            else
+            {
+                if (scenario is "disable-absent" or "disable-already" or "disable-wrong-id" or "disable-unknown")
+                { await Closed(); return; }
+                await Sessions(false);
+                if (scenario == "disable-session-first") { await Closed(); return; }
+                await User(true);
+                if (scenario is "disable-id-drift" or "disable-policy-drift" or "disable-disappears" or "disable-state-drift")
+                { await Closed(); return; }
+                await Sessions(true);
+            }
+            await Closed();
+        });
+        try
+        {
+            using var session = await ConnectSessionAsync(server, certificates);
+            if (rejected)
+            {
+                if (create) await Assert.ThrowsAsync<InvalidDataException>(() => session.ReviewHotspotCreateAsync("001", "day"));
+                else await Assert.ThrowsAsync<InvalidDataException>(() => session.ReviewHotspotDisableAsync("001", "*1"));
+                await Assert.ThrowsAsync<ObjectDisposedException>(() => session.ReadVersionAsync());
+            }
+            else if (create)
+            {
+                var result = await session.ReviewHotspotCreateAsync("001", "day");
+                var expected = scenario switch
+                {
+                    "create-existing" or "create-name-late" => HotspotCreatePreflightState.LocalNameVisible,
+                    "create-profile-absent" => HotspotCreatePreflightState.ProfileNotVisible,
+                    "create-session-first" or "create-session-late" => HotspotCreatePreflightState.VisibleSessionConflict,
+                    _ => HotspotCreatePreflightState.NoVisibleLocalConflict
+                };
+                Assert.Equal(expected, result.State);
+                if (scenario is "create-existing" or "create-profile-absent") Assert.Null(result.Profile);
+                else Assert.Equal("*2", result.Profile!.RemoteId);
+            }
+            else
+            {
+                var result = await session.ReviewHotspotDisableAsync("001", "*1");
+                var expected = scenario switch
+                {
+                    "disable-absent" => HotspotDisablePreflightState.LocalUserNotVisible,
+                    "disable-already" => HotspotDisablePreflightState.AlreadyDisabled,
+                    "disable-session-first" or "disable-session-late" => HotspotDisablePreflightState.VisibleSessionConflict,
+                    _ => HotspotDisablePreflightState.NoVisibleSessionConflict
+                };
+                Assert.Equal(expected, result.State);
+                if (scenario == "disable-absent") Assert.Null(result.User);
+                else
+                {
+                    Assert.Equal("*1", result.User!.RemoteId);
+                    Assert.Equal(scenario is "disable-clear" or "disable-session-late" ? 32UL : 30UL,
+                        result.User.ObservedTransferBytes);
+                }
+            }
+        }
+        finally { await serve; }
+        Assert.False(server.HasPendingConnection);
+    }
+
     [Fact]
     public async Task UnsupportedVersionDoesNotQueryPackages()
     {
