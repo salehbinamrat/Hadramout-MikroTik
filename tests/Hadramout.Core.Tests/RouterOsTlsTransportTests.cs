@@ -4492,6 +4492,8 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("cancel-review")]
     [InlineData("stale-after-add")]
     [InlineData("ack-persistence-failure")]
+    [InlineData("uncertainty-persistence-failure")]
+    [InlineData("dual-persistence-failure")]
     [InlineData("stale-positive-review")]
     [InlineData("observation-persistence-failure")]
     [InlineData("recovery-persistence-failure")]
@@ -4537,6 +4539,11 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             void RejectInsert(string table) => ExecuteSyntheticFault(
                 $"CREATE TRIGGER {faultTrigger} BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'synthetic qualification fault'); END;");
             void ClearFault() => ExecuteSyntheticFault($"DROP TRIGGER {faultTrigger};");
+            const string uncertaintyTrigger = "synthetic_hotspot_uncertainty_failure";
+            void RejectUncertaintyUpdate() => ExecuteSyntheticFault(
+                $"CREATE TRIGGER {uncertaintyTrigger} BEFORE UPDATE OF State ON hotspot_create_claims " +
+                "WHEN NEW.State=3 BEGIN SELECT RAISE(ABORT,'synthetic uncertainty update fault'); END;");
+            bool uncertaintyFailure = scenario is "uncertainty-persistence-failure" or "dual-persistence-failure";
             using var createCancellation = new CancellationTokenSource();
             using (var beforeClaim = new CancellationTokenSource())
             {
@@ -4605,8 +4612,11 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     return;
                 }
                 if (scenario == "stale-after-add") ChangePlan(intent.PlanName + "-changed");
-                if (scenario == "ack-persistence-failure") RejectInsert("hotspot_create_acknowledgements");
-                if ((acknowledged && scenario != "bare-ack") || (scenario is "stale-after-add" or "ack-persistence-failure"))
+                if (scenario is "ack-persistence-failure" or "dual-persistence-failure")
+                    RejectInsert("hotspot_create_acknowledgements");
+                if (uncertaintyFailure) RejectUncertaintyUpdate();
+                if ((acknowledged && scenario != "bare-ack") ||
+                    (scenario is "stale-after-add" or "ack-persistence-failure" or "dual-persistence-failure"))
                     await Reply(tls, token, "!done", "=ret=*AB");
                 else if (scenario == "bare-ack") await Reply(tls, token, "!done");
                 else await Reply(tls, token, "!trap", "=message=synthetic rejection");
@@ -4615,7 +4625,24 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             });
             try
             {
-                if (scenario == "stale-after-add")
+                if (uncertaintyFailure)
+                {
+                    var failure = await Assert.ThrowsAsync<AggregateException>(() =>
+                        service.CreateOnceAsync(selection, intent, "lab-server", timeout));
+                    Assert.Collection(failure.InnerExceptions,
+                        original =>
+                        {
+                            var fault = Assert.IsType<Microsoft.Data.Sqlite.SqliteException>(original);
+                            Assert.Contains(scenario == "dual-persistence-failure" ?
+                                "synthetic qualification fault" : "synthetic uncertainty update fault", fault.Message);
+                        },
+                        marking =>
+                        {
+                            var fault = Assert.IsType<Microsoft.Data.Sqlite.SqliteException>(marking);
+                            Assert.Contains("synthetic uncertainty update fault", fault.Message);
+                        });
+                }
+                else if (scenario == "stale-after-add")
                     await Assert.ThrowsAsync<InvalidOperationException>(() =>
                         service.CreateOnceAsync(selection, intent, "lab-server", timeout));
                 else if (scenario == "ack-persistence-failure")
@@ -4628,10 +4655,12 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             }
             finally { await createPeer; }
             if (scenario == "stale-after-add") ChangePlan(intent.PlanName);
-            if (scenario == "ack-persistence-failure") ClearFault();
+            if (scenario is "ack-persistence-failure" or "dual-persistence-failure") ClearFault();
+            if (uncertaintyFailure) ExecuteSyntheticFault($"DROP TRIGGER {uncertaintyTrigger};");
             Assert.False(server.HasPendingConnection);
-            Assert.Equal(acknowledged ? HotspotCreateClaimState.DispatchStarted : HotspotCreateClaimState.Indeterminate,
-                journal.Read(id));
+            var retainedState = acknowledged || uncertaintyFailure ?
+                HotspotCreateClaimState.DispatchStarted : HotspotCreateClaimState.Indeterminate;
+            Assert.Equal(retainedState, journal.Read(id));
             var acknowledgement = journal.ReadAcknowledgement(id);
             Assert.Equal(acknowledged, acknowledgement is not null);
             Assert.Equal(acknowledged && scenario != "bare-ack" ? "*AB" : null, acknowledgement?.ReturnedId);
@@ -4701,6 +4730,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 Assert.Equal(review != 0 && acknowledged ? "*AB" : null, journal.ReadDisabledObservationId(id));
                 Assert.Equal(review != 0 && !acknowledged ? "*AB" : null, journal.ReadCreationRecovery(id)?.RemoteId);
                 Assert.Equal(acknowledgement, journal.ReadAcknowledgement(id));
+                Assert.Equal(retainedState, journal.Read(id));
                 Assert.Equal(scope, journal.ReadReviewScope(id));
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     service.CreateOnceAsync(selection, intent, "lab-server", timeout));
