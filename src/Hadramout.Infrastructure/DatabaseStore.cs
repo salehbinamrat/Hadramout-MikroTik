@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 33;
+    public const int CurrentSchemaVersion = 34;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -296,6 +296,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV33);
             Execute(connection, tx, "PRAGMA user_version=33;");
             version = 33;
+        }
+
+        if (version == 33)
+        {
+            Execute(connection, tx, SchemaV34);
+            Execute(connection, tx, "PRAGMA user_version=34;");
+            version = 34;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1306,5 +1313,37 @@ public static class DatabaseStore
         CREATE TRIGGER hotspot_claim_ack_no_uncertainty BEFORE UPDATE ON hotspot_create_claims
         WHEN EXISTS (SELECT 1 FROM hotspot_create_acknowledgements a WHERE a.ReservationId=OLD.ReservationId)
         BEGIN SELECT RAISE(ABORT,'Acknowledged Hotspot claim cannot be changed'); END;
+        """;
+
+    // Historical positive readback evidence, not authorization to activate.
+    private const string SchemaV34 = """
+        CREATE TABLE hotspot_disabled_observations (
+            ReservationId TEXT NOT NULL PRIMARY KEY REFERENCES hotspot_create_acknowledgements(ReservationId) ON DELETE RESTRICT,
+            RemoteId TEXT NOT NULL CHECK(typeof(RemoteId)='text' AND length(RemoteId) BETWEEN 2 AND 33
+                AND substr(RemoteId,1,1)='*' AND substr(RemoteId,2) NOT GLOB '*[^0-9A-Fa-f]*'
+                AND instr(RemoteId,char(0))=0)
+        );
+        CREATE TRIGGER hotspot_observation_insert_guard BEFORE INSERT ON hotspot_disabled_observations
+        WHEN EXISTS (SELECT 1 FROM hotspot_disabled_observations o WHERE o.ReservationId=NEW.ReservationId)
+            OR NOT EXISTS (
+                SELECT 1 FROM hotspot_create_acknowledgements a
+                JOIN hotspot_create_claims c ON c.ReservationId=a.ReservationId
+                JOIN hotspot_claim_servers s ON s.ReservationId=c.ReservationId
+                JOIN hotspot_voucher_credentials secret ON secret.ReservationId=c.ReservationId
+                JOIN hotspot_create_intents i ON i.ReservationId=c.ReservationId
+                JOIN voucher_reservations v ON v.Id=i.ReservationId AND v.BackendId=i.BackendId AND v.BatchId=i.BatchId AND v.Username=i.Username
+                JOIN backends b ON b.Id=i.BackendId AND b.Kind=1 AND b.RouterId=i.RouterId
+                JOIN voucher_batches batch ON batch.Id=i.BatchId AND batch.BackendId=i.BackendId AND batch.PlanId=i.PlanId
+                JOIN plans p ON p.Id=i.PlanId AND p.BackendId=i.BackendId AND p.Name=i.PlanName
+                JOIN router_targets t ON t.RouterId=i.RouterId AND t.LeafSha256=i.LeafSha256
+                WHERE a.ReservationId=NEW.ReservationId AND c.State=2
+                  AND (a.RemoteId IS NULL OR a.RemoteId=NEW.RemoteId COLLATE BINARY)
+                  AND NOT EXISTS (SELECT 1 FROM um6_create_journal j WHERE j.ReservationId=i.ReservationId)
+                  AND NOT EXISTS (SELECT 1 FROM um7_create_intents u WHERE u.ReservationId=i.ReservationId))
+        BEGIN SELECT RAISE(ABORT,'Current acknowledged Hotspot identity required'); END;
+        CREATE TRIGGER hotspot_observation_no_update BEFORE UPDATE ON hotspot_disabled_observations
+        BEGIN SELECT RAISE(ABORT,'Hotspot observation is immutable'); END;
+        CREATE TRIGGER hotspot_observation_no_delete BEFORE DELETE ON hotspot_disabled_observations
+        BEGIN SELECT RAISE(ABORT,'Hotspot observation is retained'); END;
         """;
 }
