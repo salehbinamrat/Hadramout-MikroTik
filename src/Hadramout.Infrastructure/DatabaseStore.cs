@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 31;
+    public const int CurrentSchemaVersion = 32;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -282,6 +282,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV31);
             Execute(connection, tx, "PRAGMA user_version=31;");
             version = 31;
+        }
+
+        if (version == 31)
+        {
+            Execute(connection, tx, SchemaV32);
+            Execute(connection, tx, "PRAGMA user_version=32;");
+            version = 32;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1236,5 +1243,27 @@ public static class DatabaseStore
         BEGIN SELECT RAISE(ABORT,'Hotspot claim cannot be rearmed or reassigned'); END;
         CREATE TRIGGER hotspot_claim_no_delete BEFORE DELETE ON hotspot_create_claims
         BEGIN SELECT RAISE(ABORT,'Hotspot claim evidence is retained'); END;
+        """;
+
+    // Existing v31 consumed claims remain unbound; never infer their server.
+    private const string SchemaV32 = """
+        CREATE TABLE hotspot_claim_servers (
+            ReservationId TEXT NOT NULL PRIMARY KEY REFERENCES hotspot_voucher_credentials(ReservationId) ON DELETE RESTRICT,
+            ServerName TEXT NOT NULL CHECK(typeof(ServerName)='text' AND length(ServerName) BETWEEN 1 AND 128
+                AND ServerName=trim(ServerName) AND substr(ServerName,1,1)<>'*'
+                AND lower(ServerName)<>'all' AND instr(ServerName,char(0))=0)
+        );
+        CREATE TRIGGER hotspot_claim_server_insert_guard BEFORE INSERT ON hotspot_claim_servers
+        WHEN EXISTS (SELECT 1 FROM hotspot_claim_servers s WHERE s.ReservationId=NEW.ReservationId)
+            OR EXISTS (SELECT 1 FROM hotspot_create_claims c WHERE c.ReservationId=NEW.ReservationId)
+            OR NOT EXISTS (SELECT 1 FROM hotspot_voucher_credentials s WHERE s.ReservationId=NEW.ReservationId)
+        BEGIN SELECT RAISE(ABORT,'New exact Hotspot server scope required'); END;
+        CREATE TRIGGER hotspot_claim_server_no_update BEFORE UPDATE ON hotspot_claim_servers
+        BEGIN SELECT RAISE(ABORT,'Hotspot server scope is immutable'); END;
+        CREATE TRIGGER hotspot_claim_server_no_delete BEFORE DELETE ON hotspot_claim_servers
+        BEGIN SELECT RAISE(ABORT,'Hotspot server scope is retained'); END;
+        CREATE TRIGGER hotspot_claim_requires_server BEFORE INSERT ON hotspot_create_claims
+        WHEN NOT EXISTS (SELECT 1 FROM hotspot_claim_servers s WHERE s.ReservationId=NEW.ReservationId)
+        BEGIN SELECT RAISE(ABORT,'Hotspot claim requires explicit server scope'); END;
         """;
 }
