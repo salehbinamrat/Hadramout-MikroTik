@@ -160,6 +160,27 @@ internal static class RouterOsReadRecovery
             (session, token) => session.ReviewHotspotLocalUserAsync(username, timeout, token), cancellationToken);
     }
 
+    // Read-only review of the retained local intent. The target can be reached
+    // over LAN or an administrator-established VPN; trust is identical.
+    [SupportedOSPlatform("windows")]
+    internal static async Task<HotspotCreatePreflight> ReviewPreparedHotspotCreateAsync(
+        string databasePath, Guid reservationId, TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var store = new HotspotCreateIntentStore(databasePath);
+        var intent = store.Read(reservationId)
+            ?? throw new InvalidOperationException("Prepared Hotspot creation intent required.");
+        var result = await ReadBoundAsync(databasePath, intent.RouterId, timeout,
+            (session, token) => session.ReviewHotspotCreateAsync(intent.Username,
+                intent.ProfileName, timeout, token), cancellationToken,
+            requiredPin: intent.LeafSha256).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (store.Read(reservationId) != intent)
+            throw new InvalidOperationException("Retained Hotspot intent changed during review.");
+        return result;
+    }
+
     [SupportedOSPlatform("windows")]
     internal static Task<HotspotCreatePreflight> ReviewBoundHotspotCreateAsync(
         string databasePath, Guid routerId, string username, string profileName,

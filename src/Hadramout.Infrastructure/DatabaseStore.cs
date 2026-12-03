@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 28;
+    public const int CurrentSchemaVersion = 29;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -261,6 +261,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV28);
             Execute(connection, tx, "PRAGMA user_version=28;");
             version = 28;
+        }
+
+        if (version == 28)
+        {
+            Execute(connection, tx, SchemaV29);
+            Execute(connection, tx, "PRAGMA user_version=29;");
+            version = 29;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1119,5 +1126,48 @@ public static class DatabaseStore
         BEGIN SELECT RAISE(ABORT,'UM7 reviewed qualification claim is immutable'); END;
         CREATE TRIGGER um7_reviewed_claim_no_delete BEFORE DELETE ON um7_reviewed_activation_claims
         BEGIN SELECT RAISE(ABORT,'UM7 reviewed qualification claim is retained'); END;
+        """;
+
+    // Local preparation only. No password, dispatch or activation capability.
+    private const string SchemaV29 = """
+        CREATE TABLE hotspot_create_intents (
+            ReservationId TEXT NOT NULL PRIMARY KEY REFERENCES voucher_reservations(Id) ON DELETE RESTRICT,
+            BackendId TEXT NOT NULL REFERENCES backends(Id) ON DELETE RESTRICT,
+            RouterId TEXT NOT NULL REFERENCES routers(Id) ON DELETE RESTRICT,
+            BatchId TEXT NOT NULL REFERENCES voucher_batches(Id) ON DELETE RESTRICT,
+            PlanId TEXT NOT NULL REFERENCES plans(Id) ON DELETE RESTRICT,
+            Username TEXT COLLATE BINARY NOT NULL CHECK(typeof(Username)='text' AND length(Username) BETWEEN 1 AND 128
+                AND Username=trim(Username) AND substr(Username,1,1)<>'*' AND instr(Username,char(0))=0),
+            PlanName TEXT COLLATE BINARY NOT NULL CHECK(typeof(PlanName)='text' AND length(PlanName) BETWEEN 1 AND 128 AND instr(PlanName,char(0))=0),
+            LeafSha256 TEXT COLLATE BINARY NOT NULL CHECK(length(LeafSha256)=64 AND LeafSha256 NOT GLOB '*[^0-9A-F]*'),
+            ProfileName TEXT COLLATE BINARY NOT NULL CHECK(typeof(ProfileName)='text' AND length(ProfileName) BETWEEN 1 AND 128
+                AND ProfileName=trim(ProfileName) AND substr(ProfileName,1,1)<>'*' AND instr(ProfileName,char(0))=0),
+            UNIQUE(RouterId,Username)
+        );
+        CREATE TRIGGER hotspot_intent_insert_guard BEFORE INSERT ON hotspot_create_intents
+        WHEN EXISTS (SELECT 1 FROM hotspot_create_intents i
+                WHERE i.ReservationId=NEW.ReservationId OR (i.RouterId=NEW.RouterId AND i.Username=NEW.Username))
+            OR NOT EXISTS (
+                SELECT 1 FROM voucher_reservations v
+                JOIN backends b ON b.Id=v.BackendId AND b.Kind=1
+                JOIN voucher_batches batch ON batch.Id=v.BatchId AND batch.BackendId=v.BackendId
+                JOIN plans p ON p.Id=batch.PlanId AND p.BackendId=v.BackendId
+                JOIN router_targets t ON t.RouterId=b.RouterId
+                WHERE v.Id=NEW.ReservationId AND v.BackendId=NEW.BackendId AND b.RouterId=NEW.RouterId
+                    AND v.Username=NEW.Username AND batch.Id=NEW.BatchId AND p.Id=NEW.PlanId
+                    AND p.Name=NEW.PlanName AND t.LeafSha256=NEW.LeafSha256
+                    AND NOT EXISTS (SELECT 1 FROM um6_create_journal j WHERE j.ReservationId=v.Id)
+                    AND NOT EXISTS (SELECT 1 FROM um7_create_intents i WHERE i.ReservationId=v.Id))
+        BEGIN SELECT RAISE(ABORT,'Invalid or duplicate Hotspot creation intent'); END;
+        CREATE TRIGGER hotspot_intent_no_update BEFORE UPDATE ON hotspot_create_intents
+        BEGIN SELECT RAISE(ABORT,'Hotspot creation intent is immutable'); END;
+        CREATE TRIGGER hotspot_intent_no_delete BEFORE DELETE ON hotspot_create_intents
+        BEGIN SELECT RAISE(ABORT,'Hotspot creation intent is retained'); END;
+        CREATE TRIGGER hotspot_intent_exclude_um6 BEFORE INSERT ON um6_create_journal
+        WHEN EXISTS (SELECT 1 FROM hotspot_create_intents i WHERE i.ReservationId=NEW.ReservationId)
+        BEGIN SELECT RAISE(ABORT,'Reservation already bound to Hotspot'); END;
+        CREATE TRIGGER hotspot_intent_exclude_um7 BEFORE INSERT ON um7_create_intents
+        WHEN EXISTS (SELECT 1 FROM hotspot_create_intents i WHERE i.ReservationId=NEW.ReservationId)
+        BEGIN SELECT RAISE(ABORT,'Reservation already bound to Hotspot'); END;
         """;
 }

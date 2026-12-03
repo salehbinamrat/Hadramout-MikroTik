@@ -155,6 +155,7 @@ public static class ManagedDatabase
         UserManager7ActivationQualificationClaimStore.RequireEquivalentForRestore(currentPath, candidate);
         UserManager7ReviewChallengeStore.RequireEquivalentForRestore(currentPath, candidate);
         UserManager7ReviewedActivationClaimStore.RequireEquivalentForRestore(currentPath, candidate);
+        HotspotCreateIntentStore.RequireEquivalentForRestore(currentPath, candidate);
         var statuses = RestoreCredentialInspector.Inspect(candidate);
         if (!allowUnavailableCredentials && statuses.Any(s => s.State == RestoreCredentialState.Unavailable))
             throw new InvalidOperationException("Restored credentials require explicit review before activation.");
