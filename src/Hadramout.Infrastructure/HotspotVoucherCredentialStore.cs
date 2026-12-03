@@ -66,6 +66,12 @@ internal sealed class HotspotVoucherCredentialStore(string databasePath)
         using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
         DatabaseBackup.RequireIdentity(c);
         using var tx = c.BeginTransaction(deferred: true);
+        return Load(c, tx, reservationId);
+    }
+
+    internal static HotspotVoucherCredentialLease? Load(SqliteConnection c, SqliteTransaction tx, Guid reservationId)
+    {
+        ValidateId(reservationId);
         int mode;
         byte[] envelope;
         using (var cmd = c.CreateCommand())
