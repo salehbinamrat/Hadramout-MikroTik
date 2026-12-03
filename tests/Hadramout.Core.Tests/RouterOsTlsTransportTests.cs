@@ -4287,6 +4287,201 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         }
     }
 
+    [Theory]
+    [InlineData("review")]
+    [InlineData("create-blocked")]
+    [InlineData("create-ack")]
+    [InlineData("wrong-generation")]
+    [InlineData("wrong-selection-pin")]
+    [InlineData("wrong-port")]
+    [InlineData("non-loopback")]
+    [InlineData("missing-credentials")]
+    [InlineData("cancelled")]
+    [InlineData("invalid-timeout")]
+    [InlineData("wrong-enrolled-pin")]
+    [InlineData("wrong-pin-create")]
+    [InlineData("zero-enrolled-pin")]
+    [InlineData("login-rejected")]
+    [InlineData("stale-after-login")]
+    [SupportedOSPlatform("windows")]
+    public async Task ManagedHotspotLoopbackQualificationRequiresExactPinnedTarget(string scenario)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        var directory = Directory.CreateTempSubdirectory("hadramout-hotspot-loopback-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            string path = session.DatabasePath;
+            Guid id = DatabaseDurabilityTests.SeedReservation(path, BackendKind.Hotspot);
+            Guid router;
+            using (var c = DatabaseStore.OpenExisting(path))
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.CommandText = "SELECT RouterId FROM backends;";
+                router = Guid.Parse((string)cmd.ExecuteScalar()!);
+            }
+            string actualPin = Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData));
+            // A zero sentinel is rejected by intent preparation. Use a distinct,
+            // canonical nonzero fingerprint to exercise the actual TLS mismatch.
+            string wrongPin = actualPin == new string('A', 64) ? new string('B', 64) : new string('A', 64);
+            string pin = scenario == "zero-enrolled-pin" ? new string('0', 64) :
+                scenario is "wrong-enrolled-pin" or "wrong-pin-create" ? wrongPin : actualPin;
+            new RouterTargetStore(path).Enroll(router, scenario == "non-loopback" ? "192.0.2.1" : "127.0.0.1",
+                server.Port, "router.test", pin, certificates.Root.RawData);
+            if (scenario != "missing-credentials")
+                new RouterCredentialStore(path).Save(router, "synthetic-user"u8, "synthetic-private-password"u8);
+            var intents = new HotspotCreateIntentStore(path);
+            if (scenario == "zero-enrolled-pin")
+            {
+                Assert.Throws<InvalidOperationException>(() => intents.Prepare(id, "day"));
+                Assert.Null(intents.Read(id));
+                Assert.Null(new HotspotCreateClaimStore(path).Read(id));
+                Assert.False(server.HasPendingConnection);
+                return;
+            }
+            var intent = intents.Prepare(id, "day");
+            new HotspotVoucherCredentialStore(path).SaveUsernameOnly(id);
+            var journal = new HotspotCreateClaimStore(path);
+            bool create = scenario is "create-blocked" or "create-ack" or "wrong-pin-create";
+            HotspotReviewScope? review = null;
+            if (!create)
+            {
+                using var credential = journal.TryClaimForQualification(intent, "lab-server");
+                Assert.NotNull(credential);
+                review = journal.ReadReviewScope(id);
+            }
+            var service = new ManagedHotspotLoopbackQualification(session);
+            var selection = new HotspotLoopbackTarget(
+                scenario == "wrong-generation" ? Guid.NewGuid() : session.Generation, router,
+                scenario == "wrong-port" ? (server.Port == 65535 ? server.Port - 1 : server.Port + 1) : server.Port,
+                "router.test", scenario == "wrong-selection-pin" ? wrongPin : pin);
+            using var cancellation = new CancellationTokenSource();
+            if (scenario == "cancelled") cancellation.Cancel();
+            var timeout = scenario == "invalid-timeout" ? TimeSpan.Zero : TimeSpan.FromSeconds(15);
+            Task<HotspotReviewOutcome> Review() =>
+                service.ReviewOnceAsync(selection, review!, timeout, cancellation.Token);
+
+            if (scenario is "wrong-generation" or "wrong-selection-pin" or "wrong-port" or
+                "non-loopback" or "missing-credentials" or "cancelled" or "invalid-timeout")
+            {
+                if (scenario == "cancelled") await Assert.ThrowsAnyAsync<OperationCanceledException>(Review);
+                else if (scenario == "invalid-timeout") await Assert.ThrowsAsync<ArgumentOutOfRangeException>(Review);
+                else await Assert.ThrowsAsync<InvalidOperationException>(Review);
+                Assert.False(server.HasPendingConnection);
+                Assert.Null(journal.ReadCreationRecovery(id));
+                using var released = session.AcquireQualificationOperation(session.Generation);
+                return;
+            }
+
+            Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+            {
+                if (scenario is "wrong-enrolled-pin" or "wrong-pin-create")
+                {
+                    Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+                    return;
+                }
+                await AssertLoginAsync(tls, token);
+                Assert.Throws<InvalidOperationException>(() => session.AcquireQualificationOperation(session.Generation));
+                async Task Reply(params string[] words) => await RouterOsWireCodec.WriteSentenceAsync(tls,
+                    words.Select(x => (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(x)).ToArray(), token);
+                async Task Request(params string[] expectedWords)
+                {
+                    var words = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
+                    Assert.Equal(expectedWords, words.Select(x => Encoding.UTF8.GetString(x)).ToArray());
+                }
+                if (scenario == "login-rejected")
+                {
+                    await Reply("!trap");
+                    Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+                    return;
+                }
+                if (scenario == "stale-after-login")
+                {
+                    using var c = DatabaseStore.OpenExisting(path);
+                    using var cmd = c.CreateCommand();
+                    cmd.CommandText = "UPDATE plans SET Name='changed';";
+                    cmd.ExecuteNonQuery();
+                }
+                await Reply("!done");
+                if (scenario == "stale-after-login")
+                {
+                    Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+                    return;
+                }
+                if (create)
+                {
+                    async Task Server()
+                    {
+                        await Request("/ip/hotspot/print", "=.proplist=.id,name,disabled", "?name=lab-server");
+                        if (scenario != "create-blocked") await Reply("!re", "=.id=*10", "=name=lab-server", "=disabled=no");
+                        await Reply("!done");
+                    }
+                    await Server();
+                    if (scenario == "create-ack")
+                    {
+                        await AssertVersionRequestAsync(tls, token);
+                        await Reply("!re", "=version=6.49.23");
+                        await Reply("!done");
+                        async Task User()
+                        {
+                            await Request("/ip/hotspot/user/print", "=.proplist=.id,name,disabled,server,profile,bytes-in,bytes-out,uptime,limit-bytes-in,limit-bytes-out,limit-bytes-total,limit-uptime", "?name=" + intent.Username);
+                            await Reply("!done");
+                        }
+                        async Task Profile()
+                        {
+                            await Request("/ip/hotspot/user/profile/print", "=.proplist=.id,name,rate-limit,shared-users,session-timeout,idle-timeout", "?name=day");
+                            await Reply("!re", "=.id=*30", "=name=day");
+                            await Reply("!done");
+                        }
+                        async Task Sessions()
+                        {
+                            await Request("/ip/hotspot/active/print", "=.proplist=.id,user,server,domain,login-by,uptime,session-time-left,idle-time", "?user=" + intent.Username);
+                            await Reply("!done");
+                        }
+                        await User(); await Profile(); await Sessions();
+                        await Profile(); await User(); await Sessions(); await Server();
+                        await Request("/ip/hotspot/user/add", "=name=" + intent.Username, "=profile=day",
+                            "=server=lab-server", "=password=", "=disabled=yes", "=comment=hmk-hotspot-create:" + id.ToString("N"));
+                        Assert.Equal(HotspotCreateClaimState.DispatchStarted, journal.Read(id));
+                        await Reply("!done", "=ret=*AB");
+                    }
+                }
+                else for (int i = 0; i < 2; i++)
+                {
+                    await Request("/ip/hotspot/user/print", "=.proplist=.id,name,profile,server,disabled,comment", "?name=" + intent.Username);
+                    await Reply("!re", "=.id=*AB", "=name=" + intent.Username, "=profile=day",
+                        "=server=lab-server", "=disabled=yes", "=comment=hmk-hotspot-create:" + id.ToString("N"));
+                    await Reply("!done");
+                }
+                Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+            });
+            try
+            {
+                if (scenario is "wrong-enrolled-pin" or "login-rejected")
+                    await Assert.ThrowsAsync<AuthenticationException>(Review);
+                else if (scenario == "wrong-pin-create")
+                    await Assert.ThrowsAsync<AuthenticationException>(() =>
+                        service.CreateOnceAsync(selection, intent, "lab-server", timeout));
+                else if (scenario == "stale-after-login")
+                    await Assert.ThrowsAsync<InvalidOperationException>(Review);
+                else if (create)
+                    Assert.Equal(scenario == "create-ack" ? HotspotQualificationCreateOutcome.Acknowledged :
+                        HotspotQualificationCreateOutcome.PreflightBlocked,
+                        await service.CreateOnceAsync(selection, intent, "lab-server", timeout));
+                else
+                    Assert.Equal(HotspotReviewOutcome.RecoveryRecorded, await Review());
+            }
+            finally { await serve; }
+            Assert.False(server.HasPendingConnection);
+            Assert.Equal(scenario == "review" ? "*AB" : null, journal.ReadCreationRecovery(id)?.RemoteId);
+            Assert.Equal(scenario == "create-ack" ? "*AB" : null, journal.ReadAcknowledgement(id)?.ReturnedId);
+            if (scenario is "create-blocked" or "wrong-pin-create") Assert.Null(journal.Read(id));
+            using var releasedAfter = session.AcquireQualificationOperation(session.Generation);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     private sealed class Certificates : IDisposable
     {
         private readonly RSA rootKey = RSA.Create(2048);

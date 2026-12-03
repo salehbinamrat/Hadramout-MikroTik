@@ -88,6 +88,41 @@ internal sealed class RouterOsSession : IDisposable
         finally { connection?.Dispose(); }
     }
 
+    // Synthetic qualification only. No DNS, remote endpoint, fallback or retry.
+    // The existing pinned connection validates CA, name and leaf before login.
+    // Consume the complete session on one operation and never expose a reusable
+    // authenticated mutation stream.
+    internal static async Task<T> RunPinnedLoopbackQualificationAsync<T>(RouterTarget target,
+        RouterCredentialLease credential, TimeSpan timeout,
+        Func<Stream, CancellationToken, Task<T>> operation, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(credential);
+        ArgumentNullException.ThrowIfNull(operation);
+        if (target.Host != "127.0.0.1" || target.TrustedRootDer.Length == 0)
+            throw new InvalidOperationException("Synthetic qualification requires an explicitly pinned IPv4 loopback target.");
+        token.ThrowIfCancellationRequested();
+        using var session = await ConnectPinnedAsync(target.Host, target.CertificateName,
+            target.LeafSha256, credential.UsernameMemory, credential.PasswordMemory,
+            target.Port, timeout, target.TrustedRootDer, token).ConfigureAwait(false);
+        return await session.ConsumeQualificationStreamAsync(operation, token).ConfigureAwait(false);
+    }
+
+    private async Task<T> ConsumeQualificationStreamAsync<T>(
+        Func<Stream, CancellationToken, Task<T>> operation, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
+            throw new InvalidOperationException("A RouterOS command is already running.");
+        try
+        {
+            using var connection = Interlocked.Exchange(ref transport, null)
+                ?? throw new ObjectDisposedException(nameof(RouterOsSession));
+            return await operation(connection.Stream, token).ConfigureAwait(false);
+        }
+        finally { Volatile.Write(ref busy, 0); }
+    }
+
     internal Task<string> ReadVersionAsync(TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
         WithReadSessionAsync(ReadVersionCoreAsync, timeout, cancellationToken);
