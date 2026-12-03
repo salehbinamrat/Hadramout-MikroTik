@@ -24,3 +24,7 @@ Start with read-only validation through the supported read path. Stop if isolati
 | HMK-P18-L05 | BLOCKED | Actual disabled creation, interrupted receipt, and independent readback require a separate approved isolated procedure and verified authorization. Do not run them using the synthetic-only entry point. |
 
 Report expected and actual result, PASS/FAIL/NOT RUN/BLOCKED, and a sanitized evidence reference for each case. Qualify each supported RouterOS build and path explicitly. A missing report is not a pass. Do not mark P18 complete, start P19, or use this checklist as authority to mutate or activate an account on a real system.
+
+## Pre-field read interruption check
+
+The first P18 field-evidence checklist (#112) landed at c695338a7fb0502f6f0134222b4641f553545e96; main Windows Core 47219091446 and Release 47219091497 passed. Before the L03/L04 field run, exercise two pinned loopback cases using the same HotSpot read code: a peer closes before any account result or final completion, and a peer closes after one valid session row without final completion. Both must return a transport error and invalidate that session; neither may be represented as missing account or complete session data. Compare against the retained completed-empty query and successful review cases. This is automated pre-field evidence only. L01–L04 remain NOT RUN on actual RouterOS, and L05 remains BLOCKED.
