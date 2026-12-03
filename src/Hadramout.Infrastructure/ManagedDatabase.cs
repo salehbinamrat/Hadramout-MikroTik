@@ -158,6 +158,7 @@ public static class ManagedDatabase
         HotspotCreateIntentStore.RequireEquivalentForRestore(currentPath, candidate);
         HotspotVoucherCredentialStore.RequireEquivalentForRestore(currentPath, candidate);
         HotspotCreateClaimStore.RequireEquivalentForRestore(currentPath, candidate);
+        HotspotCreateClaimStore.RequireEquivalentServerScopesForRestore(currentPath, candidate);
         var statuses = RestoreCredentialInspector.Inspect(candidate);
         if (!allowUnavailableCredentials && statuses.Any(s => s.State == RestoreCredentialState.Unavailable))
             throw new InvalidOperationException("Restored credentials require explicit review before activation.");
