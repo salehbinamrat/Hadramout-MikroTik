@@ -510,7 +510,10 @@ internal sealed class HotspotCreateClaimStore(string databasePath)
         using var tx = c.BeginTransaction(deferred: true);
         var scope = ReadBoundScope(c, tx, reservationId);
         var ack = ReadAcknowledgement(c, tx, reservationId);
-        if (ack is not null && ReadCreationRecovery(c, tx, reservationId) is not null)
+        // Validate retained evidence even when a new observation is absent.
+        var recovery = ReadCreationRecovery(c, tx, reservationId);
+        var observation = ReadDisabledObservationId(c, tx, reservationId);
+        if ((ack is not null && recovery is not null) || (ack is null && observation is not null))
             throw Conflict();
         return new(scope, ack);
     }
