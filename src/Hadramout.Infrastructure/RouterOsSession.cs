@@ -272,24 +272,54 @@ internal sealed class RouterOsSession : IDisposable
     {
         HotspotRecords.ValidateName(username, nameof(username));
         HotspotRecords.ValidateName(profileName, nameof(profileName));
-        return WithReadSessionAsync<HotspotCreatePreflight>(async (stream, token) =>
-        {
-            await RequireHotspotFamilyAsync(stream, token).ConfigureAwait(false);
-            if (await FindHotspotLocalUserCoreAsync(stream, username, token).ConfigureAwait(false) is not null)
-                return new(HotspotCreatePreflightState.LocalNameVisible);
-            var profile = await FindHotspotLocalProfileCoreAsync(stream, profileName, token).ConfigureAwait(false);
-            if (profile is null) return new(HotspotCreatePreflightState.ProfileNotVisible);
-            if ((await ReadHotspotActiveSessionsCoreAsync(stream, username, token).ConfigureAwait(false)).Count != 0)
-                return new(HotspotCreatePreflightState.VisibleSessionConflict, profile);
-            if (await FindHotspotLocalProfileCoreAsync(stream, profileName, token).ConfigureAwait(false) != profile)
-                throw new InvalidDataException("Hotspot create profile changed during review.");
-            if (await FindHotspotLocalUserCoreAsync(stream, username, token).ConfigureAwait(false) is not null)
-                return new(HotspotCreatePreflightState.LocalNameVisible, profile);
-            var sessions = await ReadHotspotActiveSessionsCoreAsync(stream, username, token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            return new(sessions.Count == 0 ? HotspotCreatePreflightState.NoVisibleLocalConflict
-                : HotspotCreatePreflightState.VisibleSessionConflict, profile);
-        }, timeout, cancellationToken);
+        return WithReadSessionAsync((stream, token) => ReviewHotspotCreateCoreAsync(stream, username, profileName, token),
+            timeout, cancellationToken);
+    }
+
+    // Shared by the read-only session and isolated qualification orchestrator.
+    // The stream owner must enforce authentication, exclusivity and deadline.
+    internal static async Task<HotspotCreatePreflight> ReviewHotspotCreateCoreAsync(Stream stream,
+        string username, string profileName, CancellationToken token)
+    {
+        HotspotRecords.ValidateName(username, nameof(username));
+        HotspotRecords.ValidateName(profileName, nameof(profileName));
+        await RequireHotspotFamilyAsync(stream, token).ConfigureAwait(false);
+        if (await FindHotspotLocalUserCoreAsync(stream, username, token).ConfigureAwait(false) is not null)
+            return new(HotspotCreatePreflightState.LocalNameVisible);
+        var profile = await FindHotspotLocalProfileCoreAsync(stream, profileName, token).ConfigureAwait(false);
+        if (profile is null) return new(HotspotCreatePreflightState.ProfileNotVisible);
+        if ((await ReadHotspotActiveSessionsCoreAsync(stream, username, token).ConfigureAwait(false)).Count != 0)
+            return new(HotspotCreatePreflightState.VisibleSessionConflict, profile);
+        if (await FindHotspotLocalProfileCoreAsync(stream, profileName, token).ConfigureAwait(false) != profile)
+            throw new InvalidDataException("Hotspot create profile changed during review.");
+        if (await FindHotspotLocalUserCoreAsync(stream, username, token).ConfigureAwait(false) is not null)
+            return new(HotspotCreatePreflightState.LocalNameVisible, profile);
+        var sessions = await ReadHotspotActiveSessionsCoreAsync(stream, username, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return new(sessions.Count == 0 ? HotspotCreatePreflightState.NoVisibleLocalConflict
+            : HotspotCreatePreflightState.VisibleSessionConflict, profile);
+    }
+
+    internal static async Task<string?> ReadQualificationHotspotServerIdAsync(Stream stream,
+        string serverName, CancellationToken token)
+    {
+        HotspotRecords.ValidateName(serverName, nameof(serverName));
+        if (string.Equals(serverName, "all", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("An explicit isolated Hotspot server is required.", nameof(serverName));
+        var rows = await ReadCommandAsync(stream,
+            ["/ip/hotspot/print"u8.ToArray(), "=.proplist=.id,name,disabled"u8.ToArray(),
+                UserManager6Records.Query("name", serverName)],
+            words =>
+            {
+                string? id = UserManager6Records.ReadText(words, ".id", 33);
+                if (!UserManager6Records.IsOpaqueRemoteId(id) ||
+                    UserManager6Records.ReadText(words, "name", 128) != serverName ||
+                    UserManager6Records.ReadText(words, "disabled", 8) is not ("no" or "false"))
+                    throw new InvalidDataException("Hotspot lab server identity or enabled state differs.");
+                return id!;
+            }, 1, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return rows.Count == 0 ? null : rows[0];
     }
 
     // Never infer that disabling an account disconnects a session. Refuse
