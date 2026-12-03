@@ -4490,6 +4490,11 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("trap-receipt")]
     [InlineData("cancel-after-add")]
     [InlineData("cancel-review")]
+    [InlineData("stale-after-add")]
+    [InlineData("ack-persistence-failure")]
+    [InlineData("stale-positive-review")]
+    [InlineData("observation-persistence-failure")]
+    [InlineData("recovery-persistence-failure")]
     [SupportedOSPlatform("windows")]
     public async Task HotspotPinnedLifecycleNeverRearmsConsumedCreation(string scenario)
     {
@@ -4517,7 +4522,21 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             var service = new ManagedHotspotLoopbackQualification(session);
             var selection = new HotspotLoopbackTarget(session.Generation, router, server.Port, "router.test", pin);
             TimeSpan timeout = TimeSpan.FromSeconds(15);
-            bool acknowledged = scenario is "ack" or "bare-ack" or "cancel-review";
+            bool acknowledged = scenario is "ack" or "bare-ack" or "cancel-review" or
+                "stale-positive-review" or "observation-persistence-failure";
+            void ExecuteSyntheticFault(string sql, string? name = null)
+            {
+                using var c = DatabaseStore.OpenExisting(path);
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = sql;
+                if (name is not null) cmd.Parameters.AddWithValue("$name", name);
+                cmd.ExecuteNonQuery();
+            }
+            void ChangePlan(string name) => ExecuteSyntheticFault("UPDATE plans SET Name=$name;", name);
+            const string faultTrigger = "synthetic_hotspot_persistence_failure";
+            void RejectInsert(string table) => ExecuteSyntheticFault(
+                $"CREATE TRIGGER {faultTrigger} BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'synthetic qualification fault'); END;");
+            void ClearFault() => ExecuteSyntheticFault($"DROP TRIGGER {faultTrigger};");
             using var createCancellation = new CancellationTokenSource();
             using (var beforeClaim = new CancellationTokenSource())
             {
@@ -4585,7 +4604,10 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
                     return;
                 }
-                if (scenario is "ack" or "cancel-review") await Reply(tls, token, "!done", "=ret=*AB");
+                if (scenario == "stale-after-add") ChangePlan(intent.PlanName + "-changed");
+                if (scenario == "ack-persistence-failure") RejectInsert("hotspot_create_acknowledgements");
+                if ((acknowledged && scenario != "bare-ack") || (scenario is "stale-after-add" or "ack-persistence-failure"))
+                    await Reply(tls, token, "!done", "=ret=*AB");
                 else if (scenario == "bare-ack") await Reply(tls, token, "!done");
                 else await Reply(tls, token, "!trap", "=message=synthetic rejection");
                 // No further commands on the mutation session.
@@ -4593,17 +4615,26 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             });
             try
             {
-                Assert.Equal(acknowledged ? HotspotQualificationCreateOutcome.Acknowledged :
-                    HotspotQualificationCreateOutcome.Indeterminate,
-                    await service.CreateOnceAsync(selection, intent, "lab-server", timeout, createCancellation.Token));
+                if (scenario == "stale-after-add")
+                    await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        service.CreateOnceAsync(selection, intent, "lab-server", timeout));
+                else if (scenario == "ack-persistence-failure")
+                    await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() =>
+                        service.CreateOnceAsync(selection, intent, "lab-server", timeout));
+                else
+                    Assert.Equal(acknowledged ? HotspotQualificationCreateOutcome.Acknowledged :
+                        HotspotQualificationCreateOutcome.Indeterminate,
+                        await service.CreateOnceAsync(selection, intent, "lab-server", timeout, createCancellation.Token));
             }
             finally { await createPeer; }
+            if (scenario == "stale-after-add") ChangePlan(intent.PlanName);
+            if (scenario == "ack-persistence-failure") ClearFault();
             Assert.False(server.HasPendingConnection);
             Assert.Equal(acknowledged ? HotspotCreateClaimState.DispatchStarted : HotspotCreateClaimState.Indeterminate,
                 journal.Read(id));
             var acknowledgement = journal.ReadAcknowledgement(id);
             Assert.Equal(acknowledged, acknowledgement is not null);
-            Assert.Equal(scenario is "ack" or "cancel-review" ? "*AB" : null, acknowledgement?.ReturnedId);
+            Assert.Equal(acknowledged && scenario != "bare-ack" ? "*AB" : null, acknowledgement?.ReturnedId);
             Assert.Null(journal.ReadCreationRecovery(id));
             Assert.Null(journal.ReadDisabledObservationId(id));
 
@@ -4616,7 +4647,9 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             // evidence, then repeated positive evidence; none can rearm the claim.
             for (int review = 0; review < 3; review++)
             {
-                bool visible = review != 0;
+                bool staleReview = scenario == "stale-positive-review" && review == 0;
+                bool persistenceFailure = (scenario is "observation-persistence-failure" or "recovery-persistence-failure") && review == 0;
+                bool visible = review != 0 || staleReview || persistenceFailure;
                 bool cancelReview = scenario == "cancel-review" && review == 0;
                 using var reviewCancellation = new CancellationTokenSource();
                 Task peer = server.RunAsync(reply: true, handler: async (tls, token) =>
@@ -4637,6 +4670,9 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                             await Reply(tls, token, "!re", "=.id=*AB", "=name=" + intent.Username,
                                 "=profile=day", "=server=lab-server", "=disabled=yes",
                                 "=comment=hmk-hotspot-create:" + id.ToString("N"));
+                        if (i == 1 && staleReview) ChangePlan(intent.PlanName + "-changed");
+                        if (i == 1 && persistenceFailure)
+                            RejectInsert(acknowledged ? "hotspot_disabled_observations" : "hotspot_creation_recoveries");
                         await Reply(tls, token, "!done");
                     }
                     Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
@@ -4649,13 +4685,21 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     if (cancelReview)
                         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
                             service.ReviewOnceAsync(selection, scope, timeout, reviewCancellation.Token));
+                    else if (staleReview)
+                        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                            service.ReviewOnceAsync(selection, scope, timeout));
+                    else if (persistenceFailure)
+                        await Assert.ThrowsAsync<Microsoft.Data.Sqlite.SqliteException>(() =>
+                            service.ReviewOnceAsync(selection, scope, timeout));
                     else
                         Assert.Equal(expected, await service.ReviewOnceAsync(selection, scope, timeout));
                 }
                 finally { await peer; }
+                if (staleReview) ChangePlan(intent.PlanName);
+                if (persistenceFailure) ClearFault();
                 Assert.False(server.HasPendingConnection);
-                Assert.Equal(visible && acknowledged ? "*AB" : null, journal.ReadDisabledObservationId(id));
-                Assert.Equal(visible && !acknowledged ? "*AB" : null, journal.ReadCreationRecovery(id)?.RemoteId);
+                Assert.Equal(review != 0 && acknowledged ? "*AB" : null, journal.ReadDisabledObservationId(id));
+                Assert.Equal(review != 0 && !acknowledged ? "*AB" : null, journal.ReadCreationRecovery(id)?.RemoteId);
                 Assert.Equal(acknowledgement, journal.ReadAcknowledgement(id));
                 Assert.Equal(scope, journal.ReadReviewScope(id));
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
