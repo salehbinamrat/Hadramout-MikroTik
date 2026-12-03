@@ -611,6 +611,8 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("session-v8")]
     [InlineData("review-match")]
     [InlineData("review-empty")]
+    [InlineData("review-interrupted-empty-user")]
+    [InlineData("review-interrupted-partial-sessions")]
     [InlineData("review-missing-profile")]
     [InlineData("review-unknown-disabled")]
     [InlineData("review-profile-absent")]
@@ -641,6 +643,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             {
                 await Expect("/ip/hotspot/user/print",
                     "=.proplist=.id,name,disabled,server,profile,bytes-in,bytes-out,uptime,limit-bytes-in,limit-bytes-out,limit-bytes-total,limit-uptime", "?name=001");
+                if (scenario == "review-interrupted-empty-user") return; // The peer never completes the query.
                 if (scenario != "review-empty" && !(second && scenario == "review-user-disappears"))
                 {
                     var row = new List<string> { "!re", second && scenario == "review-user-drift" ? "=.id=*9" : "=.id=*1",
@@ -681,7 +684,8 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                         "=domain=radius-domain", "=login-by=http-chap", "=uptime=1m", "=session-time-left=59m" };
                     if (scenario != "session-missing-server") row.Add("=server=lab");
                     await Row(row.ToArray());
-                    if (scenario is "session-wrong-user" or "session-missing-server" or "session-bad-id") return;
+                    if (scenario is "session-wrong-user" or "session-missing-server" or "session-bad-id" or
+                        "review-interrupted-partial-sessions") return;
                     if (scenario == "session-duplicate") await Row("!re", "=.id=*A", "=user=001", "=server=other");
                     else await Row("!re", "=.id=*b", "=user=001", "=server=other");
                 }
@@ -691,12 +695,14 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             if (review)
             {
                 await User(false);
+                if (scenario == "review-interrupted-empty-user") return;
                 if (scenario is "review-empty" or "review-missing-profile" or "review-unknown-disabled")
                 { await Closed(); return; }
                 await Profile(false);
                 if (scenario == "review-profile-absent") { await Closed(); return; }
             }
             await Sessions();
+            if (scenario == "review-interrupted-partial-sessions") return;
             if (review)
             {
                 await Profile(true);
@@ -709,6 +715,8 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             using var session = await ConnectSessionAsync(server, certificates);
             if (unsupported)
                 await Assert.ThrowsAsync<NotSupportedException>(() => session.ReadHotspotActiveSessionsAsync("001"));
+            else if (scenario is "review-interrupted-empty-user" or "review-interrupted-partial-sessions")
+                await Assert.ThrowsAnyAsync<IOException>(() => session.ReviewHotspotLocalUserAsync("001"));
             else if (!success)
             {
                 if (review) await Assert.ThrowsAsync<InvalidDataException>(() => session.ReviewHotspotLocalUserAsync("001"));
