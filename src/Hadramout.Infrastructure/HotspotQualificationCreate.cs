@@ -63,7 +63,7 @@ internal sealed class HotspotQualificationCreate(string databasePath)
 
             // This immediate transaction revalidates local intent, decrypts the
             // credential and consumes the claim before any add command is sent.
-            using var credential = journal.TryClaimForQualification(expected, serverName);
+            using var credential = journal.TryClaimForQualification(expected, serverName, cancellationToken);
             if (credential is null) return HotspotQualificationCreateOutcome.ClaimUnavailable;
             var scope = new HotspotBoundClaimScope(expected, serverName, HotspotCreateClaimState.DispatchStarted);
             try
