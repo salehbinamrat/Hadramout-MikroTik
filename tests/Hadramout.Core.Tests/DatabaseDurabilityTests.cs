@@ -11,6 +11,21 @@ namespace Hadramout.Core.Tests;
 
 public sealed partial class DatabaseDurabilityTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BackupSmokeCheckpointsCoverEveryRequiredPhase(bool encrypted)
+    {
+        var observed = new List<string>();
+        Assert.True(encrypted ? EncryptedBackupProbe.Verify(observed.Add) : BackupProbe.Verify(observed.Add));
+        string[] expected = encrypted
+            ? ["workspace-ready", "source-open", "source-seeded", "source-closed", "encrypted-created",
+                "precaution-prepared", "candidate-open", "candidate-checked", "workspace-cleaned"]
+            : ["workspace-ready", "source-open", "source-seeded", "snapshot-created", "restore-prepared",
+                "source-closed", "candidate-open", "candidate-checked", "workspace-cleaned"];
+        Assert.Equal(expected, observed.ToArray());
+    }
+
     [Fact]
     public void NewDatabaseHasIdentityVersionAndDurabilitySettings()
     {
