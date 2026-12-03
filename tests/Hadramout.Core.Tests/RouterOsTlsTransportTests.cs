@@ -4477,6 +4477,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             Assert.Equal(scenario == "review" ? "*AB" : null, journal.ReadCreationRecovery(id)?.RemoteId);
             Assert.Equal(scenario == "create-ack" ? "*AB" : null, journal.ReadAcknowledgement(id)?.ReturnedId);
             if (scenario is "create-blocked" or "wrong-pin-create") Assert.Null(journal.Read(id));
+            using var releasedEndpoint = RouterOsReadRecovery.AcquireEndpoint("127.0.0.1", server.Port, CancellationToken.None);
             using var releasedAfter = session.AcquireQualificationOperation(session.Generation);
         }
         finally { directory.Delete(recursive: true); }
