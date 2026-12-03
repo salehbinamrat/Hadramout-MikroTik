@@ -4488,6 +4488,8 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
     [InlineData("bare-ack")]
     [InlineData("lost-receipt")]
     [InlineData("trap-receipt")]
+    [InlineData("cancel-after-add")]
+    [InlineData("cancel-review")]
     [SupportedOSPlatform("windows")]
     public async Task HotspotPinnedLifecycleNeverRearmsConsumedCreation(string scenario)
     {
@@ -4515,7 +4517,16 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             var service = new ManagedHotspotLoopbackQualification(session);
             var selection = new HotspotLoopbackTarget(session.Generation, router, server.Port, "router.test", pin);
             TimeSpan timeout = TimeSpan.FromSeconds(15);
-            bool acknowledged = scenario is "ack" or "bare-ack";
+            bool acknowledged = scenario is "ack" or "bare-ack" or "cancel-review";
+            using var createCancellation = new CancellationTokenSource();
+            using (var beforeClaim = new CancellationTokenSource())
+            {
+                beforeClaim.Cancel();
+                Assert.ThrowsAny<OperationCanceledException>(() =>
+                    journal.TryClaimForQualification(intent, "lab-server", beforeClaim.Token));
+                Assert.Null(journal.Read(id));
+                Assert.False(server.HasPendingConnection);
+            }
             async Task Reply(SslStream tls, CancellationToken token, params string[] words) =>
                 await RouterOsWireCodec.WriteSentenceAsync(tls,
                     words.Select(x => (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(x)).ToArray(), token);
@@ -4568,7 +4579,13 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     "=server=lab-server", "=password=", "=disabled=yes", "=comment=hmk-hotspot-create:" + id.ToString("N"));
                 Assert.Equal(HotspotCreateClaimState.DispatchStarted, journal.Read(id));
                 if (scenario == "lost-receipt") return;
-                if (scenario == "ack") await Reply(tls, token, "!done", "=ret=*AB");
+                if (scenario == "cancel-after-add")
+                {
+                    createCancellation.Cancel();
+                    Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+                    return;
+                }
+                if (scenario is "ack" or "cancel-review") await Reply(tls, token, "!done", "=ret=*AB");
                 else if (scenario == "bare-ack") await Reply(tls, token, "!done");
                 else await Reply(tls, token, "!trap", "=message=synthetic rejection");
                 // No further commands on the mutation session.
@@ -4578,7 +4595,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             {
                 Assert.Equal(acknowledged ? HotspotQualificationCreateOutcome.Acknowledged :
                     HotspotQualificationCreateOutcome.Indeterminate,
-                    await service.CreateOnceAsync(selection, intent, "lab-server", timeout));
+                    await service.CreateOnceAsync(selection, intent, "lab-server", timeout, createCancellation.Token));
             }
             finally { await createPeer; }
             Assert.False(server.HasPendingConnection);
@@ -4586,7 +4603,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 journal.Read(id));
             var acknowledgement = journal.ReadAcknowledgement(id);
             Assert.Equal(acknowledged, acknowledgement is not null);
-            Assert.Equal(scenario == "ack" ? "*AB" : null, acknowledgement?.ReturnedId);
+            Assert.Equal(scenario is "ack" or "cancel-review" ? "*AB" : null, acknowledgement?.ReturnedId);
             Assert.Null(journal.ReadCreationRecovery(id));
             Assert.Null(journal.ReadDisabledObservationId(id));
 
@@ -4600,6 +4617,8 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
             for (int review = 0; review < 3; review++)
             {
                 bool visible = review != 0;
+                bool cancelReview = scenario == "cancel-review" && review == 0;
+                using var reviewCancellation = new CancellationTokenSource();
                 Task peer = server.RunAsync(reply: true, handler: async (tls, token) =>
                 {
                     await AssertLoginAsync(tls, token);
@@ -4608,6 +4627,12 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     for (int i = 0; i < 2; i++)
                     {
                         await Request(tls, token, "/ip/hotspot/user/print", "=.proplist=.id,name,profile,server,disabled,comment", "?name=" + intent.Username);
+                        if (cancelReview)
+                        {
+                            reviewCancellation.Cancel();
+                            Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+                            return;
+                        }
                         if (visible)
                             await Reply(tls, token, "!re", "=.id=*AB", "=name=" + intent.Username,
                                 "=profile=day", "=server=lab-server", "=disabled=yes",
@@ -4621,7 +4646,11 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     HotspotReviewOutcome expected = review == 0 ? HotspotReviewOutcome.NoVisibleMatch :
                         acknowledged ? (review == 1 ? HotspotReviewOutcome.ObservationRecorded : HotspotReviewOutcome.ExistingObservationMatched) :
                         (review == 1 ? HotspotReviewOutcome.RecoveryRecorded : HotspotReviewOutcome.ExistingRecoveryMatched);
-                    Assert.Equal(expected, await service.ReviewOnceAsync(selection, scope, timeout));
+                    if (cancelReview)
+                        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                            service.ReviewOnceAsync(selection, scope, timeout, reviewCancellation.Token));
+                    else
+                        Assert.Equal(expected, await service.ReviewOnceAsync(selection, scope, timeout));
                 }
                 finally { await peer; }
                 Assert.False(server.HasPendingConnection);

@@ -16,31 +16,42 @@ internal sealed record HotspotAcknowledgedScope(HotspotBoundClaimScope Scope, Ho
 internal sealed class HotspotCreateClaimStore(string databasePath)
 {
     [SupportedOSPlatform("windows")]
-    internal HotspotVoucherCredentialLease? TryClaimForQualification(HotspotCreateIntent expected, string serverName)
+    internal HotspotVoucherCredentialLease? TryClaimForQualification(HotspotCreateIntent expected, string serverName,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(expected);
         ValidateServer(serverName);
         Guid id = expected.ReservationId;
         ValidateId(id);
+        cancellationToken.ThrowIfCancellationRequested();
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = "SELECT State FROM hotspot_create_claims WHERE ReservationId=$id;";
         cmd.Parameters.AddWithValue("$id", id);
+        cancellationToken.ThrowIfCancellationRequested();
         if (cmd.ExecuteScalar() is not null) return null;
         if (HotspotCreateIntentStore.Read(c, tx, id) != expected)
             throw new InvalidOperationException("Expected Hotspot intent no longer matches local scope.");
         var secret = HotspotVoucherCredentialStore.Load(c, tx, id);
-        if (secret is null) return null;
+        if (secret is null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             cmd.CommandText = "INSERT INTO hotspot_claim_servers(ReservationId,ServerName) VALUES($id,$server);";
             cmd.Parameters.AddWithValue("$server", serverName);
             cmd.ExecuteNonQuery();
             cmd.Parameters.RemoveAt("$server");
             cmd.CommandText = "INSERT INTO hotspot_create_claims(ReservationId,State) VALUES($id,2);";
             cmd.ExecuteNonQuery();
+            // Cancellation observed before commit rolls back both rows. Once
+            // commit begins, keep the irreversible claim and never rearm it.
+            cancellationToken.ThrowIfCancellationRequested();
             tx.Commit();
             return secret;
         }
