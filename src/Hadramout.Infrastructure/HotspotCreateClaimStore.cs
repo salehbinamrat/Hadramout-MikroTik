@@ -6,6 +6,7 @@ namespace Hadramout.Infrastructure;
 internal enum HotspotCreateClaimState { DispatchStarted = 2, Indeterminate = 3 }
 internal sealed record HotspotBoundClaimScope(HotspotCreateIntent Intent, string ServerName, HotspotCreateClaimState State);
 internal sealed record HotspotStoredAcknowledgement(string? ReturnedId);
+internal sealed record HotspotStoredCreationRecovery(string RemoteId, HotspotCreateClaimState ObservedState);
 internal sealed record HotspotAcknowledgedScope(HotspotBoundClaimScope Scope, HotspotStoredAcknowledgement Acknowledgement);
 
 // Local qualification only. No network I/O, production authorization,
@@ -185,6 +186,7 @@ internal sealed class HotspotCreateClaimStore(string databasePath)
         using var tx = c.BeginTransaction(deferred: false);
         if (expected.State != HotspotCreateClaimState.DispatchStarted || ReadBoundScope(c, tx, id) != expected)
             throw Conflict();
+        if (ReadCreationRecovery(c, tx, id) is not null) throw Conflict();
         var existing = ReadAcknowledgement(c, tx, id);
         if (existing is not null)
         {
@@ -379,6 +381,118 @@ internal sealed class HotspotCreateClaimStore(string databasePath)
             if (!hasA) return;
             if (ValidateObservation(a) != ValidateObservation(b) || a.GetString(0) != b.GetString(0) ||
                 !Equals(a.GetValue(3), b.GetValue(3)) || a.GetString(5) != b.GetString(5))
+                throw Conflict();
+        }
+    }
+
+    internal HotspotBoundClaimScope ReadUnacknowledgedScope(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        return ReadUnacknowledgedScope(c, tx, reservationId);
+    }
+
+    private static HotspotBoundClaimScope ReadUnacknowledgedScope(SqliteConnection c, SqliteTransaction tx, Guid id)
+    {
+        var scope = ReadBoundScope(c, tx, id);
+        if (ReadAcknowledgement(c, tx, id) is not null) throw Conflict();
+        return scope;
+    }
+
+    // Caller supplies positive independent readback on the exact bound scope,
+    // without a returned wire ID. Never synthesize a receipt or authorize retry.
+    internal bool TryRecordCreationRecovery(HotspotBoundClaimScope expected, HotspotDisabledObservation? observed)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        if (observed is null) return false;
+        if (!UserManager6Records.IsOpaqueRemoteId(observed.RemoteId) || observed.ReturnedIdMatched)
+            throw new ArgumentException("Valid unacknowledged Hotspot observation required.", nameof(observed));
+        Guid id = expected.Intent.ReservationId;
+        ValidateId(id);
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        if (ReadUnacknowledgedScope(c, tx, id) != expected) throw Conflict();
+        var existing = ReadCreationRecovery(c, tx, id);
+        if (existing is not null)
+        {
+            if (existing.RemoteId != observed.RemoteId) throw Conflict();
+            return false;
+        }
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "INSERT INTO hotspot_creation_recoveries(ReservationId,RemoteId,ObservedState) VALUES($id,$remote,$state);";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$remote", observed.RemoteId);
+        cmd.Parameters.AddWithValue("$state", (int)expected.State);
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+        return true;
+    }
+
+    internal HotspotStoredCreationRecovery? ReadCreationRecovery(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        return ReadCreationRecovery(c, tx, reservationId);
+    }
+
+    private static HotspotStoredCreationRecovery? ReadCreationRecovery(SqliteConnection c, SqliteTransaction tx, Guid id)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = RecoveryProjection + " WHERE r.ReservationId=$id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? ValidateRecovery(reader) : null;
+    }
+
+    private const string RecoveryProjection = """
+        SELECT r.ReservationId,r.RemoteId,r.ObservedState,c.State,s.ServerName,a.ReservationId
+        FROM hotspot_creation_recoveries r
+        LEFT JOIN hotspot_create_claims c ON c.ReservationId=r.ReservationId
+        LEFT JOIN hotspot_claim_servers s ON s.ReservationId=r.ReservationId
+        LEFT JOIN hotspot_create_acknowledgements a ON a.ReservationId=r.ReservationId
+        """;
+
+    private static HotspotStoredCreationRecovery ValidateRecovery(SqliteDataReader reader)
+    {
+        if (reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(3) ||
+            reader.IsDBNull(4) || !reader.IsDBNull(5)) throw Conflict();
+        string remote = reader.GetString(1);
+        int observed = reader.GetInt32(2), current = reader.GetInt32(3);
+        if (!UserManager6Records.IsOpaqueRemoteId(remote) || observed is not (2 or 3) ||
+            current is not (2 or 3) || observed > current) throw Conflict();
+        ValidateServer(reader.GetString(4));
+        return new(remote, (HotspotCreateClaimState)observed);
+    }
+
+    internal static void RequireEquivalentCreationRecoveriesForRestore(string currentPath, string candidatePath)
+    {
+        using var current = DatabaseBackup.OpenRaw(currentPath, SqliteOpenMode.ReadOnly);
+        using var candidate = DatabaseBackup.OpenRaw(candidatePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(current);
+        DatabaseBackup.RequireIdentity(candidate);
+        using var left = current.CreateCommand();
+        using var right = candidate.CreateCommand();
+        left.CommandText = RecoveryProjection + " ORDER BY r.ReservationId COLLATE BINARY;";
+        right.CommandText = left.CommandText;
+        using var a = left.ExecuteReader();
+        using var b = right.ExecuteReader();
+        while (true)
+        {
+            bool hasA = a.Read(), hasB = b.Read();
+            if (hasA != hasB) throw Conflict();
+            if (!hasA) return;
+            if (ValidateRecovery(a) != ValidateRecovery(b) || a.GetString(0) != b.GetString(0) ||
+                a.GetInt32(3) != b.GetInt32(3) || a.GetString(4) != b.GetString(4))
                 throw Conflict();
         }
     }
