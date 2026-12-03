@@ -41,7 +41,7 @@ public sealed partial class DatabaseDurabilityTests
             }
             using (var c = DatabaseStore.OpenExisting(file.Path))
             {
-                Assert.Equal(33L, Scalar(c, "PRAGMA user_version;"));
+                Assert.Equal(34L, Scalar(c, "PRAGMA user_version;"));
                 Assert.Throws<SqliteException>(() => Execute(c, "INSERT INTO hotspot_claim_servers(ReservationId,ServerName) SELECT ReservationId,'lab-server' FROM hotspot_create_claims;"));
             }
             Assert.Equal(HotspotCreateClaimState.DispatchStarted, journal.Read(id));

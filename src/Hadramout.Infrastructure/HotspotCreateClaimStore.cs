@@ -6,6 +6,7 @@ namespace Hadramout.Infrastructure;
 internal enum HotspotCreateClaimState { DispatchStarted = 2, Indeterminate = 3 }
 internal sealed record HotspotBoundClaimScope(HotspotCreateIntent Intent, string ServerName, HotspotCreateClaimState State);
 internal sealed record HotspotStoredAcknowledgement(string? ReturnedId);
+internal sealed record HotspotAcknowledgedScope(HotspotBoundClaimScope Scope, HotspotStoredAcknowledgement Acknowledgement);
 
 // Local qualification only. No network I/O, production authorization,
 // evidence of remote execution or permission to automatically retry.
@@ -264,6 +265,121 @@ internal sealed class HotspotCreateClaimStore(string databasePath)
                 (!a.IsDBNull(1) && !UserManager6Records.IsOpaqueRemoteId(a.GetString(1))))
                 throw Conflict();
             ValidateServer(a.GetString(3));
+        }
+    }
+
+    internal HotspotAcknowledgedScope ReadAcknowledgedScope(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        return ReadAcknowledgedScope(c, tx, reservationId);
+    }
+
+    private static HotspotAcknowledgedScope ReadAcknowledgedScope(SqliteConnection c, SqliteTransaction tx, Guid id)
+    {
+        var scope = ReadBoundScope(c, tx, id);
+        var ack = ReadAcknowledgement(c, tx, id) ?? throw Conflict();
+        if (scope.State != HotspotCreateClaimState.DispatchStarted) throw Conflict();
+        return new(scope, ack);
+    }
+
+    // Only qualified callers supply observations from the exact independent
+    // readback. This store cannot authenticate their provenance or freshness.
+    internal bool TryRecordDisabledObservation(HotspotAcknowledgedScope expected, HotspotDisabledObservation? observed)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        if (observed is null) return false;
+        string? returned = expected.Acknowledgement.ReturnedId;
+        if (!UserManager6Records.IsOpaqueRemoteId(observed.RemoteId) ||
+            observed.ReturnedIdMatched != (returned is not null) ||
+            (returned is not null && observed.RemoteId != returned))
+            throw new ArgumentException("Valid matching Hotspot observation required.", nameof(observed));
+        Guid id = expected.Scope.Intent.ReservationId;
+        ValidateId(id);
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        if (ReadAcknowledgedScope(c, tx, id) != expected) throw Conflict();
+        string? existing = ReadDisabledObservationId(c, tx, id);
+        if (existing is not null)
+        {
+            if (existing != observed.RemoteId) throw Conflict();
+            return false;
+        }
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "INSERT INTO hotspot_disabled_observations(ReservationId,RemoteId) VALUES($id,$remote);";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$remote", observed.RemoteId);
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+        return true;
+    }
+
+    internal string? ReadDisabledObservationId(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var tx = c.BeginTransaction(deferred: true);
+        return ReadDisabledObservationId(c, tx, reservationId);
+    }
+
+    private static string? ReadDisabledObservationId(SqliteConnection c, SqliteTransaction tx, Guid id)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = ObservationProjection + " WHERE o.ReservationId=$id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        return ValidateObservation(reader);
+    }
+
+    private const string ObservationProjection = """
+        SELECT o.ReservationId,o.RemoteId,a.ReservationId,a.RemoteId,c.State,s.ServerName
+        FROM hotspot_disabled_observations o
+        LEFT JOIN hotspot_create_acknowledgements a ON a.ReservationId=o.ReservationId
+        LEFT JOIN hotspot_create_claims c ON c.ReservationId=o.ReservationId
+        LEFT JOIN hotspot_claim_servers s ON s.ReservationId=o.ReservationId
+        """;
+
+    private static string ValidateObservation(SqliteDataReader reader)
+    {
+        if (reader.IsDBNull(1) || reader.IsDBNull(2) || reader.IsDBNull(4) ||
+            reader.GetInt32(4) != 2 || reader.IsDBNull(5)) throw Conflict();
+        string id = reader.GetString(1);
+        if (!UserManager6Records.IsOpaqueRemoteId(id) ||
+            (!reader.IsDBNull(3) && reader.GetString(3) != id)) throw Conflict();
+        ValidateServer(reader.GetString(5));
+        return id;
+    }
+
+    internal static void RequireEquivalentDisabledObservationsForRestore(string currentPath, string candidatePath)
+    {
+        using var current = DatabaseBackup.OpenRaw(currentPath, SqliteOpenMode.ReadOnly);
+        using var candidate = DatabaseBackup.OpenRaw(candidatePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(current);
+        DatabaseBackup.RequireIdentity(candidate);
+        using var left = current.CreateCommand();
+        using var right = candidate.CreateCommand();
+        left.CommandText = ObservationProjection + " ORDER BY o.ReservationId COLLATE BINARY;";
+        right.CommandText = left.CommandText;
+        using var a = left.ExecuteReader();
+        using var b = right.ExecuteReader();
+        while (true)
+        {
+            bool hasA = a.Read(), hasB = b.Read();
+            if (hasA != hasB) throw Conflict();
+            if (!hasA) return;
+            if (ValidateObservation(a) != ValidateObservation(b) || a.GetString(0) != b.GetString(0) ||
+                !Equals(a.GetValue(3), b.GetValue(3)) || a.GetString(5) != b.GetString(5))
+                throw Conflict();
         }
     }
 
