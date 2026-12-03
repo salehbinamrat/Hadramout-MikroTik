@@ -1,0 +1,109 @@
+using System.Runtime.Versioning;
+using Microsoft.Data.Sqlite;
+
+namespace Hadramout.Infrastructure;
+
+internal enum HotspotCreateClaimState { DispatchStarted = 2, Indeterminate = 3 }
+
+// Local qualification only. No network I/O, production authorization,
+// evidence of remote execution or permission to automatically retry.
+// Future integration requires an exclusive managed-generation lease.
+internal sealed class HotspotCreateClaimStore(string databasePath)
+{
+    [SupportedOSPlatform("windows")]
+    internal HotspotVoucherCredentialLease? TryClaimForQualification(HotspotCreateIntent expected)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        Guid id = expected.ReservationId;
+        ValidateId(id);
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT State FROM hotspot_create_claims WHERE ReservationId=$id;";
+        cmd.Parameters.AddWithValue("$id", id);
+        if (cmd.ExecuteScalar() is not null) return null;
+        if (HotspotCreateIntentStore.Read(c, tx, id) != expected)
+            throw new InvalidOperationException("Expected Hotspot intent no longer matches local scope.");
+        var secret = HotspotVoucherCredentialStore.Load(c, tx, id);
+        if (secret is null) return null;
+        try
+        {
+            cmd.CommandText = "INSERT INTO hotspot_create_claims(ReservationId,State) VALUES($id,2);";
+            cmd.ExecuteNonQuery();
+            tx.Commit();
+            return secret;
+        }
+        catch { secret.Dispose(); throw; }
+    }
+
+    // Preserve historical claim visibility even when the current target changes.
+    internal HotspotCreateClaimState? Read(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        if (!Path.IsPathFullyQualified(databasePath))
+            throw new ArgumentException("Absolute database path required.", nameof(databasePath));
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT State FROM hotspot_create_claims WHERE ReservationId=$id;";
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        return reader.GetInt32(0) switch
+        {
+            2 => HotspotCreateClaimState.DispatchStarted,
+            3 => HotspotCreateClaimState.Indeterminate,
+            _ => throw new InvalidDataException("Invalid retained Hotspot claim state.")
+        };
+    }
+
+    // A committed claim remains consumed after interruption. Marking uncertainty
+    // is monotonic; it does not assert that a command ever reached the router.
+    internal bool TryMarkIndeterminate(Guid reservationId)
+    {
+        ValidateId(reservationId);
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "UPDATE hotspot_create_claims SET State=3 WHERE ReservationId=$id AND State=2;";
+        cmd.Parameters.AddWithValue("$id", reservationId);
+        bool changed = cmd.ExecuteNonQuery() == 1;
+        tx.Commit();
+        return changed;
+    }
+
+    // Compare exact history; a pre-claim or pre-uncertainty backup must never
+    // rearm a reservation. Intent and ciphertext parity are checked separately.
+    internal static void RequireEquivalentForRestore(string currentPath, string candidatePath)
+    {
+        using var current = DatabaseBackup.OpenRaw(currentPath, SqliteOpenMode.ReadOnly);
+        using var candidate = DatabaseBackup.OpenRaw(candidatePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(current);
+        DatabaseBackup.RequireIdentity(candidate);
+        using var left = current.CreateCommand();
+        using var right = candidate.CreateCommand();
+        const string query = "SELECT ReservationId,State FROM hotspot_create_claims ORDER BY ReservationId COLLATE BINARY;";
+        left.CommandText = query;
+        right.CommandText = query;
+        using var a = left.ExecuteReader();
+        using var b = right.ExecuteReader();
+        while (true)
+        {
+            bool hasA = a.Read(), hasB = b.Read();
+            if (hasA != hasB) throw Conflict();
+            if (!hasA) return;
+            if (a.GetString(0) != b.GetString(0) || a.GetInt32(1) is not (2 or 3) ||
+                a.GetInt32(1) != b.GetInt32(1)) throw Conflict();
+        }
+    }
+
+    private static void ValidateId(Guid id)
+    {
+        if (id == Guid.Empty) throw new ArgumentException("Reservation identity required.", nameof(id));
+    }
+
+    private static InvalidOperationException Conflict() =>
+        new("Hotspot claim evidence differs; reconciliation required.");
+}

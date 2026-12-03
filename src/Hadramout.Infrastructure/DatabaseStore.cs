@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 30;
+    public const int CurrentSchemaVersion = 31;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -275,6 +275,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV30);
             Execute(connection, tx, "PRAGMA user_version=30;");
             version = 30;
+        }
+
+        if (version == 30)
+        {
+            Execute(connection, tx, SchemaV31);
+            Execute(connection, tx, "PRAGMA user_version=31;");
+            version = 31;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1202,5 +1209,32 @@ public static class DatabaseStore
         BEGIN SELECT RAISE(ABORT,'Hotspot credential is immutable'); END;
         CREATE TRIGGER hotspot_credential_no_delete BEFORE DELETE ON hotspot_voucher_credentials
         BEGIN SELECT RAISE(ABORT,'Hotspot credential evidence is retained'); END;
+        """;
+
+    // One-shot local qualification claim. No remote success or retry state.
+    private const string SchemaV31 = """
+        CREATE TABLE hotspot_create_claims (
+            ReservationId TEXT NOT NULL PRIMARY KEY REFERENCES hotspot_voucher_credentials(ReservationId) ON DELETE RESTRICT,
+            State INTEGER NOT NULL CHECK(typeof(State)='integer' AND State IN (2,3))
+        );
+        CREATE TRIGGER hotspot_claim_insert_guard BEFORE INSERT ON hotspot_create_claims
+        WHEN NEW.State<>2 OR EXISTS (SELECT 1 FROM hotspot_create_claims c WHERE c.ReservationId=NEW.ReservationId)
+            OR NOT EXISTS (
+                SELECT 1 FROM hotspot_voucher_credentials secret
+                JOIN hotspot_create_intents i ON i.ReservationId=secret.ReservationId
+                JOIN voucher_reservations v ON v.Id=i.ReservationId AND v.BackendId=i.BackendId AND v.BatchId=i.BatchId AND v.Username=i.Username
+                JOIN backends b ON b.Id=i.BackendId AND b.Kind=1 AND b.RouterId=i.RouterId
+                JOIN voucher_batches batch ON batch.Id=i.BatchId AND batch.BackendId=i.BackendId AND batch.PlanId=i.PlanId
+                JOIN plans p ON p.Id=i.PlanId AND p.BackendId=i.BackendId AND p.Name=i.PlanName
+                JOIN router_targets t ON t.RouterId=i.RouterId AND t.LeafSha256=i.LeafSha256
+                WHERE i.ReservationId=NEW.ReservationId
+                  AND NOT EXISTS (SELECT 1 FROM um6_create_journal j WHERE j.ReservationId=i.ReservationId)
+                  AND NOT EXISTS (SELECT 1 FROM um7_create_intents u WHERE u.ReservationId=i.ReservationId))
+        BEGIN SELECT RAISE(ABORT,'Current unique Hotspot credential claim required'); END;
+        CREATE TRIGGER hotspot_claim_transition_guard BEFORE UPDATE ON hotspot_create_claims
+        WHEN NEW.ReservationId<>OLD.ReservationId OR OLD.State<>2 OR NEW.State<>3
+        BEGIN SELECT RAISE(ABORT,'Hotspot claim cannot be rearmed or reassigned'); END;
+        CREATE TRIGGER hotspot_claim_no_delete BEFORE DELETE ON hotspot_create_claims
+        BEGIN SELECT RAISE(ABORT,'Hotspot claim evidence is retained'); END;
         """;
 }
