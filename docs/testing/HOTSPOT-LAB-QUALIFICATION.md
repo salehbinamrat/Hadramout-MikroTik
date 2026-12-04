@@ -28,3 +28,35 @@ Report expected and actual result, PASS/FAIL/NOT RUN/BLOCKED, and a sanitized ev
 ## Pre-field read interruption check
 
 The first P18 field-evidence checklist (#112) landed at c695338a7fb0502f6f0134222b4641f553545e96; main Windows Core 47219091446 and Release 47219091497 passed. Before the L03/L04 field run, exercise two pinned loopback cases using the same HotSpot read code: a peer closes before any account result or final completion, and a peer closes after one valid session row without final completion. Both must return a transport error and invalidate that session; neither may be represented as missing account or complete session data. Compare against the retained completed-empty query and successful review cases. This is automated pre-field evidence only. L01–L04 remain NOT RUN on actual RouterOS, and L05 remains BLOCKED.
+
+## Field handoff — per-build evidence worksheet (unfilled)
+
+The latest verified CI baseline is main d89b7c021e8c40abbda2e0274cbfcdcd86468726 (Core 47222919026, Release 47222919031; 1407 tests passed per workflow, 56/56 smoke PASS). Select the exact package/commit actually tested in the lab; a newer package must be identified separately. Do not report that the lab has run merely because this worksheet exists.
+
+Before scheduling any lab action, the owner/operator must confirm a dedicated isolated RouterOS device or disposable compatible CHR for each target family, synthetic HotSpot fixtures, independent identity/certificate verification, read-only account visibility, local disposable application data, and an existing private lab VPN. If any item cannot be confirmed, record NOT RUN and the blocker. Never request or commit passwords, keys, raw customer records or production addresses. Do not interrupt a production route.
+
+Copy the following blank record separately for each exact RouterOS build and architecture, and distinguish LAN and VPN runs. Use actual UTC observation timestamps and independent RouterOS observations; keep sanitized evidence outside Git if it contains sensitive material. Record only safe references and SHA-256 digests.
+
+| Field | Actual value (initially unrecorded) |
+|---|---|
+| Tested commit and package SHA-256 | NOT RECORDED |
+| RouterOS exact release and architecture | NOT RECORDED |
+| Isolated lab revision and operator/reviewer | NOT RECORDED |
+| Isolation and synthetic-fixture confirmation | NOT RECORDED |
+| Independently verified lab identity/TLS leaf fingerprint | NOT RECORDED |
+| Read-only visibility and VPN isolation confirmation | NOT RECORDED |
+| UTC start/end and access path | NOT RECORDED |
+
+| Case | Expected | Actual | Status | Evidence reference and SHA-256 |
+|---|---|---|---|---|
+| L01 LAN | Authenticated read from intended isolated identity | — | NOT RUN | — |
+| L02 VPN | Same verified identity over existing private lab VPN | — | NOT RUN | — |
+| L03 LAN | Independent account/profile/session comparison, completed empty distinguished from incomplete | — | NOT RUN | — |
+| L03 VPN | Same comparison on VPN path | — | NOT RUN | — |
+| L04 LAN | Controlled lab-only interruption; uncertainty reported, no false absence or partial success | — | NOT RUN | — |
+| L04 VPN | Controlled lab-only interruption; same fail-closed behavior | — | NOT RUN | — |
+| L05 | Separately approved isolated disabled-account procedure and independent readback | — | BLOCKED | — |
+
+For L03 record expected and observed sanitized identifiers, configured policy and session fields; distinguish volatile values and incomplete permission visibility. For L04 record which isolated access path was interrupted, whether a completed result was returned, and the independently observed post-recovery state. Do not use an interrupted query as evidence of absence. If the supported ordinary read path cannot reach the lab safely, stop rather than modifying the synthetic-only entry or weakening TLS.
+
+Acceptance: record every required case for each supported build, actual observations, reviewer disposition and limitations; investigate every FAIL and retest the affected case on an identified build. L05 requires separate explicit owner approval and a qualified non-synthetic procedure, not a forwarded loopback endpoint. The worksheet is not itself an authorization, a live result, a signature or a release gate waiver. P18 stays open until the required evidence is accepted; P19 stays blocked.
