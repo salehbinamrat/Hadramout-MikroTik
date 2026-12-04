@@ -88,17 +88,20 @@ public static class ManagedDatabase
     private const string PointerName = "active-generation";
     private const string GateName = "database-session.lock";
 
-    public static ManagedDatabaseSession OpenApplicationSession()
+    public static ManagedDatabaseSession OpenApplicationSession(Action<ManagedStartupStage>? progress = null)
     {
+        progress?.Invoke(ManagedStartupStage.KnownFolder);
         string parent = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(parent))
             throw new InvalidOperationException("Local application data directory is unavailable.");
-        return OpenApplicationSessionAt(parent);
+        return OpenApplicationSessionAt(parent, progress);
     }
 
     // Also used by isolated startup tests; production uses the Windows known folder.
-    internal static ManagedDatabaseSession OpenApplicationSessionAt(string parent)
+    internal static ManagedDatabaseSession OpenApplicationSessionAt(string parent,
+        Action<ManagedStartupStage>? progress = null)
     {
+        progress?.Invoke(ManagedStartupStage.LocalVolume);
         parent = ValidateRoot(parent);
         string volume = Path.GetPathRoot(parent) ?? throw new IOException("Managed storage volume is unavailable.");
         if (new DriveInfo(volume).DriveType != DriveType.Fixed)
@@ -108,16 +111,21 @@ public static class ManagedDatabase
                 throw new IOException("Managed storage must not traverse a reparse point.");
 
         string root = Path.Combine(parent, "HadramoutMikroTik.Data");
+        progress?.Invoke(ManagedStartupStage.PrivateDirectory);
         DatabaseBackup.EnsurePrivateWindowsDirectory(root);
-        return OpenSession(root);
+        return OpenSessionCore(root, progress);
     }
 
-    public static ManagedDatabaseSession OpenSession(string root)
+    public static ManagedDatabaseSession OpenSession(string root) => OpenSessionCore(root, null);
+
+    private static ManagedDatabaseSession OpenSessionCore(string root, Action<ManagedStartupStage>? progress)
     {
+        progress?.Invoke(ManagedStartupStage.SessionLock);
         root = ValidateRoot(root);
         var gate = Acquire(root);
         try
         {
+            progress?.Invoke(ManagedStartupStage.ActivePointer);
             string pointer = Path.Combine(root, PointerName);
             Guid id;
             if (File.Exists(pointer))
@@ -129,22 +137,28 @@ public static class ManagedDatabase
                     throw new InvalidDataException("Active database pointer is missing; explicit recovery is required.");
                 id = Guid.NewGuid();
                 string path = GenerationPath(root, id);
+                progress?.Invoke(ManagedStartupStage.InitialWorkspace);
                 string workspace = DatabaseBackup.CreatePrivateWorkspace(root);
                 try
                 {
+                    progress?.Invoke(ManagedStartupStage.InitialDatabase);
                     string staged = Path.Combine(workspace, "initial.db");
                     using (var c = DatabaseStore.Open(staged))
                         DatabaseBackup.MakeStandalone(c);
                     DatabaseBackup.ValidateSnapshot(staged);
+                    progress?.Invoke(ManagedStartupStage.PublishInitialGeneration);
                     DatabaseBackup.PublishStandalone(staged, path);
+                    progress?.Invoke(ManagedStartupStage.PublishInitialPointer);
                     WritePointer(root, id, replace: false);
                 }
                 finally { Directory.Delete(workspace, recursive: true); }
             }
+            progress?.Invoke(ManagedStartupStage.ExistingGeneration);
             string active = GenerationPath(root, id);
             RequireRegularFile(active);
             using (var c = DatabaseBackup.OpenRaw(active, Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly))
                 DatabaseBackup.ValidateConnection(c, fullIntegrityCheck: false, allowLegacyVersion: true);
+            progress?.Invoke(ManagedStartupStage.OpenAndUpgrade);
             using (var c = DatabaseStore.OpenExisting(active))
                 DatabaseBackup.ValidateConnection(c, fullIntegrityCheck: false);
             return new ManagedDatabaseSession(gate, id, active);
