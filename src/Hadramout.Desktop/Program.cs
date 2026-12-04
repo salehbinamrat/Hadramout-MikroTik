@@ -64,7 +64,7 @@ internal static class Program
             "credential" => CredentialProbe.Verify,
             "backup" => () => BackupProbe.Verify(Progress),
             "encrypted-backup" => () => EncryptedBackupProbe.Verify(Progress),
-            "restore-credential" => RestoreCredentialProbe.Verify,
+            "restore-credential" => () => RestoreCredentialProbe.Verify(Progress),
             "managed-startup" => DatabaseProbe.VerifyManagedStartup,
             _ => null
         };

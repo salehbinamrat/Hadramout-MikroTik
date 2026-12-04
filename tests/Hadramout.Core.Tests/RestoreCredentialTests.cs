@@ -15,6 +15,20 @@ public sealed class RestoreCredentialTests
     public void PublishedProbeWorks() => Assert.True(RestoreCredentialProbe.Verify());
 
     [Fact]
+    public void RestoreCredentialProbeReportsExactOrderedCheckpoints()
+    {
+        var checkpoints = new List<string>();
+        Assert.True(RestoreCredentialProbe.Verify(checkpoints.Add));
+        Assert.Equal(new[]
+        {
+            "workspace-ready", "source-open", "source-seeded", "source-closed",
+            "credential-saved", "encrypted-created", "candidate-prepared", "initial-status-checked",
+            "synthetic-envelope-invalidated", "unavailable-status-checked", "credential-reentered",
+            "final-status-checked", "workspace-cleaned"
+        }, checkpoints);
+    }
+
+    [Fact]
     public void InspectReportsAvailableMissingAndUnavailableWithoutChangingDatabase()
     {
         using var f = new Fixture();
