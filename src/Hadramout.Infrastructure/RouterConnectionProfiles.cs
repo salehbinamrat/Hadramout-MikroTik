@@ -3,12 +3,20 @@ using Microsoft.Data.Sqlite;
 
 namespace Hadramout.Infrastructure;
 
-// First local-only enrollment slice. No network contact, automatic trust enrollment,
+// Safe list projection only: no password, username, certificate bytes or raw credential envelope.
+public sealed record SavedRouterProfile(Guid RouterId, string SiteName, string RouterName,
+    string Host, int Port, bool HasStoredCredentials)
+{
+    public string DisplayName => $"{SiteName} / {RouterName} — {Host}:{Port}" +
+        (HasStoredCredentials ? "" : " (لا توجد بيانات اعتماد)");
+}
+
+// Local enrollment slice. No network contact, automatic trust enrollment,
 // replacement or rotation. A saved record does not prove reachability or authorization.
 [SupportedOSPlatform("windows")]
-internal static class RouterConnectionProfiles
+public static class RouterConnectionProfiles
 {
-    internal static Guid SaveNew(ManagedDatabaseSession session, Guid expectedGeneration,
+    public static Guid SaveNew(ManagedDatabaseSession session, Guid expectedGeneration,
         string siteName, string routerName, string host, int port, string certificateName,
         string leafSha256, ReadOnlySpan<byte> trustedRootDer, ReadOnlySpan<byte> username,
         ReadOnlySpan<byte> password)
@@ -65,7 +73,7 @@ internal static class RouterConnectionProfiles
 
     // Explicit read-only check with independently provisioned stored trust. Hold the
     // managed generation gate and plaintext lease through every awaited read/retry.
-    internal static async Task<RouterConnectionResult> CheckSavedAsync(ManagedDatabaseSession session,
+    public static async Task<RouterConnectionResult> CheckSavedAsync(ManagedDatabaseSession session,
         Guid expectedGeneration, Guid routerId, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -78,6 +86,36 @@ internal static class RouterConnectionProfiles
         return await RouterConnectionCheck.CheckAsync(target.Host, target.Port, target.CertificateName,
             target.LeafSha256, target.TrustedRootDer, credential.UsernameMemory, credential.PasswordMemory,
             cancellationToken).ConfigureAwait(false);
+    }
+
+
+    public static IReadOnlyList<SavedRouterProfile> List(ManagedDatabaseSession session,
+        Guid expectedGeneration)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        using var gate = session.AcquireQualificationOperation(expectedGeneration);
+        using var connection = DatabaseBackup.OpenRaw(session.DatabasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(connection);
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT r.Id,s.Name,r.Name,t.Host,t.Port,
+                EXISTS(SELECT 1 FROM router_credentials c WHERE c.RouterId=r.Id)
+            FROM routers r
+            JOIN sites s ON s.Id=r.SiteId
+            JOIN router_targets t ON t.RouterId=r.Id
+            ORDER BY s.Name COLLATE BINARY,r.Name COLLATE BINARY,r.Id COLLATE BINARY
+            LIMIT 1001;
+            """;
+        using var reader = cmd.ExecuteReader();
+        var result = new List<SavedRouterProfile>();
+        while (reader.Read())
+        {
+            if (result.Count == 1000)
+                throw new InvalidOperationException("Saved router list exceeds this qualification UI limit.");
+            result.Add(new SavedRouterProfile(reader.GetGuid(0), reader.GetString(1),
+                reader.GetString(2), reader.GetString(3), reader.GetInt32(4), reader.GetInt64(5) == 1));
+        }
+        return result.AsReadOnly();
     }
 
     private static void ValidateName(string name, string parameter)

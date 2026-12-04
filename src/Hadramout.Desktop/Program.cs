@@ -22,7 +22,6 @@ internal static class Program
                 && DatabaseProbe.VerifyManagedStartup() ? 0 : 1;
         if (args.Length != 0) return 2;
         var app = new Application();
-        var window = new MainWindow();
         // A normal launch holds the managed session for the full WPF lifetime.
         // Smoke tests above use isolated fixtures and never touch the user's database.
         ManagedDatabaseSession session;
@@ -38,14 +37,17 @@ internal static class Program
             return 3;
         }
         using (session)
-            return app.Run(window);
+            return app.Run(new MainWindow(session));
     }
 
     private static bool VerifyShell()
     {
         var app = new Application();
         var window = new MainWindow();
-        return window.FlowDirection == FlowDirection.RightToLeft && window.Content is not null;
+        return window.FlowDirection == FlowDirection.RightToLeft && window.Content is not null
+            && window.FindName("SavedRouterInput") is System.Windows.Controls.ComboBox
+            && window.FindName("SaveButton") is System.Windows.Controls.Button { IsEnabled: false }
+            && window.FindName("SavedPanel") is System.Windows.Controls.StackPanel { IsEnabled: false };
     }
 
     // Fixed allowlist, synthetic fixtures only. Record progress durably enough for
