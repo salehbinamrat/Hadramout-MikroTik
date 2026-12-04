@@ -11,6 +11,9 @@ function Invoke-Checked([string] $Executable, [string[]] $Arguments) {
 }
 # Separate the lightweight shell check from independent native/crypto/storage probes.
 # Every stage still has the original hard 30-second bound, with no retries or skips.
+# Use direct process creation, not shell execution, and avoid persistent SDK
+# build servers competing with smoke processes. These are CI mitigations,
+# not evidence of the underlying cause of a pre-START timeout.
 $evidenceRoot = Join-Path $root 'smoke-evidence'
 New-Item -ItemType Directory -Path $evidenceRoot | Out-Null
 $smokeStages = @('shell','database','credential','backup','encrypted-backup','restore-credential','managed-startup')
@@ -23,7 +26,16 @@ function Invoke-Smoke([string] $Exe, [string] $Arch) {
         Write-Host "Smoke START $label/$Arch/$stage (30s limit)"
         $p = $null
         try {
-            $p = Start-Process -FilePath $Exe -ArgumentList @('--smoke-stage', $Arch, $stage, ('"' + $trace + '"')) -PassThru
+            $start = [System.Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = $Exe
+            $start.UseShellExecute = $false
+            foreach ($argument in @('--smoke-stage', $Arch, $stage, $trace)) {
+                $start.ArgumentList.Add($argument)
+            }
+            $p = [System.Diagnostics.Process]::new()
+            $p.StartInfo = $start
+            if (-not $p.Start()) { throw "Smoke process did not start: $label/$Arch/$stage" }
+            Write-Host "Smoke process launched in $($timer.ElapsedMilliseconds)ms"
             if (-not $p.WaitForExit(30000)) {
                 if (-not $p.HasExited) {
                     try { $p.Kill($true) } catch [System.InvalidOperationException] {
@@ -33,6 +45,10 @@ function Invoke-Smoke([string] $Exe, [string] $Arch) {
                 }
                 try { Write-Host "Smoke process CPU: $([long]$p.TotalProcessorTime.TotalMilliseconds)ms" }
                 catch { Write-Host 'Smoke process CPU unavailable' }
+                try {
+                    $workers = @(Get-Process -Name 'MSBuild','VBCSCompiler','dotnet' -ErrorAction SilentlyContinue)
+                    Write-Host "Smoke timeout SDK worker count: $($workers.Count)"
+                } catch { Write-Host 'Smoke timeout SDK worker count unavailable' }
                 throw "Smoke timeout: $label/$Arch/$stage after $($timer.ElapsedMilliseconds)ms"
             }
             if ($p.ExitCode -ne 0) { throw "Smoke failed: $label/$Arch/$stage ($($p.ExitCode))" }
@@ -73,10 +89,10 @@ function Invoke-Smoke([string] $Exe, [string] $Arch) {
     }
 }
 # Complete all pre-package tests before creating final packages.
-Invoke-Checked 'dotnet' @('test','Hadramout.slnx','-c','Release','--logger','trx')
+Invoke-Checked 'dotnet' @('test','Hadramout.slnx','-c','Release','--logger','trx','--disable-build-servers')
 foreach ($arch in @('x86','x64')) {
     $probe = Join-Path $root "probe-$arch"
-    Invoke-Checked 'dotnet' @('build',$project,'-c','Release','-r',"win-$arch",'--self-contained','true','-o',$probe)
+    Invoke-Checked 'dotnet' @('build',$project,'-c','Release','-r',"win-$arch",'--self-contained','true','--disable-build-servers','-o',$probe)
     Invoke-Smoke (Join-Path $probe 'HadramoutMikroTik.exe') $arch
 }
 $release = Join-Path $root 'release'
@@ -85,7 +101,7 @@ $iscc = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 
 if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 compiler not found.' }
 foreach ($arch in @('x86','x64')) {
     $payload = Join-Path $root "publish-$arch"
-    Invoke-Checked 'dotnet' @('publish',$project,'-c','Release','-r',"win-$arch",'--self-contained','true','-p:PublishTrimmed=false','-p:PublishReadyToRun=false','-o',$payload)
+    Invoke-Checked 'dotnet' @('publish',$project,'-c','Release','-r',"win-$arch",'--self-contained','true','--disable-build-servers','-p:PublishTrimmed=false','-p:PublishReadyToRun=false','-o',$payload)
     Invoke-Smoke (Join-Path $payload 'HadramoutMikroTik.exe') $arch
     $zip = Join-Path $release "HadramoutMikroTik-$arch-Portable.zip"
     Compress-Archive -Path (Join-Path $payload '*') -DestinationPath $zip
