@@ -58,7 +58,7 @@ public sealed class RouterCredentialStore(string databasePath)
         tx.Commit();
     }
 
-    private static void ValidateInput(Guid routerId, ReadOnlySpan<byte> username, ReadOnlySpan<byte> password)
+    internal static void ValidateInput(Guid routerId, ReadOnlySpan<byte> username, ReadOnlySpan<byte> password)
     {
         ValidateId(routerId);
         if (username.IsEmpty) throw new ArgumentException("Username is required.", nameof(username));
@@ -67,7 +67,7 @@ public sealed class RouterCredentialStore(string databasePath)
             throw new ArgumentException("Credential exceeds the supported length.");
     }
 
-    private static void WriteCredentials(SqliteConnection connection, SqliteTransaction tx, Guid routerId,
+    internal static void WriteCredentials(SqliteConnection connection, SqliteTransaction tx, Guid routerId,
         ReadOnlySpan<byte> username, ReadOnlySpan<byte> password)
     {
         byte[] userEnvelope = RouterCredentialProtector.Protect(routerId, "username", username);

@@ -103,6 +103,162 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         Assert.False(listener.Pending());
     }
 
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public async Task AtomicRouterProfilePersistsAndReconnectsWithStoredIdentity()
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        var directory = Directory.CreateTempSubdirectory("hadramout-profile-");
+        try
+        {
+            string pin = Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData));
+            Guid router;
+            using (var session = ManagedDatabase.OpenSession(directory.FullName))
+            {
+                router = RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "router",
+                    "127.0.0.1", server.Port, "router.test", pin, certificates.Root.RawData,
+                    "synthetic-user"u8, "synthetic-private-password"u8);
+                Assert.False(server.HasPendingConnection);
+                var target = new RouterTargetStore(session.DatabasePath).Read(router);
+                Assert.NotNull(target);
+                Assert.Equal(pin, target.LeafSha256);
+                using var c = DatabaseStore.OpenExisting(session.DatabasePath);
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = "SELECT UsernameEnvelope,PasswordEnvelope FROM router_credentials;";
+                using var reader = cmd.ExecuteReader();
+                Assert.True(reader.Read());
+                Assert.Equal(-1, reader.GetFieldValue<byte[]>(0).AsSpan().IndexOf("synthetic-user"u8));
+                Assert.Equal(-1, reader.GetFieldValue<byte[]>(1).AsSpan().IndexOf("synthetic-private-password"u8));
+                Assert.False(reader.Read());
+                Assert.Contains(AuditStore.ReadRecent(session.DatabasePath), x =>
+                    x.Kind == AuditKind.CredentialSaved && x.SubjectId == router);
+            }
+            using var reopened = ManagedDatabase.OpenSession(directory.FullName);
+            Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+            {
+                await PrepareProbePeerAsync(tls, token, "7.21.1");
+                Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+            });
+            try
+            {
+                var result = await RouterConnectionProfiles.CheckSavedAsync(reopened, reopened.Generation, router);
+                Assert.Equal("7.21.1", result.Version);
+                Assert.True(result.SupportedFamily);
+            }
+            finally { await serve; }
+            Assert.False(server.HasPendingConnection);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("credential")]
+    [InlineData("audit")]
+    [SupportedOSPlatform("windows")]
+    public void AtomicRouterProfileRollsBackAllRowsOnLateFailure(string failure)
+    {
+        using var certificates = new Certificates();
+        var directory = Directory.CreateTempSubdirectory("hadramout-profile-rollback-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            using (var c = DatabaseStore.OpenExisting(session.DatabasePath))
+            using (var cmd = c.CreateCommand())
+            {
+                cmd.CommandText = failure == "credential"
+                    ? "CREATE TRIGGER synthetic_fault BEFORE INSERT ON router_credentials BEGIN SELECT RAISE(ABORT,'synthetic'); END;"
+                    : "CREATE TRIGGER synthetic_fault BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT,'synthetic'); END;";
+                cmd.ExecuteNonQuery();
+            }
+            string pin = Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData));
+            Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
+                RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "router",
+                    "127.0.0.1", 8729, "router.test", pin, certificates.Root.RawData,
+                    "synthetic-user"u8, "synthetic-private-password"u8));
+            using var verify = DatabaseStore.OpenExisting(session.DatabasePath);
+            using var count = verify.CreateCommand();
+            count.CommandText = """
+                SELECT (SELECT count(*) FROM sites)+(SELECT count(*) FROM routers)+
+                    (SELECT count(*) FROM router_targets)+(SELECT count(*) FROM router_credentials)+
+                    (SELECT count(*) FROM audit_events WHERE Kind=1);
+                """;
+            Assert.Equal(0L, (long)count.ExecuteScalar()!);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("endpoint")]
+    [InlineData("pin")]
+    [InlineData("name")]
+    [SupportedOSPlatform("windows")]
+    public void AtomicRouterProfileRejectsDuplicateWithoutReplacingTrust(string conflict)
+    {
+        using var certificates = new Certificates();
+        using var other = new Certificates();
+        var directory = Directory.CreateTempSubdirectory("hadramout-profile-duplicate-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            string pin = Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData));
+            string otherPin = Convert.ToHexString(SHA256.HashData(other.Leaf.RawData));
+            Guid router = RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "router",
+                "127.0.0.1", 8729, "router.test", pin, certificates.Root.RawData,
+                "synthetic-user"u8, "synthetic-private-password"u8);
+            Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
+                RouterConnectionProfiles.SaveNew(session, session.Generation,
+                    conflict == "name" ? "lab" : "second-lab",
+                    conflict == "name" ? "router" : "second-router",
+                    "127.0.0.1", conflict == "endpoint" ? 8729 : 8730,
+                    "router.test", conflict == "pin" ? pin : otherPin,
+                    conflict == "pin" ? certificates.Root.RawData : other.Root.RawData,
+                    "changed-user"u8, "changed-password"u8));
+            using var lease = new RouterCredentialStore(session.DatabasePath).LoadReadOnly(router);
+            Assert.NotNull(lease);
+            Assert.True(lease.Username.SequenceEqual("synthetic-user"u8));
+            Assert.True(lease.Password.SequenceEqual("synthetic-private-password"u8));
+            Assert.Equal(pin, new RouterTargetStore(session.DatabasePath).Read(router)!.LeafSha256);
+            using var c = DatabaseStore.OpenExisting(session.DatabasePath);
+            using var count = c.CreateCommand();
+            count.CommandText = """
+                SELECT (SELECT count(*) FROM sites)+(SELECT count(*) FROM routers)+
+                    (SELECT count(*) FROM router_targets)+(SELECT count(*) FROM router_credentials)+
+                    (SELECT count(*) FROM audit_events WHERE Kind=1);
+                """;
+            Assert.Equal(5L, (long)count.ExecuteScalar()!);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public async Task SavedRouterProfileRejectsWrongGenerationBeforeNetwork()
+    {
+        using var certificates = new Certificates();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var directory = Directory.CreateTempSubdirectory("hadramout-profile-generation-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            string pin = Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData));
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            Assert.Throws<InvalidOperationException>(() =>
+                RouterConnectionProfiles.SaveNew(session, Guid.Empty, "lab", "router",
+                    "127.0.0.1", port, "router.test", pin, certificates.Root.RawData,
+                    "synthetic-user"u8, "synthetic-private-password"u8));
+            Guid router = RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "router",
+                "127.0.0.1", port, "router.test", pin, certificates.Root.RawData,
+                "synthetic-user"u8, "synthetic-private-password"u8);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                RouterConnectionProfiles.CheckSavedAsync(session, Guid.Empty, router));
+            Assert.False(listener.Pending());
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task TrustedPrivateCaAuthenticatesAndExchangesFramedData()
     {
