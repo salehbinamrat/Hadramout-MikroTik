@@ -26,6 +26,26 @@ internal static class RouterOsReadRecovery
             (session, token) => session.ReadVersionAsync(cancellationToken: token),
             cancellationToken, expectedLeafSha256: leafSha256);
 
+    // Explicit stored-target reads only. Reuse admission, TLS pin and bounded retry.
+    [SupportedOSPlatform("windows")]
+    internal static Task<RouterOsInventory> DiscoverPinnedAsync(RouterTarget target,
+        RouterCredentialLease credential, CancellationToken cancellationToken) =>
+        ReadAsync(target.Host, target.CertificateName, credential.UsernameMemory, credential.PasswordMemory,
+            target.Port, null, target.TrustedRootDer,
+            (session, token) => session.DiscoverAsync(cancellationToken: token),
+            cancellationToken, expectedLeafSha256: target.LeafSha256);
+
+    [SupportedOSPlatform("windows")]
+    internal static Task<RouterOsServiceProbe> ProbePinnedAsync(BackendKind backend, RouterTarget target,
+        RouterCredentialLease credential, CancellationToken cancellationToken)
+    {
+        if (!Enum.IsDefined(backend)) throw new ArgumentOutOfRangeException(nameof(backend));
+        return ReadAsync(target.Host, target.CertificateName, credential.UsernameMemory, credential.PasswordMemory,
+            target.Port, null, target.TrustedRootDer,
+            (session, token) => session.ProbeServiceAsync(backend, cancellationToken: token),
+            cancellationToken, expectedLeafSha256: target.LeafSha256);
+    }
+
     internal static Task<string> ReadVersionAsync(string host, string certificateName,
         ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password, int port = 8729,
         TimeSpan? timeout = null, ReadOnlyMemory<byte> trustedRootDer = default,

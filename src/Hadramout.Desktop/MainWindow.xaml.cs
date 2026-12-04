@@ -12,6 +12,7 @@ using System.Windows.Controls;
 using Microsoft.Data.Sqlite;
 using Microsoft.Win32;
 using Hadramout.Infrastructure;
+using Hadramout.Core;
 
 namespace Hadramout.Desktop;
 
@@ -39,17 +40,24 @@ public partial class MainWindow : Window
         SavedPanel.IsEnabled = !busy && database is not null;
         CheckButton.IsEnabled = !busy;
         SaveButton.IsEnabled = !busy && database is not null;
-        SavedCheckButton.IsEnabled = !busy &&
-            SavedRouterInput.SelectedItem is SavedRouterProfile { HasStoredCredentials: true };
+        UpdateSavedActions(busy);
         CancelButton.IsEnabled = busy && cancellable;
     }
 
     private void SavedRouter_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         SavedConsent.IsChecked = false;
-        SavedCheckButton.IsEnabled = !IsBusy &&
-            SavedRouterInput.SelectedItem is SavedRouterProfile { HasStoredCredentials: true };
+        UpdateSavedActions(IsBusy);
         ResultText.Text = "اختيار الراوتر لا يعني وجود اتصال نشط.";
+    }
+
+    private void UpdateSavedActions(bool busy)
+    {
+        bool enabled = !busy && database is not null &&
+            SavedRouterInput.SelectedItem is SavedRouterProfile { HasStoredCredentials: true };
+        SavedCheckButton.IsEnabled = enabled;
+        InventoryButton.IsEnabled = enabled;
+        ServiceButton.IsEnabled = enabled;
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -154,7 +162,31 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void SavedCheck_Click(object sender, RoutedEventArgs e)
+    private async void SavedCheck_Click(object sender, RoutedEventArgs e) =>
+        await RunSavedReadAsync((session, id, token) => RouterConnectionProfiles.CheckSavedAsync(
+            session, session.Generation, id, token), FormatResult);
+
+    private async void Inventory_Click(object sender, RoutedEventArgs e) =>
+        await RunSavedReadAsync((session, id, token) => RouterConnectionProfiles.DiscoverSavedAsync(
+            session, session.Generation, id, token), FormatInventory);
+
+    private async void Service_Click(object sender, RoutedEventArgs e)
+    {
+        BackendKind? backend = ServiceInput.SelectedIndex switch
+        {
+            0 => BackendKind.Hotspot,
+            1 => BackendKind.UserManager6,
+            2 => BackendKind.UserManager7,
+            3 => BackendKind.Pppoe,
+            _ => null
+        };
+        if (backend is not BackendKind kind) return;
+        await RunSavedReadAsync((session, id, token) => RouterConnectionProfiles.ProbeSavedServiceAsync(
+            session, session.Generation, id, kind, token), FormatService);
+    }
+
+    private async Task RunSavedReadAsync<T>(
+        Func<ManagedDatabaseSession, Guid, CancellationToken, Task<T>> read, Func<T, string> format)
     {
         if (IsBusy || database is not ManagedDatabaseSession session) return;
         ResultText.Text = "لم يُنفذ فحص صالح بعد.";
@@ -171,10 +203,10 @@ public partial class MainWindow : Window
         ResultText.Text = "جارٍ فحص الراوتر المختار...";
         try
         {
-            var result = await Task.Run(() => RouterConnectionProfiles.CheckSavedAsync(session,
-                session.Generation, profile.RouterId, cancellation.Token), cancellation.Token);
+            var result = await Task.Run(() => read(session, profile.RouterId, cancellation.Token),
+                cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
-            ResultText.Text = FormatResult(result);
+            ResultText.Text = profile.DisplayName + Environment.NewLine + format(result);
         }
         catch (Exception ex) { ResultText.Text = DescribeCheckError(ex); }
         finally
@@ -184,6 +216,53 @@ public partial class MainWindow : Window
             SetBusy(false);
             if (closeRequested) Close();
         }
+    }
+
+    private static string FormatInventory(RouterOsInventory result)
+    {
+        var text = new StringBuilder();
+        text.AppendLine($"RouterOS: {result.Version}");
+        if (result.Family == RouterOsFamily.Unsupported)
+            return text.Append("عائلة غير مدعومة؛ لم تُقرأ الحزم أو تُفحص الخدمات.").ToString();
+        text.AppendLine(result.UserManagerPackage switch
+        {
+            UserManagerPackageState.InstalledEnabled => "User Manager: حزمة متطابقة ومفعلة حسب القراءة.",
+            UserManagerPackageState.DisabledOrAvailable => "User Manager: الحزمة معطلة أو متاحة فقط حسب القراءة.",
+            UserManagerPackageState.NotListed => "User Manager: لم تظهر الحزمة في نتيجة القراءة.",
+            _ => "User Manager: حالة الحزمة غير مؤكدة."
+        });
+        text.AppendLine("الحزم المرئية:");
+        if (result.Packages.Count == 0) text.AppendLine("لم تظهر حزم في القراءة المكتملة.");
+        foreach (var package in result.Packages)
+        {
+            string state = package.Disabled switch { true => "معطلة", false => "غير معطلة", _ => "غير معروف" };
+            text.AppendLine($"{package.Name} | {package.Version ?? "—"} | {state}" +
+                (string.IsNullOrEmpty(package.Scheduled) ? "" : $" | مجدولة: {package.Scheduled}"));
+        }
+        return text.Append("قراءة الحزم لا تثبت تشغيل الخدمة أو الترخيص أو صلاحية الإدارة. أُغلق اتصال الفحص.").ToString();
+    }
+
+    private static string FormatService(RouterOsServiceProbe result)
+    {
+        string service = result.Backend switch
+        {
+            BackendKind.Hotspot => "Hotspot",
+            BackendKind.UserManager6 => "User Manager v6",
+            BackendKind.UserManager7 => "User Manager v7",
+            BackendKind.Pppoe => "PPPoE",
+            _ => "غير معروف"
+        };
+        string state = result.State switch
+        {
+            RouterOsServiceProbeState.Readable when result.AccountCount is long count =>
+                $"أُجيزت قراءة العدد. الحسابات المرئية: {count.ToString(CultureInfo.InvariantCulture)}.",
+            RouterOsServiceProbeState.NotApplicable => "الخدمة لا تنطبق على عائلة RouterOS المقروءة؛ لم يُرسل أمر الخدمة.",
+            RouterOsServiceProbeState.Rejected => "رفض الراوتر قراءة الخدمة؛ لا يمكن تأكيد توفرها أو صلاحياتها.",
+            RouterOsServiceProbeState.ConnectionTerminated => "أنهى الراوتر جلسة القراءة؛ النتيجة غير مؤكدة.",
+            _ => "حالة القراءة غير مؤكدة."
+        };
+        return $"{service} — {result.Family}: {state}" + Environment.NewLine +
+            "لا يثبت عدد الحسابات تشغيل الخدمة أو صلاحية الكتابة. أُغلق اتصال الفحص.";
     }
 
     private static string FormatResult(RouterConnectionResult result) => result.SupportedFamily

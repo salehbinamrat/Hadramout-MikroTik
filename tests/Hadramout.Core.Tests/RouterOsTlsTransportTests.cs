@@ -359,6 +359,169 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         finally { directory.Delete(recursive: true); }
     }
 
+
+    [Theory]
+    [InlineData("6.49.19", "enabled")]
+    [InlineData("7.21.1", "absent")]
+    [InlineData("8.0", "unsupported")]
+    [InlineData("7.21.1", "rejected")]
+    [SupportedOSPlatform("windows")]
+    public async Task SavedInventoryReportsOnlyCompletedPinnedEvidence(string version, string scenario)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        var directory = Directory.CreateTempSubdirectory("hadramout-saved-inventory-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            Guid router = RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "router",
+                "127.0.0.1", server.Port, "router.test",
+                Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData)), certificates.Root.RawData,
+                "synthetic-user"u8, "synthetic-private-password"u8);
+            Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+            {
+                await PrepareProbePeerAsync(tls, token, version);
+                if (scenario != "unsupported")
+                {
+                    await AssertPackageRequestAsync(tls, token);
+                    if (scenario == "rejected")
+                    {
+                        await RouterOsWireCodec.WriteSentenceAsync(tls, ["!trap"u8.ToArray(), "=category=0"u8.ToArray()], token);
+                        return;
+                    }
+                    if (scenario == "enabled")
+                        await RouterOsWireCodec.WriteSentenceAsync(tls,
+                            ["!re"u8.ToArray(), "=name=user-manager"u8.ToArray(),
+                                Encoding.ASCII.GetBytes("=version=" + version), "=disabled=no"u8.ToArray()], token);
+                    await RouterOsWireCodec.WriteSentenceAsync(tls, ["!done"u8.ToArray()], token);
+                }
+                Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+            });
+            try
+            {
+                if (scenario == "rejected")
+                    await Assert.ThrowsAsync<InvalidDataException>(() =>
+                        RouterConnectionProfiles.DiscoverSavedAsync(session, session.Generation, router));
+                else
+                {
+                    var result = await RouterConnectionProfiles.DiscoverSavedAsync(session, session.Generation, router);
+                    Assert.Equal(version, result.Version);
+                    Assert.Equal(scenario switch
+                    {
+                        "enabled" => UserManagerPackageState.InstalledEnabled,
+                        "absent" => UserManagerPackageState.NotListed,
+                        _ => UserManagerPackageState.Unknown
+                    }, result.UserManagerPackage);
+                    Assert.Equal(scenario == "enabled" ? 1 : 0, result.Packages.Count);
+                }
+            }
+            finally { await serve; }
+            Assert.False(server.HasPendingConnection);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("6.49.19", BackendKind.UserManager6, "zero")]
+    [InlineData("7.21.1", BackendKind.UserManager7, "count")]
+    [InlineData("7.21.1", BackendKind.Pppoe, "count")]
+    [InlineData("6.49.19", BackendKind.Hotspot, "count")]
+    [InlineData("7.21.1", BackendKind.UserManager6, "incompatible")]
+    [InlineData("6.49.19", BackendKind.Hotspot, "!trap")]
+    [InlineData("7.21.1", BackendKind.Pppoe, "!fatal")]
+    [SupportedOSPlatform("windows")]
+    public async Task SavedServiceProbeDoesNotConfuseRejectionWithZero(string version, BackendKind backend, string scenario)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        var directory = Directory.CreateTempSubdirectory("hadramout-saved-service-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            Guid router = RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "router",
+                "127.0.0.1", server.Port, "router.test",
+                Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData)), certificates.Root.RawData,
+                "synthetic-user"u8, "synthetic-private-password"u8);
+            Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+            {
+                await PrepareProbePeerAsync(tls, token, version);
+                if (scenario == "incompatible")
+                {
+                    Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+                    return;
+                }
+                string[] expected = backend switch
+                {
+                    BackendKind.UserManager6 => ["/tool/user-manager/user/print", "=count-only="],
+                    BackendKind.UserManager7 => ["/user-manager/user/print", "=count-only="],
+                    BackendKind.Hotspot => ["/ip/hotspot/user/print", "=count-only="],
+                    _ => ["/ppp/secret/print", "=count-only=", "?service=pppoe", "?service=any", "?#|"]
+                };
+                byte[][] words = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
+                Assert.Equal(expected, words.Select(word => Encoding.ASCII.GetString(word)).ToArray());
+                if (scenario is "!trap" or "!fatal")
+                {
+                    await RouterOsWireCodec.WriteSentenceAsync(tls,
+                        [Encoding.ASCII.GetBytes(scenario), "=message=synthetic-rejection"u8.ToArray()], token);
+                    return;
+                }
+                await RouterOsWireCodec.WriteSentenceAsync(tls,
+                    ["!done"u8.ToArray(), Encoding.ASCII.GetBytes(scenario == "zero" ? "=ret=0" : "=ret=12")], token);
+                Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+            });
+            try
+            {
+                var result = await RouterConnectionProfiles.ProbeSavedServiceAsync(session, session.Generation, router, backend);
+                Assert.Equal(backend, result.Backend);
+                Assert.Equal(scenario switch
+                {
+                    "incompatible" => RouterOsServiceProbeState.NotApplicable,
+                    "!trap" => RouterOsServiceProbeState.Rejected,
+                    "!fatal" => RouterOsServiceProbeState.ConnectionTerminated,
+                    _ => RouterOsServiceProbeState.Readable
+                }, result.State);
+                Assert.Equal<long?>(scenario == "zero" ? 0L : scenario == "count" ? 12L : null, result.AccountCount);
+            }
+            finally { await serve; }
+            Assert.False(server.HasPendingConnection);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [SupportedOSPlatform("windows")]
+    public async Task SavedCapabilityReadRejectsWrongPinBeforeLogin(bool service)
+    {
+        using var certificates = new Certificates();
+        using var other = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        var directory = Directory.CreateTempSubdirectory("hadramout-saved-capability-pin-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            Guid router = RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "router",
+                "127.0.0.1", server.Port, "router.test",
+                Convert.ToHexString(SHA256.HashData(other.Leaf.RawData)), certificates.Root.RawData,
+                "synthetic-user"u8, "synthetic-private-password"u8);
+            Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+                Assert.Equal(0, await tls.ReadAsync(new byte[1], token)));
+            try
+            {
+                if (service)
+                    await Assert.ThrowsAnyAsync<AuthenticationException>(() =>
+                        RouterConnectionProfiles.ProbeSavedServiceAsync(session, session.Generation, router, BackendKind.Hotspot));
+                else
+                    await Assert.ThrowsAnyAsync<AuthenticationException>(() =>
+                        RouterConnectionProfiles.DiscoverSavedAsync(session, session.Generation, router));
+            }
+            finally { await serve; }
+            Assert.False(server.HasPendingConnection);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task TrustedPrivateCaAuthenticatesAndExchangesFramedData()
     {

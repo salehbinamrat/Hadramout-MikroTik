@@ -47,7 +47,9 @@ internal static class Program
         return window.FlowDirection == FlowDirection.RightToLeft && window.Content is not null
             && window.FindName("SavedRouterInput") is System.Windows.Controls.ComboBox
             && window.FindName("SaveButton") is System.Windows.Controls.Button { IsEnabled: false }
-            && window.FindName("SavedPanel") is System.Windows.Controls.StackPanel { IsEnabled: false };
+            && window.FindName("SavedPanel") is System.Windows.Controls.StackPanel { IsEnabled: false }
+            && window.FindName("InventoryButton") is System.Windows.Controls.Button { IsEnabled: false }
+            && window.FindName("ServiceButton") is System.Windows.Controls.Button { IsEnabled: false };
     }
 
     // Fixed allowlist, synthetic fixtures only. Record progress durably enough for
