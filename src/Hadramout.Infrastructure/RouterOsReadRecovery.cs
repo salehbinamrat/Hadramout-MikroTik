@@ -18,6 +18,14 @@ internal static class RouterOsReadRecovery
         Admission.Acquire(host, port, cancellationToken);
     private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(250);
 
+    // The desktop qualification check is read-only, pin-required and shares admission/deadline.
+    internal static Task<string> ReadPinnedVersionAsync(string host, string certificateName,
+        string leafSha256, ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password,
+        int port, ReadOnlyMemory<byte> trustedRootDer, CancellationToken cancellationToken) =>
+        ReadAsync(host, certificateName, username, password, port, null, trustedRootDer,
+            (session, token) => session.ReadVersionAsync(cancellationToken: token),
+            cancellationToken, expectedLeafSha256: leafSha256);
+
     internal static Task<string> ReadVersionAsync(string host, string certificateName,
         ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password, int port = 8729,
         TimeSpan? timeout = null, ReadOnlyMemory<byte> trustedRootDer = default,
