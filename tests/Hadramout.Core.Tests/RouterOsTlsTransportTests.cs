@@ -15,6 +15,94 @@ namespace Hadramout.Core.Tests;
 
 public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
 {
+
+    [Theory]
+    [InlineData("6.49.19 (long-term)", true)]
+    [InlineData("7.21.1 (stable)", true)]
+    [InlineData("8.0.1", false)]
+    public async Task DesktopConnectionCheckReadsOnlyPinnedVersion(string version, bool supported)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        string pin = Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData));
+        Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+        {
+            await PrepareProbePeerAsync(tls, token, version);
+            Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+        });
+        try
+        {
+            var result = await RouterConnectionCheck.CheckAsync("127.0.0.1", server.Port,
+                "router.test", pin, certificates.Root.RawData, "synthetic-user"u8.ToArray(),
+                "synthetic-private-password"u8.ToArray());
+            Assert.Equal(version, result.Version);
+            Assert.Equal(supported, result.SupportedFamily);
+        }
+        finally { await serve; }
+        Assert.False(server.HasPendingConnection);
+    }
+
+    [Fact]
+    public async Task DesktopConnectionCheckWrongPinNeverSendsLogin()
+    {
+        using var certificates = new Certificates();
+        using var other = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        string pin = Convert.ToHexString(SHA256.HashData(other.Leaf.RawData));
+        Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+            Assert.Equal(0, await tls.ReadAsync(new byte[1], token)));
+        try
+        {
+            await Assert.ThrowsAnyAsync<AuthenticationException>(() =>
+                RouterConnectionCheck.CheckAsync("127.0.0.1", server.Port, "router.test", pin,
+                    certificates.Root.RawData, "synthetic-user"u8.ToArray(),
+                    "synthetic-private-password"u8.ToArray()));
+        }
+        finally { await serve; }
+        Assert.False(server.HasPendingConnection);
+    }
+
+    [Theory]
+    [InlineData("zero-pin")]
+    [InlineData("empty-ca")]
+    [InlineData("leaf-as-ca")]
+    public async Task DesktopConnectionCheckRejectsInvalidTrustBeforeNetwork(string scenario)
+    {
+        using var certificates = new Certificates();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        string pin = scenario == "zero-pin" ? new string('0', 64) :
+            Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData));
+        byte[] ca = scenario switch
+        {
+            "empty-ca" => [],
+            "leaf-as-ca" => certificates.Leaf.RawData,
+            _ => certificates.Root.RawData
+        };
+        await Assert.ThrowsAnyAsync<ArgumentException>(() =>
+            RouterConnectionCheck.CheckAsync("127.0.0.1", port, "router.test", pin, ca,
+                "synthetic-user"u8.ToArray(), "synthetic-private-password"u8.ToArray()));
+        Assert.False(listener.Pending());
+    }
+
+    [Fact]
+    public async Task DesktopConnectionCheckPrecancelledNeverConnects()
+    {
+        using var certificates = new Certificates();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        string pin = Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            RouterConnectionCheck.CheckAsync("127.0.0.1", port, "router.test", pin,
+                certificates.Root.RawData, "synthetic-user"u8.ToArray(),
+                "synthetic-private-password"u8.ToArray(), cancellation.Token));
+        Assert.False(listener.Pending());
+    }
+
     [Fact]
     public async Task TrustedPrivateCaAuthenticatesAndExchangesFramedData()
     {
