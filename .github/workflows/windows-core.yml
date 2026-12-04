@@ -55,6 +55,33 @@ jobs:
               throw "Missing or duplicated smoke launch invariant: $anchor"
             }
           }
+          $releaseSource = Get-Content -LiteralPath '.github/workflows/windows-release.yml' -Raw
+          $releaseSource = $releaseSource.Replace("`r`n", "`n")
+          $releaseFiles = @(
+            'HadramoutMikroTik-x86-Portable.zip',
+            'HadramoutMikroTik-x86-Setup.exe',
+            'HadramoutMikroTik-x64-Portable.zip',
+            'HadramoutMikroTik-x64-Setup.exe',
+            'SHA256SUMS.txt'
+          )
+          $lines = $releaseSource -split "`n"
+          foreach ($file in $releaseFiles) {
+            $block = "        uses: actions/upload-artifact@v7`n        with:`n          path: artifacts/release/$file`n          archive: false`n          if-no-files-found: error"
+            if ([regex]::Matches($releaseSource, [regex]::Escape($block)).Count -ne 1) {
+              throw "Missing or duplicated single-file raw upload: $file"
+            }
+          }
+          if (@($lines | Where-Object { $_ -ceq '        uses: actions/upload-artifact@v7' }).Count -ne 5 -or
+              @($lines | Where-Object { $_ -ceq '          archive: false' }).Count -ne 5 -or
+              @($lines | Where-Object { $_ -ceq '          path: artifacts/release/*' }).Count -ne 0) {
+            throw 'Expected only five independent release-file uploads, without a combined archive.'
+          }
+          $packageStep = $releaseSource.IndexOf('      - name: Tests then package and verify installation', [StringComparison]::Ordinal)
+          $firstUpload = $releaseSource.IndexOf('      - name: Upload HadramoutMikroTik-x86-Portable.zip', [StringComparison]::Ordinal)
+          $verifyStep = $releaseSource.IndexOf('      - name: Verify independent release artifacts and raw SHA-256 digests', [StringComparison]::Ordinal)
+          if ($packageStep -lt 0 -or $firstUpload -le $packageStep -or $verifyStep -le $firstUpload) {
+            throw 'Release packaging must precede uploads and digest verification.'
+          }
           Write-Host 'Packaging script syntax and structure verified.'
       - name: Restore
         run: dotnet restore Hadramout.slnx

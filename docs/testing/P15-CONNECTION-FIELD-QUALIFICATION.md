@@ -9,6 +9,7 @@
 - Windows Release: [47406031123](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/47406031123).
 - لكل مسار 1444 اختباراً ناجحاً، 0 فشل/تجاوز؛ Release: 56/56 smoke.
 - [حزمة الاختبار](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/47406031123/artifacts/15880790755). اختر النسخة التي سيتم اختبارها فعلياً وتحقق من ملف SHA256SUMS.txt الموجود معها؛ لا تنسب نتائج نسخة إلى نسخة أخرى.
+- في تشغيلات Windows Release الجديدة بعد تعديل توزيع الحزم، اختر ملف Installer EXE أو Portable ZIP المناسب مباشرة من Artifacts، وحمّل SHA256SUMS.txt بصورة مستقلة. لا تخلط الملفات أو بصماتها من تشغيلات مختلفة.
 - الهدف الحالي RouterOS 6.49.x و7 stable/long-term وفق مصنف الإصدار؛ لا تعميم على كل إصدار أو معمارية من اختبار واحد.
 
 ## 2. المتطلبات قبل التنفيذ
