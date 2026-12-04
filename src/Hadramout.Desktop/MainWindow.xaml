@@ -9,7 +9,7 @@
    <StackPanel>
     <TextBlock Text="حضرموت مايكروتيك" FontSize="28" FontWeight="Bold" Foreground="#0F172A"/>
     <TextBlock Text="فحص اتصال RouterOS الآمن — بيئة اختبار معزولة" Margin="0,8,0,14" FontSize="17" Foreground="#0F766E" TextWrapping="Wrap"/>
-    <TextBlock Text="يقرأ هذا الفحص إصدار الراوتر فقط عبر API-SSL. استخدم شهادة CA عامة بصيغة DER وبصمة SHA-256 تحققت منها بشكل مستقل. يمكن استخدام LAN أو VPN قائم، دون تهيئة VPN من البرنامج." TextWrapping="Wrap" Foreground="#475569"/>
+    <TextBlock Text="يقرأ الفحص المباشر إصدار الراوتر عبر API-SSL. ويمكن فحص الحزم والخدمات لراوتر محفوظ. استخدم شهادة CA عامة بصيغة DER وبصمة SHA-256 تحققت منها بشكل مستقل. يمكن استخدام LAN أو VPN قائم، دون تهيئة VPN من البرنامج." TextWrapping="Wrap" Foreground="#475569"/>
     <Border Margin="0,14,0,0" Padding="12" Background="#F1F5F9" CornerRadius="6">
      <StackPanel x:Name="SavedPanel" IsEnabled="False">
       <TextBlock Text="الراوترات المحفوظة محلياً" FontSize="17" FontWeight="Bold"/>
@@ -21,7 +21,18 @@
       </CheckBox>
       <WrapPanel>
        <Button x:Name="RefreshButton" Content="تحديث القائمة" Padding="12,6" Margin="0,0,8,0" Click="Refresh_Click"/>
-       <Button x:Name="SavedCheckButton" Content="فحص الراوتر المختار" Padding="12,6" IsEnabled="False" Click="SavedCheck_Click"/>
+       <Button x:Name="SavedCheckButton" Content="فحص الراوتر المختار" Padding="12,6" Margin="0,0,8,0" IsEnabled="False" Click="SavedCheck_Click"/>
+       <Button x:Name="InventoryButton" Content="قراءة الحزم" Padding="12,6" IsEnabled="False" Click="Inventory_Click"/>
+      </WrapPanel>
+      <TextBlock Text="فحص صلاحية قراءة خدمة محددة (عدد الحسابات المرئية فقط)" Margin="0,8,0,4" TextWrapping="Wrap"/>
+      <ComboBox x:Name="ServiceInput" SelectedIndex="0" Margin="0,0,0,6" AutomationProperties.Name="الخدمة المراد فحصها">
+       <ComboBoxItem Content="Hotspot"/>
+       <ComboBoxItem Content="User Manager v6"/>
+       <ComboBoxItem Content="User Manager v7"/>
+       <ComboBoxItem Content="PPPoE"/>
+      </ComboBox>
+      <WrapPanel>
+       <Button x:Name="ServiceButton" Content="فحص قراءة الخدمة" Padding="12,6" IsEnabled="False" Click="Service_Click"/>
       </WrapPanel>
       <TextBlock x:Name="SavedListStatus" Margin="0,8,0,0" Text="لا توجد قائمة محملة." TextWrapping="Wrap"/>
      </StackPanel>

@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using Microsoft.Data.Sqlite;
+using Hadramout.Core;
 
 namespace Hadramout.Infrastructure;
 
@@ -88,6 +89,41 @@ public static class RouterConnectionProfiles
             cancellationToken).ConfigureAwait(false);
     }
 
+
+    // These results describe completed reads, not active sessions, service availability,
+    // license state, global account totals or permission to modify a router.
+    public static Task<RouterOsInventory> DiscoverSavedAsync(ManagedDatabaseSession session,
+        Guid expectedGeneration, Guid routerId, CancellationToken cancellationToken = default) =>
+        ReadSavedAsync<RouterOsInventory>(session, expectedGeneration, routerId,
+            RouterOsReadRecovery.DiscoverPinnedAsync, cancellationToken);
+
+    public static Task<RouterOsServiceProbe> ProbeSavedServiceAsync(ManagedDatabaseSession session,
+        Guid expectedGeneration, Guid routerId, BackendKind backend, CancellationToken cancellationToken = default)
+    {
+        if (!Enum.IsDefined(backend)) throw new ArgumentOutOfRangeException(nameof(backend));
+        return ReadSavedAsync(session, expectedGeneration, routerId,
+            (target, credential, token) => RouterOsReadRecovery.ProbePinnedAsync(backend, target, credential, token),
+            cancellationToken);
+    }
+
+    private static async Task<T> ReadSavedAsync<T>(ManagedDatabaseSession session, Guid expectedGeneration,
+        Guid routerId, Func<RouterTarget, RouterCredentialLease, CancellationToken, Task<T>> read,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var gate = session.AcquireQualificationOperation(expectedGeneration);
+        var target = new RouterTargetStore(session.DatabasePath).Read(routerId)
+            ?? throw new InvalidOperationException("Router target is not enrolled.");
+        if (target.LeafSha256.All(c => c == '0'))
+            throw new InvalidOperationException("Stored target requires a nonzero independently verified pin.");
+        using var credential = new RouterCredentialStore(session.DatabasePath).LoadReadOnly(routerId)
+            ?? throw new InvalidOperationException("Router credentials are not configured.");
+        cancellationToken.ThrowIfCancellationRequested();
+        T result = await read(target, credential, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
+    }
 
     public static IReadOnlyList<SavedRouterProfile> List(ManagedDatabaseSession session,
         Guid expectedGeneration)
