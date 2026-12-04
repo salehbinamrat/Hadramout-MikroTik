@@ -195,3 +195,10 @@ PR #109 exact head 11ccf27577de853753b844799b397fbc8363614b passed Core 47197737
 
 ## P18c.11d verified in CI / P18c.11e proposed
 PR #110 merged at ec8b221b870a0ca7f5fda0caf6c06811d9aa739e. Required PR checks Windows Core 47202621844 and Release 47202621847 passed; post-merge Windows Core 47207021701 and Release 47207021749 also passed. P18c.11e adds two synthetic retained-claim scenarios; Windows CI pending. This is not physical RouterOS/VPN evidence or acceptance of P18.
+
+## P18c.11e / #112 / #113 checkpoint — 2026-12-04
+- #111 merge 807e4b1abbf7497883a47970108549750fc7a865; post-merge Core 47215220119 / Release 47215220062 success, as recorded in HOTSPOT-LAB-QUALIFICATION.md.
+- #112 exact PR head 22b8eb3bc635cbba1c4f2cafd04720270803bcdf: Core 47217520481 / Release 47217520528 success. Merged c695338a7fb0502f6f0134222b4641f553545e96; checklist documents required isolated field evidence, not permission.
+- #113 exact PR head 723e8fbcba05a43202ed932f60e4572d97a8fc77: Core 47221534523 / Release 47221534537 success. Merged d89b7c021e8c40abbda2e0274cbfcdcd86468726; two pinned loopback read-interruption cases, no runtime change.
+- Latest main d89b7c021e8c40abbda2e0274cbfcdcd86468726: Core 47222919026 (job 144669602051) and Release 47222919031 (job 144669602217) each 1407 passed, 0 failed/skipped; test durations 282s/257s; zero build warnings/errors in reviewed logs; Release 56/56 smoke PASS. Artifacts: packages 15783201714, smoke 15783985131, test results 15783346433, all bound to this main SHA. Installed-x64 backup 1323ms and encrypted-backup 2203ms; earlier intermittent timeout root cause remains unproven.
+- Next: field handoff worksheet and synchronized roadmap/status only. No added executable tests, runtime changes, network access or field mutation. Hosted CI is mandatory on the new exact head before merge. L01–L04 NOT RUN; L05 BLOCKED; P19 and production authorization remain blocked. No local Windows test executed for the handoff.
