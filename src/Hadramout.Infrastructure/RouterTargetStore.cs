@@ -16,6 +16,13 @@ internal sealed class RouterTargetStore(string databasePath)
         var target = Validate(routerId, host, port, certificateName, leafSha256, trustedRootDer);
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
+        Insert(c, tx, target);
+        tx.Commit();
+    }
+
+    // Called inside an owned transaction for atomic desktop enrollment.
+    internal static void Insert(SqliteConnection c, SqliteTransaction tx, RouterTarget target)
+    {
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -29,7 +36,6 @@ internal sealed class RouterTargetStore(string databasePath)
         cmd.Parameters.AddWithValue("$pin", target.LeafSha256);
         cmd.Parameters.Add("$root", SqliteType.Blob).Value = target.TrustedRootDer;
         cmd.ExecuteNonQuery();
-        tx.Commit();
     }
 
     internal RouterTarget? Read(Guid routerId)
@@ -58,7 +64,7 @@ internal sealed class RouterTargetStore(string databasePath)
         return target;
     }
 
-    private static RouterTarget Validate(Guid id, string host, int port, string name,
+    internal static RouterTarget Validate(Guid id, string host, int port, string name,
         string pin, ReadOnlySpan<byte> rootDer)
     {
         if (id == Guid.Empty) throw new ArgumentException("Router identity required.", nameof(id));
