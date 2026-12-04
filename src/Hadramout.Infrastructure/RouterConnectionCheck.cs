@@ -4,6 +4,9 @@ namespace Hadramout.Infrastructure;
 
 // Narrow read-only desktop entry point; no session, mutation, trust discovery or persistence.
 // Caller owns the buffers and must keep them stable until the awaited operation ends.
+// Transient presentation evidence only; no active session or authorization is implied.
+public enum RouterReadPhase { Connecting, Reading, Reconnecting }
+
 public sealed record RouterConnectionResult(string Version, bool SupportedFamily);
 
 public static class RouterConnectionCheck
@@ -11,7 +14,7 @@ public static class RouterConnectionCheck
     public static async Task<RouterConnectionResult> CheckAsync(string host, int port,
         string certificateName, string leafSha256, ReadOnlyMemory<byte> trustedRootDer,
         ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, IProgress<RouterReadPhase>? progress = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
@@ -34,7 +37,7 @@ public static class RouterConnectionCheck
             throw new ArgumentException("RouterOS credential length is invalid.");
 
         string version = await RouterOsReadRecovery.ReadPinnedVersionAsync(host, certificateName,
-            Convert.ToHexString(pin), username, password, port, trustedRootDer, cancellationToken)
+            Convert.ToHexString(pin), username, password, port, trustedRootDer, cancellationToken, progress)
             .ConfigureAwait(false);
         return new RouterConnectionResult(version,
             RouterOsInventory.ClassifyVersion(version) != RouterOsFamily.Unsupported);

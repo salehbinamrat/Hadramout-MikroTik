@@ -522,6 +522,163 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         finally { directory.Delete(recursive: true); }
     }
 
+
+    private sealed class InlineReadProgress(Action<RouterReadPhase> report) : IProgress<RouterReadPhase>
+    {
+        public void Report(RouterReadPhase value) => report(value);
+    }
+
+    [Theory]
+    [InlineData("inventory")]
+    [InlineData("service")]
+    [InlineData("cancel")]
+    [InlineData("twice")]
+    [SupportedOSPlatform("windows")]
+    public async Task SavedReadRecoveryDiscardsPartialEvidenceAndRetainsAdmission(string scenario)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        var directory = Directory.CreateTempSubdirectory("hadramout-saved-recovery-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            Guid router = RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "router",
+                "127.0.0.1", server.Port, "router.test",
+                Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData)), certificates.Root.RawData,
+                "synthetic-user"u8, "synthetic-private-password"u8);
+            var phases = new List<RouterReadPhase>();
+            using var cancellation = new CancellationTokenSource();
+            var progress = new InlineReadProgress(phase =>
+            {
+                phases.Add(phase);
+                if (phase != RouterReadPhase.Reconnecting) return;
+                // Endpoint remains reserved during recovery, even with a different DNS spelling.
+                var busy = Assert.Throws<RouterOsReadBusyException>(() =>
+                    RouterOsReadRecovery.AcquireEndpoint("::ffff:127.0.0.1", server.Port, CancellationToken.None));
+                Assert.Equal(RouterOsReadBusyReason.EndpointBusy, busy.Reason);
+                if (scenario == "cancel") cancellation.Cancel();
+            });
+            Task serve = ServeAsync();
+            async Task ServeAsync()
+            {
+                await server.RunAsync(reply: true, handler: async (tls, token) =>
+                {
+                    await PrepareProbePeerAsync(tls, token, "6.49.19");
+                    if (scenario == "service")
+                    {
+                        var words = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
+                        Assert.Equal(new[] { "/tool/user-manager/user/print", "=count-only=" },
+                            words.Select(word => Encoding.ASCII.GetString(word)).ToArray());
+                    }
+                    else
+                    {
+                        await AssertPackageRequestAsync(tls, token);
+                        await WritePackageAsync(tls, token, "user-manager", "6.49.19");
+                    }
+                    await tls.ShutdownAsync();
+                });
+                if (scenario == "cancel") return;
+                await server.RunAsync(reply: true, handler: async (tls, token) =>
+                {
+                    await PrepareProbePeerAsync(tls, token, "7.21.1");
+                    if (scenario == "service")
+                    {
+                        Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+                        return;
+                    }
+                    await AssertPackageRequestAsync(tls, token);
+                    await WritePackageAsync(tls, token, "routeros", "7.21.1");
+                    if (scenario == "twice") await tls.ShutdownAsync();
+                    else await RouterOsWireCodec.WriteSentenceAsync(tls, ["!done"u8.ToArray()], token);
+                });
+            }
+            try
+            {
+                if (scenario == "service")
+                {
+                    var result = await RouterConnectionProfiles.ProbeSavedServiceAsync(session,
+                        session.Generation, router, BackendKind.UserManager6, cancellation.Token, progress);
+                    Assert.Equal(RouterOsFamily.V7, result.Family);
+                    Assert.Equal(RouterOsServiceProbeState.NotApplicable, result.State);
+                    Assert.Null(result.AccountCount);
+                }
+                else if (scenario == "cancel")
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                        RouterConnectionProfiles.DiscoverSavedAsync(session, session.Generation, router,
+                            cancellation.Token, progress));
+                else if (scenario == "twice")
+                    await Assert.ThrowsAsync<EndOfStreamException>(() =>
+                        RouterConnectionProfiles.DiscoverSavedAsync(session, session.Generation, router,
+                            cancellation.Token, progress));
+                else
+                {
+                    var result = await RouterConnectionProfiles.DiscoverSavedAsync(session,
+                        session.Generation, router, cancellation.Token, progress);
+                    Assert.Equal("7.21.1", result.Version);
+                    Assert.Equal(UserManagerPackageState.NotListed, result.UserManagerPackage);
+                    Assert.Equal("routeros", Assert.Single(result.Packages).Name);
+                }
+            }
+            finally { await serve; }
+            RouterReadPhase[] expected = scenario == "cancel"
+                ? [RouterReadPhase.Connecting, RouterReadPhase.Reading, RouterReadPhase.Reconnecting]
+                : [RouterReadPhase.Connecting, RouterReadPhase.Reading, RouterReadPhase.Reconnecting, RouterReadPhase.Reading];
+            Assert.Equal(expected, phases);
+            Assert.False(server.HasPendingConnection);
+            // The next explicit read can acquire the same endpoint after completion or cancellation.
+            using var next = RouterOsReadRecovery.AcquireEndpoint("127.0.0.1", server.Port, CancellationToken.None);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public async Task SavedVersionReadReportsRecoveryWithoutClaimingPersistentConnection()
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        var directory = Directory.CreateTempSubdirectory("hadramout-saved-version-recovery-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            Guid router = RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "router",
+                "127.0.0.1", server.Port, "router.test",
+                Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData)), certificates.Root.RawData,
+                "synthetic-user"u8, "synthetic-private-password"u8);
+            var phases = new List<RouterReadPhase>();
+            Task serve = ServeAsync();
+            async Task ServeAsync()
+            {
+                await server.RunAsync(reply: true, handler: async (tls, token) =>
+                {
+                    await AssertLoginAsync(tls, token);
+                    await RouterOsWireCodec.WriteSentenceAsync(tls, ["!done"u8.ToArray()], token);
+                    await AssertVersionRequestAsync(tls, token);
+                    await RouterOsWireCodec.WriteSentenceAsync(tls,
+                        ["!re"u8.ToArray(), "=version=6.49.19"u8.ToArray()], token);
+                    await tls.ShutdownAsync();
+                });
+                await server.RunAsync(reply: true, handler: async (tls, token) =>
+                {
+                    await PrepareProbePeerAsync(tls, token, "7.21.1");
+                    Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
+                });
+            }
+            try
+            {
+                var result = await RouterConnectionProfiles.CheckSavedAsync(session, session.Generation, router,
+                    progress: new InlineReadProgress(phases.Add));
+                Assert.Equal("7.21.1", result.Version);
+                Assert.True(result.SupportedFamily);
+            }
+            finally { await serve; }
+            Assert.Equal(new[] { RouterReadPhase.Connecting, RouterReadPhase.Reading,
+                RouterReadPhase.Reconnecting, RouterReadPhase.Reading }, phases);
+            Assert.False(server.HasPendingConnection);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task TrustedPrivateCaAuthenticatesAndExchangesFramedData()
     {

@@ -21,29 +21,32 @@ internal static class RouterOsReadRecovery
     // The desktop qualification check is read-only, pin-required and shares admission/deadline.
     internal static Task<string> ReadPinnedVersionAsync(string host, string certificateName,
         string leafSha256, ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password,
-        int port, ReadOnlyMemory<byte> trustedRootDer, CancellationToken cancellationToken) =>
+        int port, ReadOnlyMemory<byte> trustedRootDer, CancellationToken cancellationToken,
+        IProgress<RouterReadPhase>? progress = null) =>
         ReadAsync(host, certificateName, username, password, port, null, trustedRootDer,
             (session, token) => session.ReadVersionAsync(cancellationToken: token),
-            cancellationToken, expectedLeafSha256: leafSha256);
+            cancellationToken, expectedLeafSha256: leafSha256, progress: progress);
 
     // Explicit stored-target reads only. Reuse admission, TLS pin and bounded retry.
     [SupportedOSPlatform("windows")]
     internal static Task<RouterOsInventory> DiscoverPinnedAsync(RouterTarget target,
-        RouterCredentialLease credential, CancellationToken cancellationToken) =>
+        RouterCredentialLease credential, CancellationToken cancellationToken,
+        IProgress<RouterReadPhase>? progress = null) =>
         ReadAsync(target.Host, target.CertificateName, credential.UsernameMemory, credential.PasswordMemory,
             target.Port, null, target.TrustedRootDer,
             (session, token) => session.DiscoverAsync(cancellationToken: token),
-            cancellationToken, expectedLeafSha256: target.LeafSha256);
+            cancellationToken, expectedLeafSha256: target.LeafSha256, progress: progress);
 
     [SupportedOSPlatform("windows")]
     internal static Task<RouterOsServiceProbe> ProbePinnedAsync(BackendKind backend, RouterTarget target,
-        RouterCredentialLease credential, CancellationToken cancellationToken)
+        RouterCredentialLease credential, CancellationToken cancellationToken,
+        IProgress<RouterReadPhase>? progress = null)
     {
         if (!Enum.IsDefined(backend)) throw new ArgumentOutOfRangeException(nameof(backend));
         return ReadAsync(target.Host, target.CertificateName, credential.UsernameMemory, credential.PasswordMemory,
             target.Port, null, target.TrustedRootDer,
             (session, token) => session.ProbeServiceAsync(backend, cancellationToken: token),
-            cancellationToken, expectedLeafSha256: target.LeafSha256);
+            cancellationToken, expectedLeafSha256: target.LeafSha256, progress: progress);
     }
 
     internal static Task<string> ReadVersionAsync(string host, string certificateName,
@@ -812,7 +815,7 @@ internal static class RouterOsReadRecovery
         ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password, int port,
         TimeSpan? timeout, ReadOnlyMemory<byte> trustedRootDer,
         Func<RouterOsSession, CancellationToken, Task<T>> operation, CancellationToken cancellationToken,
-        string? expectedLeafSha256 = null)
+        string? expectedLeafSha256 = null, IProgress<RouterReadPhase>? progress = null)
     {
         TimeSpan limit = timeout ?? TimeSpan.FromSeconds(15);
         if (limit <= TimeSpan.Zero || limit > TimeSpan.FromMinutes(2))
@@ -824,6 +827,7 @@ internal static class RouterOsReadRecovery
         deadline.CancelAfter(limit);
         try
         {
+            progress?.Report(RouterReadPhase.Connecting);
             for (int attempt = 0; ; attempt++)
             {
                 deadline.Token.ThrowIfCancellationRequested();
@@ -835,6 +839,9 @@ internal static class RouterOsReadRecovery
                     : await RouterOsSession.ConnectPinnedAsync(host, certificateName, expectedLeafSha256,
                         username, password, port, limit, trustedRootDer, deadline.Token).ConfigureAwait(false))
                 {
+                    // Observer callbacks are outside the retry catch and never count as transport errors.
+                    progress?.Report(RouterReadPhase.Reading);
+                    deadline.Token.ThrowIfCancellationRequested();
                     try
                     {
                         T result = await operation(session, deadline.Token).ConfigureAwait(false);
@@ -848,6 +855,8 @@ internal static class RouterOsReadRecovery
                         // before reconnecting. Partial rows are never returned or reused.
                     }
                 }
+                // Old transport is disposed; endpoint lease and original deadline remain held.
+                progress?.Report(RouterReadPhase.Reconnecting);
                 await Task.Delay(RetryDelay, deadline.Token).ConfigureAwait(false);
             }
         }

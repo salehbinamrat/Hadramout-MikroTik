@@ -75,7 +75,8 @@ public static class RouterConnectionProfiles
     // Explicit read-only check with independently provisioned stored trust. Hold the
     // managed generation gate and plaintext lease through every awaited read/retry.
     public static async Task<RouterConnectionResult> CheckSavedAsync(ManagedDatabaseSession session,
-        Guid expectedGeneration, Guid routerId, CancellationToken cancellationToken = default)
+        Guid expectedGeneration, Guid routerId, CancellationToken cancellationToken = default,
+        IProgress<RouterReadPhase>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         cancellationToken.ThrowIfCancellationRequested();
@@ -86,23 +87,26 @@ public static class RouterConnectionProfiles
             ?? throw new InvalidOperationException("Router credentials are not configured.");
         return await RouterConnectionCheck.CheckAsync(target.Host, target.Port, target.CertificateName,
             target.LeafSha256, target.TrustedRootDer, credential.UsernameMemory, credential.PasswordMemory,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken, progress).ConfigureAwait(false);
     }
 
 
     // These results describe completed reads, not active sessions, service availability,
     // license state, global account totals or permission to modify a router.
     public static Task<RouterOsInventory> DiscoverSavedAsync(ManagedDatabaseSession session,
-        Guid expectedGeneration, Guid routerId, CancellationToken cancellationToken = default) =>
+        Guid expectedGeneration, Guid routerId, CancellationToken cancellationToken = default,
+        IProgress<RouterReadPhase>? progress = null) =>
         ReadSavedAsync<RouterOsInventory>(session, expectedGeneration, routerId,
-            RouterOsReadRecovery.DiscoverPinnedAsync, cancellationToken);
+            (target, credential, token) => RouterOsReadRecovery.DiscoverPinnedAsync(target, credential, token, progress),
+            cancellationToken);
 
     public static Task<RouterOsServiceProbe> ProbeSavedServiceAsync(ManagedDatabaseSession session,
-        Guid expectedGeneration, Guid routerId, BackendKind backend, CancellationToken cancellationToken = default)
+        Guid expectedGeneration, Guid routerId, BackendKind backend, CancellationToken cancellationToken = default,
+        IProgress<RouterReadPhase>? progress = null)
     {
         if (!Enum.IsDefined(backend)) throw new ArgumentOutOfRangeException(nameof(backend));
         return ReadSavedAsync(session, expectedGeneration, routerId,
-            (target, credential, token) => RouterOsReadRecovery.ProbePinnedAsync(backend, target, credential, token),
+            (target, credential, token) => RouterOsReadRecovery.ProbePinnedAsync(backend, target, credential, token, progress),
             cancellationToken);
     }
 
