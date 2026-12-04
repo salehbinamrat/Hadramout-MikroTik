@@ -57,7 +57,10 @@ internal static class Program
             && System.Windows.Controls.Grid.GetRow(footer) == 2
             && window.FindName("ConnectionScroll") is System.Windows.Controls.ScrollViewer scroll
             && System.Windows.Controls.Grid.GetRow(scroll) == 1
-            && window.FindName("PortInput") is System.Windows.Controls.TextBox { Text: "8729" };
+            && window.FindName("PortInput") is System.Windows.Controls.TextBox { Text: "8728" }
+            && window.FindName("UseTlsInput") is System.Windows.Controls.CheckBox { IsChecked: false }
+            && window.FindName("SecurityExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Collapsed }
+            && window.FindName("SaveDetailsExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Collapsed };
     }
 
     // Fixed allowlist, synthetic fixtures only. Record progress durably enough for

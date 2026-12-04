@@ -39,8 +39,8 @@
        <TextBox x:Name="HostInput" MaxLength="253" FlowDirection="LeftToRight" Margin="0,4,0,10" AutomationProperties.Name="عنوان الراوتر"/>
       </StackPanel>
       <StackPanel Grid.Column="1">
-       <TextBlock Text="منفذ API-SSL"/>
-       <TextBox x:Name="PortInput" Text="8729" MaxLength="5" FlowDirection="LeftToRight" Margin="0,4,0,10" AutomationProperties.Name="منفذ الاتصال"/>
+       <TextBlock Text="منفذ API"/>
+       <TextBox x:Name="PortInput" Text="8728" MaxLength="5" FlowDirection="LeftToRight" Margin="0,4,0,10" AutomationProperties.Name="منفذ الاتصال"/>
       </StackPanel>
      </Grid>
      <Grid>
@@ -54,8 +54,9 @@
        <PasswordBox x:Name="PasswordInput" MaxLength="4096" FlowDirection="LeftToRight" Margin="0,4,0,10" AutomationProperties.Name="كلمة المرور"/>
       </StackPanel>
      </Grid>
-     <TextBlock Text="شبكة محلية أو VPN متصل مسبقاً. الاتصال المشفر فقط؛ المنفذ الافتراضي 8729." Foreground="#475569" TextWrapping="Wrap" FontSize="12"/>
-     <Expander x:Name="SecurityExpander" Header="إعدادات الأمان المتقدمة — لأول إعداد للراوتر" IsExpanded="False" Margin="0,12,0,5" Background="#F1F5F9">
+     <TextBlock Text="API العادي (8728): شبكة محلية موثوقة أو VPN مشفر قائم مسبقاً. لا ترسل بيانات الدخول عبر الإنترنت مباشرة." Foreground="#475569" TextWrapping="Wrap" FontSize="12"/>
+     <CheckBox x:Name="UseTlsInput" Content="API-SSL (اختياري)" Margin="0,8,0,4" IsChecked="False" Click="TransportMode_Click"/>
+     <Expander x:Name="SecurityExpander" Header="شهادة API-SSL (اختياري)" IsExpanded="False" Visibility="Collapsed" Margin="0,12,0,5" Background="#F1F5F9">
       <StackPanel Margin="12,8">
        <TextBlock Text="اسم الشهادة (اتركه فارغاً لاستخدام عنوان الراوتر)" TextWrapping="Wrap"/>
        <TextBox x:Name="CertificateNameInput" MaxLength="253" FlowDirection="LeftToRight" Margin="0,3,0,9" AutomationProperties.Name="اسم الشهادة"/>
@@ -69,7 +70,7 @@
        <TextBlock Text="تحقق من الشهادة والبصمة من مصدر مستقل. لا يتم تجاوز التحقق أو قبول شهادة مجهولة تلقائياً." TextWrapping="Wrap" Foreground="#475569"/>
       </StackPanel>
      </Expander>
-     <Expander x:Name="SaveDetailsExpander" Header="بيانات الحفظ الاختياري" IsExpanded="False" Margin="0,5,0,8" Background="#F1F5F9">
+     <Expander x:Name="SaveDetailsExpander" Header="بيانات الحفظ الاختياري للاتصال المشفر" IsExpanded="False" Visibility="Collapsed" Margin="0,5,0,8" Background="#F1F5F9">
       <Grid Margin="12,8">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
        <StackPanel Grid.Column="0" Margin="0,0,10,0">
@@ -118,7 +119,7 @@
    <StackPanel>
     <WrapPanel>
      <Button x:Name="CheckButton" Content="فحص الاتصال" Background="#0F766E" Foreground="White" FontWeight="Bold" Padding="20,6" Click="Check_Click"/>
-     <Button x:Name="SaveButton" Content="حفظ الاتصال" IsEnabled="False" Click="Save_Click"/>
+     <Button x:Name="SaveButton" Content="حفظ الاتصال المشفر" IsEnabled="False" Visibility="Collapsed" Click="Save_Click"/>
      <Button x:Name="CancelButton" Content="إلغاء" IsEnabled="False" Click="Cancel_Click"/>
     </WrapPanel>
     <ScrollViewer MaxHeight="104" VerticalScrollBarVisibility="Auto">

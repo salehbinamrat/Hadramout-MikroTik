@@ -47,33 +47,7 @@ internal sealed class RouterOsSession : IDisposable
         {
             connection = await RouterOsTlsTransport.ConnectAsync(host, certificateName, port, limit,
                 trustedRootDer, deadline.Token, expectedLeafSha256).ConfigureAwait(false);
-            byte[] nameWord = new byte[6 + username.Length];
-            byte[] passwordWord = new byte[10 + password.Length];
-            try
-            {
-                "=name="u8.CopyTo(nameWord);
-                username.Span.CopyTo(nameWord.AsSpan(6));
-                "=password="u8.CopyTo(passwordWord);
-                password.Span.CopyTo(passwordWord.AsSpan(10));
-                await RouterOsWireCodec.WriteSentenceAsync(connection.Stream,
-                    ["/login"u8.ToArray(), nameWord, passwordWord], deadline.Token).ConfigureAwait(false);
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(nameWord);
-                CryptographicOperations.ZeroMemory(passwordWord);
-            }
-
-            byte[][] reply = await RouterOsWireCodec.ReadSentenceAsync(connection.Stream, deadline.Token)
-                .ConfigureAwait(false);
-            try
-            {
-                // Post-v6.43 success is a bare !done. A challenge, trap, data or
-                // an unexpected attribute must never be interpreted as authentication.
-                if (reply.Length != 1 || !reply[0].AsSpan().SequenceEqual("!done"u8))
-                    throw new AuthenticationException("RouterOS login was rejected or returned an unsupported reply.");
-            }
-            finally { ClearWords(reply); }
+            await AuthenticateAsync(connection.Stream, username, password, deadline.Token).ConfigureAwait(false);
 
             deadline.Token.ThrowIfCancellationRequested();
             var session = new RouterOsSession(connection);
@@ -1372,7 +1346,42 @@ internal sealed class RouterOsSession : IDisposable
         finally { Volatile.Write(ref busy, 0); }
     }
 
-    private static async Task<string> ReadVersionCoreAsync(Stream stream, CancellationToken token)
+    // Shared fixed login framing for TLS and explicitly selected local API reads.
+    internal static async Task AuthenticateAsync(Stream stream, ReadOnlyMemory<byte> username,
+        ReadOnlyMemory<byte> password, CancellationToken token)
+    {
+        if (username.Length is < 1 or > 4096 || password.Length > 4096)
+            throw new ArgumentException("RouterOS credential length is invalid.");
+        byte[] nameWord = new byte[6 + username.Length];
+        byte[] passwordWord = new byte[10 + password.Length];
+        try
+        {
+            "=name="u8.CopyTo(nameWord);
+            username.Span.CopyTo(nameWord.AsSpan(6));
+            "=password="u8.CopyTo(passwordWord);
+            password.Span.CopyTo(passwordWord.AsSpan(10));
+            await RouterOsWireCodec.WriteSentenceAsync(stream,
+                ["/login"u8.ToArray(), nameWord, passwordWord], token).ConfigureAwait(false);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(nameWord);
+            CryptographicOperations.ZeroMemory(passwordWord);
+        }
+
+        byte[][] reply = await RouterOsWireCodec.ReadSentenceAsync(stream, token)
+            .ConfigureAwait(false);
+        try
+        {
+            // Post-v6.43 success is a bare !done. A challenge, trap, data or
+            // an unexpected attribute must never be interpreted as authentication.
+            if (reply.Length != 1 || !reply[0].AsSpan().SequenceEqual("!done"u8))
+                throw new AuthenticationException("RouterOS login was rejected or returned an unsupported reply.");
+        }
+        finally { ClearWords(reply); }
+    }
+
+    internal static async Task<string> ReadVersionCoreAsync(Stream stream, CancellationToken token)
     {
         var rows = await ReadCommandAsync(stream,
             ["/system/resource/print"u8.ToArray(), "=.proplist=version"u8.ToArray()],

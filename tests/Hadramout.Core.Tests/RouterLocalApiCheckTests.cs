@@ -1,0 +1,94 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Text;
+using Hadramout.Infrastructure;
+using Xunit;
+
+namespace Hadramout.Core.Tests;
+
+public sealed class RouterLocalApiCheckTests
+{
+    [Theory]
+    [InlineData("192.168.220.1")]
+    [InlineData("10.1.2.3")]
+    [InlineData("172.31.0.1")]
+    [InlineData("127.0.0.1")]
+    public void AllowsPrivateLiteral(string host) =>
+        Assert.Equal(host, RouterLocalApiCheck.ValidateEndpoint(host, 8728).ToString());
+
+    [Theory]
+    [InlineData("8.8.8.8")]
+    [InlineData("172.32.0.1")]
+    [InlineData("router.example")]
+    [InlineData("::ffff:192.168.1.1")]
+    [InlineData("192.168.001.1")]
+    [InlineData("0.0.0.0")]
+    public async Task RejectsNonPrivateOrAmbiguousBeforeNetwork(string host) =>
+        await Assert.ThrowsAsync<ArgumentException>(() => RouterLocalApiCheck.CheckAsync(host, 8728,
+            "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray()));
+
+    [Theory]
+    [InlineData("6.49.23 (stable)", true)]
+    [InlineData("7.21.1 (stable)", true)]
+    [InlineData("8.0.1", false)]
+    public async Task PlainReadSendsOnlyLoginAndVersion(string version, bool supported)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task peer = Serve();
+        async Task Serve()
+        {
+            using var client = await listener.AcceptTcpClientAsync(deadline.Token);
+            using var stream = client.GetStream();
+            await VerifyLogin(stream, deadline.Token);
+            await RouterOsWireCodec.WriteSentenceAsync(stream, ["!done"u8.ToArray()], deadline.Token);
+            Assert.Equal(new[] { "/system/resource/print", "=.proplist=version" },
+                (await RouterOsWireCodec.ReadSentenceAsync(stream, deadline.Token)).Select(x => Encoding.ASCII.GetString(x)));
+            await RouterOsWireCodec.WriteSentenceAsync(stream,
+                ["!re"u8.ToArray(), Encoding.ASCII.GetBytes("=version=" + version)], deadline.Token);
+            await RouterOsWireCodec.WriteSentenceAsync(stream, ["!done"u8.ToArray()], deadline.Token);
+            Assert.Equal(0, await stream.ReadAsync(new byte[1], deadline.Token));
+        }
+        try
+        {
+            var result = await RouterLocalApiCheck.CheckAsync("127.0.0.1", port,
+                "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), deadline.Token);
+            Assert.Equal(version, result.Version);
+            Assert.Equal(supported, result.SupportedFamily);
+        }
+        finally { await peer; }
+        Assert.False(listener.Pending());
+    }
+
+    [Fact]
+    public async Task RejectedLoginNeverReadsOrRetries()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task peer = Serve();
+        async Task Serve()
+        {
+            using var client = await listener.AcceptTcpClientAsync(deadline.Token);
+            using var stream = client.GetStream();
+            await VerifyLogin(stream, deadline.Token);
+            await RouterOsWireCodec.WriteSentenceAsync(stream, ["!trap"u8.ToArray()], deadline.Token);
+            Assert.Equal(0, await stream.ReadAsync(new byte[1], deadline.Token));
+        }
+        try
+        {
+            await Assert.ThrowsAsync<AuthenticationException>(() => RouterLocalApiCheck.CheckAsync(
+                "127.0.0.1", port, "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), deadline.Token));
+        }
+        finally { await peer; }
+        Assert.False(listener.Pending());
+    }
+
+    private static async Task VerifyLogin(Stream stream, CancellationToken token) =>
+        Assert.Equal(new[] { "/login", "=name=synthetic-user", "=password=synthetic-password" },
+            (await RouterOsWireCodec.ReadSentenceAsync(stream, token)).Select(x => Encoding.ASCII.GetString(x)));
+}

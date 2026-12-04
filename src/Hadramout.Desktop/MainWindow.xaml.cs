@@ -29,7 +29,7 @@ public partial class MainWindow : Window
     {
         database = session ?? throw new ArgumentNullException(nameof(session));
         SavedPanel.IsEnabled = true;
-        SaveButton.IsEnabled = true;
+        SaveButton.IsEnabled = UseTlsInput.IsChecked == true;
     }
 
     private bool IsBusy => activeCheck is not null || localOperation;
@@ -39,7 +39,7 @@ public partial class MainWindow : Window
         InputPanel.IsEnabled = !busy;
         SavedPanel.IsEnabled = !busy && database is not null;
         CheckButton.IsEnabled = !busy;
-        SaveButton.IsEnabled = !busy && database is not null;
+        SaveButton.IsEnabled = !busy && database is not null && UseTlsInput.IsChecked == true;
         UpdateSavedActions(busy);
         CancelButton.IsEnabled = busy && cancellable;
     }
@@ -98,6 +98,21 @@ public partial class MainWindow : Window
     private string CertificateName => string.IsNullOrWhiteSpace(CertificateNameInput.Text)
         ? HostInput.Text : CertificateNameInput.Text;
 
+    private void TransportMode_Click(object sender, RoutedEventArgs e)
+    {
+        bool tls = UseTlsInput.IsChecked == true;
+        if (PortInput.Text == (tls ? "8728" : "8729")) PortInput.Text = tls ? "8729" : "8728";
+        SecurityExpander.IsExpanded = false;
+        SaveDetailsExpander.IsExpanded = false;
+        SecurityExpander.Visibility = SaveDetailsExpander.Visibility = SaveButton.Visibility =
+            tls ? Visibility.Visible : Visibility.Collapsed;
+        LabConsent.IsChecked = false;
+        PasswordInput.Clear();
+        ResultText.Text = tls ? "اختر بيانات الشهادة للاتصال المشفر." :
+            "API العادي: قراءة فقط عبر شبكة محلية موثوقة أو VPN قائم. لا يتطلب شهادة.";
+        SetBusy(false);
+    }
+
     private bool TryReadEndpoint(bool forSave, out int port)
     {
         port = 0;
@@ -108,12 +123,18 @@ public partial class MainWindow : Window
             ResultText.Text = "أدخل عنوان الراوتر واسم المستخدم ومنفذ الاتصال الصحيح.";
             return false;
         }
-        if (port == 8728)
+        bool tls = UseTlsInput.IsChecked == true;
+        if (forSave && !tls)
+        {
+            ResultText.Text = "الحفظ المحلي متاح حالياً للاتصال المشفر فقط.";
+            return false;
+        }
+        if (tls && port == 8728)
         {
             ResultText.Text = "المنفذ 8728 هو API العادي غير المشفر افتراضياً. هذه النسخة تتطلب API-SSL؛ تحقق من المنفذ والشهادة (8729 افتراضياً).";
             return false;
         }
-        if (PinInput.Text.Length != 64 || string.IsNullOrWhiteSpace(CaPathInput.Text))
+        if (tls && (PinInput.Text.Length != 64 || string.IsNullOrWhiteSpace(CaPathInput.Text)))
         {
             SecurityExpander.IsExpanded = true;
             ResultText.Text = "أكمل إعدادات الأمان لأول اتصال: شهادة CA وبصمة متحقق منها. اسم الشهادة اختياري إذا طابق العنوان.";
@@ -268,14 +289,14 @@ public partial class MainWindow : Window
 
     // Progress<T> captures the WPF dispatcher. Ignore late callbacks after cancellation,
     // completion, or the start of another operation so stale status cannot overwrite a result.
-    private IProgress<RouterReadPhase> CreateReadProgress(CancellationTokenSource operation) =>
+    private IProgress<RouterReadPhase> CreateReadProgress(CancellationTokenSource operation, bool tls = true) =>
         new Progress<RouterReadPhase>(phase =>
         {
             if (!ReferenceEquals(activeCheck, operation) || operation.IsCancellationRequested) return;
             ResultText.Text = phase switch
             {
-                RouterReadPhase.Connecting => "جارٍ فتح اتصال آمن والتحقق من هوية الراوتر...",
-                RouterReadPhase.Reading => "جارٍ قراءة البيانات عبر الاتصال الموثق...",
+                RouterReadPhase.Connecting => tls ? "جارٍ فتح اتصال آمن والتحقق من هوية الراوتر..." : "جارٍ الاتصال عبر API العادي...",
+                RouterReadPhase.Reading => tls ? "جارٍ قراءة البيانات عبر الاتصال الموثق..." : "تم قبول تسجيل الدخول؛ جارٍ قراءة إصدار الراوتر...",
                 RouterReadPhase.Reconnecting => "انقطعت القراءة. جارٍ إعادة الاتصال مرة واحدة والتحقق من الهوية مجدداً...",
                 _ => "جارٍ الفحص..."
             };
@@ -369,6 +390,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        bool tls = UseTlsInput.IsChecked == true;
         string host = HostInput.Text;
         string name = CertificateName;
         string pin = PinInput.Text;
@@ -378,20 +400,37 @@ public partial class MainWindow : Window
         using var cancellation = new CancellationTokenSource();
         activeCheck = cancellation;
         SetBusy(true, cancellable: true);
-        ResultText.Text = "جارٍ التحقق من الاتصال الآمن...";
-        var observation = new RouterReadObservation(CreateReadProgress(cancellation));
+        ResultText.Text = tls ? "جارٍ التحقق من الاتصال الآمن..." : "جارٍ فحص API العادي...";
+        var observation = new RouterReadObservation(CreateReadProgress(cancellation, tls));
         try
         {
             using (SecureString secret = PasswordInput.SecurePassword)
                 password = EncodeSecret(secret);
             PasswordInput.Clear();
-            byte[] ca = await Task.Run(() => ReadCaAsync(path, cancellation.Token), cancellation.Token);
-            var result = await RouterConnectionCheck.CheckAsync(host, port, name, pin, ca,
-                username, password, cancellation.Token, observation);
+            RouterConnectionResult result;
+            if (tls)
+            {
+                byte[] ca = await Task.Run(() => ReadCaAsync(path, cancellation.Token), cancellation.Token);
+                result = await RouterConnectionCheck.CheckAsync(host, port, name, pin, ca,
+                    username, password, cancellation.Token, observation);
+            }
+            else
+                result = await RouterLocalApiCheck.CheckAsync(host, port, username, password,
+                    cancellation.Token, observation);
             cancellation.Token.ThrowIfCancellationRequested();
-            ResultText.Text = FormatResult(result);
+            ResultText.Text = tls ? FormatResult(result) :
+                $"اكتمل فحص API العادي. RouterOS: {result.Version}. " +
+                (result.SupportedFamily ? "عائلة مدعومة. " : "عائلة غير مدعومة. ") +
+                "أُغلق اتصال القراءة؛ لم يتم التحقق من هوية الراوتر بشهادة.";
         }
-        catch (Exception ex) { ResultText.Text = DescribeCheckError(ex); }
+        catch (Exception ex)
+        {
+            ResultText.Text = !tls && ex is ArgumentException
+                ? "أدخل عنوان IPv4 خاصاً صحيحاً ومنفذاً صالحاً وبيانات الدخول. لا يُسمح بالعناوين العامة في API العادي."
+                : !tls && ex is AuthenticationException
+                    ? "رفض الراوتر بيانات تسجيل الدخول عبر API."
+                    : DescribeCheckError(ex);
+        }
         finally
         {
             CryptographicOperations.ZeroMemory(username);
