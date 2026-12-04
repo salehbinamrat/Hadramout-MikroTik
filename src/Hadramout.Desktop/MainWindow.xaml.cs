@@ -94,19 +94,52 @@ public partial class MainWindow : Window
         }
     }
 
+    // Keep ordinary login fields separate from first-time trust and optional naming.
+    private string CertificateName => string.IsNullOrWhiteSpace(CertificateNameInput.Text)
+        ? HostInput.Text : CertificateNameInput.Text;
+
+    private bool TryReadEndpoint(bool forSave, out int port)
+    {
+        port = 0;
+        if (string.IsNullOrWhiteSpace(HostInput.Text) || string.IsNullOrWhiteSpace(UsernameInput.Text) ||
+            !int.TryParse(PortInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out port) ||
+            port is < 1 or > 65535)
+        {
+            ResultText.Text = "أدخل عنوان الراوتر واسم المستخدم ومنفذ الاتصال الصحيح.";
+            return false;
+        }
+        if (port == 8728)
+        {
+            ResultText.Text = "المنفذ 8728 هو API العادي غير المشفر افتراضياً. هذه النسخة تتطلب API-SSL؛ تحقق من المنفذ والشهادة (8729 افتراضياً).";
+            return false;
+        }
+        if (PinInput.Text.Length != 64 || string.IsNullOrWhiteSpace(CaPathInput.Text))
+        {
+            SecurityExpander.IsExpanded = true;
+            ResultText.Text = "أكمل إعدادات الأمان لأول اتصال: شهادة CA وبصمة متحقق منها. اسم الشهادة اختياري إذا طابق العنوان.";
+            return false;
+        }
+        if (forSave && (string.IsNullOrWhiteSpace(SiteInput.Text) || string.IsNullOrWhiteSpace(RouterNameInput.Text)))
+        {
+            SaveDetailsExpander.IsExpanded = true;
+            ResultText.Text = "أدخل اسم الموقع واسم الراوتر للحفظ فقط.";
+            return false;
+        }
+        if (LabConsent.IsChecked != true)
+        {
+            ResultText.Text = "أكد أن الراوتر معزول ومصرح بفحصه للقراءة فقط.";
+            return false;
+        }
+        return true;
+    }
+
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
         if (IsBusy || database is not ManagedDatabaseSession session) return;
         ResultText.Text = "لم تُحفظ بيانات جديدة.";
-        if (LabConsent.IsChecked != true ||
-            !int.TryParse(PortInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int port) ||
-            port is < 1 or > 65535 || string.IsNullOrWhiteSpace(HostInput.Text) ||
-            string.IsNullOrWhiteSpace(CertificateNameInput.Text) || PinInput.Text.Length != 64 ||
-            string.IsNullOrWhiteSpace(UsernameInput.Text) || string.IsNullOrWhiteSpace(CaPathInput.Text) ||
-            string.IsNullOrWhiteSpace(SiteInput.Text) || string.IsNullOrWhiteSpace(RouterNameInput.Text))
+        if (!TryReadEndpoint(forSave: true, out int port))
         {
             PasswordInput.Clear();
-            ResultText.Text = "أكمل بيانات الموقع والراوتر والاعتماد والشهادة وأكد عزل المختبر.";
             return;
         }
         if (MessageBox.Show(this,
@@ -119,7 +152,7 @@ public partial class MainWindow : Window
             return;
         }
         string site = SiteInput.Text, router = RouterNameInput.Text, host = HostInput.Text;
-        string name = CertificateNameInput.Text, pin = PinInput.Text, path = CaPathInput.Text;
+        string name = CertificateName, pin = PinInput.Text, path = CaPathInput.Text;
         byte[] username = Encoding.UTF8.GetBytes(UsernameInput.Text), password = [];
         localOperation = true;
         SetBusy(true);
@@ -136,6 +169,7 @@ public partial class MainWindow : Window
             CryptographicOperations.ZeroMemory(username);
             CryptographicOperations.ZeroMemory(password);
             await LoadProfilesAsync(session, id);
+            SavedExpander.IsExpanded = true;
             ResultText.Text = "تم الحفظ المحلي المشفر. لم يحدث أي اتصال بالراوتر؛ اختر فحصه بشكل مستقل.";
         }
         catch (Exception ex)
@@ -329,19 +363,14 @@ public partial class MainWindow : Window
     {
         if (IsBusy) return;
         ResultText.Text = "لم يُنفذ فحص صالح بعد.";
-        if (LabConsent.IsChecked != true ||
-            !int.TryParse(PortInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int port) ||
-            port is < 1 or > 65535 || string.IsNullOrWhiteSpace(HostInput.Text) ||
-            string.IsNullOrWhiteSpace(CertificateNameInput.Text) || PinInput.Text.Length != 64 ||
-            string.IsNullOrWhiteSpace(UsernameInput.Text) || string.IsNullOrWhiteSpace(CaPathInput.Text))
+        if (!TryReadEndpoint(forSave: false, out int port))
         {
             PasswordInput.Clear();
-            ResultText.Text = "أكمل الحقول وتحقق من المنفذ والبصمة وأكد عزل بيئة الاختبار.";
             return;
         }
 
         string host = HostInput.Text;
-        string name = CertificateNameInput.Text;
+        string name = CertificateName;
         string pin = PinInput.Text;
         string path = CaPathInput.Text;
         byte[] username = Encoding.UTF8.GetBytes(UsernameInput.Text);

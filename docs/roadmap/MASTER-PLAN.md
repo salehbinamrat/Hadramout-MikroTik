@@ -112,3 +112,6 @@ Deliver the four Windows packages separately in GitHub Actions Artifacts, not a 
 
 ### P15 startup incident priority — 2026-12-05
 Owner field screenshot exposed a real startup blocker before connection. Prioritize safe stage-specific diagnosis and regression tests rather than additional service features. See [reference traceability](../references/REFERENCE-TRACEABILITY.md). Retain C# 15/.NET 11/WPF, separate data and strict ACL, exact package policy. Actual cause and successful owner startup not yet proven. Five new tests; expected 1452 per path. No P15 acceptance or P19.
+
+### P15 field UX correction — 2026-12-05
+Owner field screenshots demonstrate excessive technical fields on primary screen. Preserve C# 15/.NET 11/WPF and strict transport. Review old Hadramout, NajimCard and WinBox documented simple/advanced design; organize basic connection fields first, optional storage and trust in expanders, saved routers and diagnostic service reads separate, fixed action footer. Validate missing details with a targeted message; default certificate identity to host only when omitted. No plaintext API, automatic certificate acceptance or production session. Strengthen existing packaged shell check. Correct #124 compiler name collision (startupStage versus smoke stage). Field acceptance remains pending.

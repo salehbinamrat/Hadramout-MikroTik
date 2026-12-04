@@ -24,14 +24,14 @@ internal static class Program
         // A normal launch holds the managed session for the full WPF lifetime.
         // Smoke tests above use isolated fixtures and never touch the user's database.
         ManagedDatabaseSession session;
-        ManagedStartupStage stage = ManagedStartupStage.KnownFolder;
+        ManagedStartupStage startupStage = ManagedStartupStage.KnownFolder;
         try
         {
-            session = ManagedDatabase.OpenApplicationSession(value => stage = value);
+            session = ManagedDatabase.OpenApplicationSession(value => startupStage = value);
         }
         catch (Exception ex) when (ManagedStartupDiagnostic.IsExpected(ex))
         {
-            MessageBox.Show(ManagedStartupDiagnostic.Describe(stage, ex),
+            MessageBox.Show(ManagedStartupDiagnostic.Describe(startupStage, ex),
                 "حضرموت مايكروتيك", MessageBoxButton.OK, MessageBoxImage.Error);
             return 3;
         }
@@ -48,7 +48,16 @@ internal static class Program
             && window.FindName("SaveButton") is System.Windows.Controls.Button { IsEnabled: false }
             && window.FindName("SavedPanel") is System.Windows.Controls.StackPanel { IsEnabled: false }
             && window.FindName("InventoryButton") is System.Windows.Controls.Button { IsEnabled: false }
-            && window.FindName("ServiceButton") is System.Windows.Controls.Button { IsEnabled: false };
+            && window.FindName("ServiceButton") is System.Windows.Controls.Button { IsEnabled: false }
+            && window.FindName("SecurityExpander") is System.Windows.Controls.Expander { IsExpanded: false }
+            && window.FindName("SaveDetailsExpander") is System.Windows.Controls.Expander { IsExpanded: false }
+            && window.FindName("SavedExpander") is System.Windows.Controls.Expander { IsExpanded: false }
+            && window.FindName("ServiceExpander") is System.Windows.Controls.Expander { IsExpanded: false }
+            && window.FindName("ActionFooter") is System.Windows.Controls.Border footer
+            && System.Windows.Controls.Grid.GetRow(footer) == 2
+            && window.FindName("ConnectionScroll") is System.Windows.Controls.ScrollViewer scroll
+            && System.Windows.Controls.Grid.GetRow(scroll) == 1
+            && window.FindName("PortInput") is System.Windows.Controls.TextBox { Text: "8729" };
     }
 
     // Fixed allowlist, synthetic fixtures only. Record progress durably enough for
