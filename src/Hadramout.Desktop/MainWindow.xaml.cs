@@ -163,12 +163,12 @@ public partial class MainWindow : Window
     }
 
     private async void SavedCheck_Click(object sender, RoutedEventArgs e) =>
-        await RunSavedReadAsync((session, id, token) => RouterConnectionProfiles.CheckSavedAsync(
-            session, session.Generation, id, token), FormatResult);
+        await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.CheckSavedAsync(
+            session, session.Generation, id, token, progress), FormatResult);
 
     private async void Inventory_Click(object sender, RoutedEventArgs e) =>
-        await RunSavedReadAsync((session, id, token) => RouterConnectionProfiles.DiscoverSavedAsync(
-            session, session.Generation, id, token), FormatInventory);
+        await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.DiscoverSavedAsync(
+            session, session.Generation, id, token, progress), FormatInventory);
 
     private async void Service_Click(object sender, RoutedEventArgs e)
     {
@@ -181,12 +181,13 @@ public partial class MainWindow : Window
             _ => null
         };
         if (backend is not BackendKind kind) return;
-        await RunSavedReadAsync((session, id, token) => RouterConnectionProfiles.ProbeSavedServiceAsync(
-            session, session.Generation, id, kind, token), FormatService);
+        await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.ProbeSavedServiceAsync(
+            session, session.Generation, id, kind, token, progress), FormatService);
     }
 
     private async Task RunSavedReadAsync<T>(
-        Func<ManagedDatabaseSession, Guid, CancellationToken, Task<T>> read, Func<T, string> format)
+        Func<ManagedDatabaseSession, Guid, CancellationToken, IProgress<RouterReadPhase>, Task<T>> read,
+        Func<T, string> format)
     {
         if (IsBusy || database is not ManagedDatabaseSession session) return;
         ResultText.Text = "لم يُنفذ فحص صالح بعد.";
@@ -203,7 +204,8 @@ public partial class MainWindow : Window
         ResultText.Text = "جارٍ فحص الراوتر المختار...";
         try
         {
-            var result = await Task.Run(() => read(session, profile.RouterId, cancellation.Token),
+            var progress = CreateReadProgress(cancellation);
+            var result = await Task.Run(() => read(session, profile.RouterId, cancellation.Token, progress),
                 cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             ResultText.Text = profile.DisplayName + Environment.NewLine + format(result);
@@ -217,6 +219,21 @@ public partial class MainWindow : Window
             if (closeRequested) Close();
         }
     }
+
+    // Progress<T> captures the WPF dispatcher. Ignore late callbacks after cancellation,
+    // completion, or the start of another operation so stale status cannot overwrite a result.
+    private IProgress<RouterReadPhase> CreateReadProgress(CancellationTokenSource operation) =>
+        new Progress<RouterReadPhase>(phase =>
+        {
+            if (!ReferenceEquals(activeCheck, operation) || operation.IsCancellationRequested) return;
+            ResultText.Text = phase switch
+            {
+                RouterReadPhase.Connecting => "جارٍ فتح اتصال آمن والتحقق من هوية الراوتر...",
+                RouterReadPhase.Reading => "جارٍ قراءة البيانات عبر الاتصال الموثق...",
+                RouterReadPhase.Reconnecting => "انقطعت القراءة. جارٍ إعادة الاتصال مرة واحدة والتحقق من الهوية مجدداً...",
+                _ => "جارٍ الفحص..."
+            };
+        });
 
     private static string FormatInventory(RouterOsInventory result)
     {
@@ -279,6 +296,7 @@ public partial class MainWindow : Window
         UnauthorizedAccessException => "تعذر الوصول إلى الملف أو البيانات المحلية.",
         SocketException => "تعذر الوصول إلى الراوتر عبر مسار الشبكة.",
         InvalidDataException => "رد الراوتر أو البيانات المحلية غير صالح. لم يتم اعتماد نتيجة.",
+        EndOfStreamException => "انقطع الاتصال قبل اكتمال القراءة. لم يتم اعتماد بيانات جزئية؛ يمكنك الفحص مجدداً.",
         IOException => "تعذر إكمال القراءة. لم يتم اعتماد نتيجة.",
         InvalidOperationException => "تعذر إكمال الفحص الآمن، أو يوجد فحص آخر.",
         _ => "حدث خطأ غير متوقع. لم يتم اعتماد نتيجة اتصال."
@@ -327,7 +345,7 @@ public partial class MainWindow : Window
             PasswordInput.Clear();
             byte[] ca = await Task.Run(() => ReadCaAsync(path, cancellation.Token), cancellation.Token);
             var result = await RouterConnectionCheck.CheckAsync(host, port, name, pin, ca,
-                username, password, cancellation.Token);
+                username, password, cancellation.Token, CreateReadProgress(cancellation));
             cancellation.Token.ThrowIfCancellationRequested();
             ResultText.Text = FormatResult(result);
         }
