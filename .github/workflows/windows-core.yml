@@ -55,6 +55,60 @@ jobs:
               throw "Missing or duplicated smoke launch invariant: $anchor"
             }
           }
+          $releaseSource = Get-Content -LiteralPath '.github/workflows/windows-release.yml' -Raw
+          $releaseSource = $releaseSource.Replace("`r`n", "`n")
+          $releaseFiles = @(
+            'HadramoutMikroTik-x86-Portable.zip',
+            'HadramoutMikroTik-x86-Setup.exe',
+            'HadramoutMikroTik-x64-Portable.zip',
+            'HadramoutMikroTik-x64-Setup.exe',
+            'SHA256SUMS.txt'
+          )
+          foreach ($file in $releaseFiles) {
+            $block = "        uses: actions/upload-artifact@v7`n        with:`n          path: artifacts/release/$file`n          archive: false`n          if-no-files-found: error"
+            if ([regex]::Matches($releaseSource, [regex]::Escape($block)).Count -ne 1) {
+              throw "Missing or duplicated single-file raw upload: $file"
+            }
+          }
+          if ([regex]::Matches($releaseSource, '(?m)^        uses: actions/upload-artifact@v7
+      - name: Restore
+        run: dotnet restore Hadramout.slnx
+      - name: Build
+        run: dotnet build Hadramout.slnx -c Release --no-restore
+      - name: Test
+        run: dotnet test Hadramout.slnx -c Release --no-build --logger trx
+      - name: Test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: warn
+).Count -ne 5 -or
+              [regex]::Matches($releaseSource, '(?m)^          archive: false
+      - name: Restore
+        run: dotnet restore Hadramout.slnx
+      - name: Build
+        run: dotnet build Hadramout.slnx -c Release --no-restore
+      - name: Test
+        run: dotnet test Hadramout.slnx -c Release --no-build --logger trx
+      - name: Test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: warn
+).Count -ne 5 -or
+              $releaseSource -match '(?m)^          path: artifacts/release/\*') {
+            throw 'Expected only five independent release-file uploads, without a combined archive.'
+          }
+          $packageStep = $releaseSource.IndexOf('      - name: Tests then package and verify installation', [StringComparison]::Ordinal)
+          $firstUpload = $releaseSource.IndexOf('      - name: Upload HadramoutMikroTik-x86-Portable.zip', [StringComparison]::Ordinal)
+          $verifyStep = $releaseSource.IndexOf('      - name: Verify independent release artifacts and raw SHA-256 digests', [StringComparison]::Ordinal)
+          if ($packageStep -lt 0 -or $firstUpload -le $packageStep -or $verifyStep -le $firstUpload) {
+            throw 'Release packaging must precede uploads and digest verification.'
+          }
           Write-Host 'Packaging script syntax and structure verified.'
       - name: Restore
         run: dotnet restore Hadramout.slnx

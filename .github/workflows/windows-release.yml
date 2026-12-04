@@ -55,16 +55,333 @@ jobs:
               throw "Missing or duplicated smoke launch invariant: $anchor"
             }
           }
+          $releaseSource = Get-Content -LiteralPath '.github/workflows/windows-release.yml' -Raw
+          $releaseSource = $releaseSource.Replace("`r`n", "`n")
+          $releaseFiles = @(
+            'HadramoutMikroTik-x86-Portable.zip',
+            'HadramoutMikroTik-x86-Setup.exe',
+            'HadramoutMikroTik-x64-Portable.zip',
+            'HadramoutMikroTik-x64-Setup.exe',
+            'SHA256SUMS.txt'
+          )
+          foreach ($file in $releaseFiles) {
+            $block = "        uses: actions/upload-artifact@v7`n        with:`n          path: artifacts/release/$file`n          archive: false`n          if-no-files-found: error"
+            if ([regex]::Matches($releaseSource, [regex]::Escape($block)).Count -ne 1) {
+              throw "Missing or duplicated single-file raw upload: $file"
+            }
+          }
+          if ([regex]::Matches($releaseSource, '(?m)^        uses: actions/upload-artifact@v7
+      - name: Tests then package and verify installation
+        shell: pwsh
+        run: ./packaging/verify-and-package.ps1
+      - name: Upload HadramoutMikroTik-x86-Portable.zip
+        id: x86_portable
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x86-Portable.zip
+          archive: false
+          if-no-files-found: error
+      - name: Upload HadramoutMikroTik-x86-Setup.exe
+        id: x86_setup
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x86-Setup.exe
+          archive: false
+          if-no-files-found: error
+      - name: Upload HadramoutMikroTik-x64-Portable.zip
+        id: x64_portable
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x64-Portable.zip
+          archive: false
+          if-no-files-found: error
+      - name: Upload HadramoutMikroTik-x64-Setup.exe
+        id: x64_setup
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x64-Setup.exe
+          archive: false
+          if-no-files-found: error
+      - name: Upload SHA256SUMS.txt
+        id: checksums
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/SHA256SUMS.txt
+          archive: false
+          if-no-files-found: error
+      - name: Verify independent release artifacts and raw SHA-256 digests
+        shell: pwsh
+        env:
+          X86_PORTABLE_ID: ${{ steps.x86_portable.outputs.artifact-id }}
+          X86_PORTABLE_DIGEST: ${{ steps.x86_portable.outputs.artifact-digest }}
+          X86_SETUP_ID: ${{ steps.x86_setup.outputs.artifact-id }}
+          X86_SETUP_DIGEST: ${{ steps.x86_setup.outputs.artifact-digest }}
+          X64_PORTABLE_ID: ${{ steps.x64_portable.outputs.artifact-id }}
+          X64_PORTABLE_DIGEST: ${{ steps.x64_portable.outputs.artifact-digest }}
+          X64_SETUP_ID: ${{ steps.x64_setup.outputs.artifact-id }}
+          X64_SETUP_DIGEST: ${{ steps.x64_setup.outputs.artifact-digest }}
+          CHECKSUMS_ID: ${{ steps.checksums.outputs.artifact-id }}
+          CHECKSUMS_DIGEST: ${{ steps.checksums.outputs.artifact-digest }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = [ordered]@{
+            'HadramoutMikroTik-x86-Portable.zip' = @($env:X86_PORTABLE_ID, $env:X86_PORTABLE_DIGEST)
+            'HadramoutMikroTik-x86-Setup.exe' = @($env:X86_SETUP_ID, $env:X86_SETUP_DIGEST)
+            'HadramoutMikroTik-x64-Portable.zip' = @($env:X64_PORTABLE_ID, $env:X64_PORTABLE_DIGEST)
+            'HadramoutMikroTik-x64-Setup.exe' = @($env:X64_SETUP_ID, $env:X64_SETUP_DIGEST)
+            'SHA256SUMS.txt' = @($env:CHECKSUMS_ID, $env:CHECKSUMS_DIGEST)
+          }
+          $ids = [System.Collections.Generic.HashSet[string]]::new()
+          $manifest = @(Get-Content -LiteralPath 'artifacts/release/SHA256SUMS.txt')
+          if ($manifest.Count -ne 4) { throw 'Expected four package digests in manifest.' }
+          foreach ($name in $files.Keys) {
+            $id, $digest = $files[$name]
+            if ($id -notmatch '^[1-9][0-9]*      - name: Test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: warn
+      - name: Smoke stage evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-evidence
+          path: artifacts/smoke-evidence/*.log
+          if-no-files-found: warn
+ -or -not $ids.Add($id)) {
+              throw "Missing or duplicate uploaded artifact identity: $name"
+            }
+            $hash = (Get-FileHash -LiteralPath (Join-Path 'artifacts/release' $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($digest -cne $hash) { throw "Uploaded artifact digest mismatch: $name" }
+            if ($name -ne 'SHA256SUMS.txt' -and @($manifest | Where-Object { $_ -ceq "$hash  $name" }).Count -ne 1) {
+              throw "Package manifest mismatch: $name"
+            }
+            Write-Host "Verified separate artifact: $name (id=$id, sha256=$hash)"
+          }
+          if ($ids.Count -ne 5) { throw 'Expected exactly five independent release artifacts.' }
+      - name: Test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: warn
+      - name: Smoke stage evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-evidence
+          path: artifacts/smoke-evidence/*.log
+          if-no-files-found: warn
+).Count -ne 5 -or
+              [regex]::Matches($releaseSource, '(?m)^          archive: false
+      - name: Tests then package and verify installation
+        shell: pwsh
+        run: ./packaging/verify-and-package.ps1
+      - name: Upload HadramoutMikroTik-x86-Portable.zip
+        id: x86_portable
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x86-Portable.zip
+          archive: false
+          if-no-files-found: error
+      - name: Upload HadramoutMikroTik-x86-Setup.exe
+        id: x86_setup
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x86-Setup.exe
+          archive: false
+          if-no-files-found: error
+      - name: Upload HadramoutMikroTik-x64-Portable.zip
+        id: x64_portable
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x64-Portable.zip
+          archive: false
+          if-no-files-found: error
+      - name: Upload HadramoutMikroTik-x64-Setup.exe
+        id: x64_setup
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x64-Setup.exe
+          archive: false
+          if-no-files-found: error
+      - name: Upload SHA256SUMS.txt
+        id: checksums
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/SHA256SUMS.txt
+          archive: false
+          if-no-files-found: error
+      - name: Verify independent release artifacts and raw SHA-256 digests
+        shell: pwsh
+        env:
+          X86_PORTABLE_ID: ${{ steps.x86_portable.outputs.artifact-id }}
+          X86_PORTABLE_DIGEST: ${{ steps.x86_portable.outputs.artifact-digest }}
+          X86_SETUP_ID: ${{ steps.x86_setup.outputs.artifact-id }}
+          X86_SETUP_DIGEST: ${{ steps.x86_setup.outputs.artifact-digest }}
+          X64_PORTABLE_ID: ${{ steps.x64_portable.outputs.artifact-id }}
+          X64_PORTABLE_DIGEST: ${{ steps.x64_portable.outputs.artifact-digest }}
+          X64_SETUP_ID: ${{ steps.x64_setup.outputs.artifact-id }}
+          X64_SETUP_DIGEST: ${{ steps.x64_setup.outputs.artifact-digest }}
+          CHECKSUMS_ID: ${{ steps.checksums.outputs.artifact-id }}
+          CHECKSUMS_DIGEST: ${{ steps.checksums.outputs.artifact-digest }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = [ordered]@{
+            'HadramoutMikroTik-x86-Portable.zip' = @($env:X86_PORTABLE_ID, $env:X86_PORTABLE_DIGEST)
+            'HadramoutMikroTik-x86-Setup.exe' = @($env:X86_SETUP_ID, $env:X86_SETUP_DIGEST)
+            'HadramoutMikroTik-x64-Portable.zip' = @($env:X64_PORTABLE_ID, $env:X64_PORTABLE_DIGEST)
+            'HadramoutMikroTik-x64-Setup.exe' = @($env:X64_SETUP_ID, $env:X64_SETUP_DIGEST)
+            'SHA256SUMS.txt' = @($env:CHECKSUMS_ID, $env:CHECKSUMS_DIGEST)
+          }
+          $ids = [System.Collections.Generic.HashSet[string]]::new()
+          $manifest = @(Get-Content -LiteralPath 'artifacts/release/SHA256SUMS.txt')
+          if ($manifest.Count -ne 4) { throw 'Expected four package digests in manifest.' }
+          foreach ($name in $files.Keys) {
+            $id, $digest = $files[$name]
+            if ($id -notmatch '^[1-9][0-9]*      - name: Test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: warn
+      - name: Smoke stage evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-evidence
+          path: artifacts/smoke-evidence/*.log
+          if-no-files-found: warn
+ -or -not $ids.Add($id)) {
+              throw "Missing or duplicate uploaded artifact identity: $name"
+            }
+            $hash = (Get-FileHash -LiteralPath (Join-Path 'artifacts/release' $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($digest -cne $hash) { throw "Uploaded artifact digest mismatch: $name" }
+            if ($name -ne 'SHA256SUMS.txt' -and @($manifest | Where-Object { $_ -ceq "$hash  $name" }).Count -ne 1) {
+              throw "Package manifest mismatch: $name"
+            }
+            Write-Host "Verified separate artifact: $name (id=$id, sha256=$hash)"
+          }
+          if ($ids.Count -ne 5) { throw 'Expected exactly five independent release artifacts.' }
+      - name: Test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: warn
+      - name: Smoke stage evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-evidence
+          path: artifacts/smoke-evidence/*.log
+          if-no-files-found: warn
+).Count -ne 5 -or
+              $releaseSource -match '(?m)^          path: artifacts/release/\*') {
+            throw 'Expected only five independent release-file uploads, without a combined archive.'
+          }
+          $packageStep = $releaseSource.IndexOf('      - name: Tests then package and verify installation', [StringComparison]::Ordinal)
+          $firstUpload = $releaseSource.IndexOf('      - name: Upload HadramoutMikroTik-x86-Portable.zip', [StringComparison]::Ordinal)
+          $verifyStep = $releaseSource.IndexOf('      - name: Verify independent release artifacts and raw SHA-256 digests', [StringComparison]::Ordinal)
+          if ($packageStep -lt 0 -or $firstUpload -le $packageStep -or $verifyStep -le $firstUpload) {
+            throw 'Release packaging must precede uploads and digest verification.'
+          }
           Write-Host 'Packaging script syntax and structure verified.'
       - name: Tests then package and verify installation
         shell: pwsh
         run: ./packaging/verify-and-package.ps1
-      - name: Release artifacts
+      - name: Upload HadramoutMikroTik-x86-Portable.zip
+        id: x86_portable
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x86-Portable.zip
+          archive: false
+          if-no-files-found: error
+      - name: Upload HadramoutMikroTik-x86-Setup.exe
+        id: x86_setup
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x86-Setup.exe
+          archive: false
+          if-no-files-found: error
+      - name: Upload HadramoutMikroTik-x64-Portable.zip
+        id: x64_portable
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x64-Portable.zip
+          archive: false
+          if-no-files-found: error
+      - name: Upload HadramoutMikroTik-x64-Setup.exe
+        id: x64_setup
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/HadramoutMikroTik-x64-Setup.exe
+          archive: false
+          if-no-files-found: error
+      - name: Upload SHA256SUMS.txt
+        id: checksums
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/release/SHA256SUMS.txt
+          archive: false
+          if-no-files-found: error
+      - name: Verify independent release artifacts and raw SHA-256 digests
+        shell: pwsh
+        env:
+          X86_PORTABLE_ID: ${{ steps.x86_portable.outputs.artifact-id }}
+          X86_PORTABLE_DIGEST: ${{ steps.x86_portable.outputs.artifact-digest }}
+          X86_SETUP_ID: ${{ steps.x86_setup.outputs.artifact-id }}
+          X86_SETUP_DIGEST: ${{ steps.x86_setup.outputs.artifact-digest }}
+          X64_PORTABLE_ID: ${{ steps.x64_portable.outputs.artifact-id }}
+          X64_PORTABLE_DIGEST: ${{ steps.x64_portable.outputs.artifact-digest }}
+          X64_SETUP_ID: ${{ steps.x64_setup.outputs.artifact-id }}
+          X64_SETUP_DIGEST: ${{ steps.x64_setup.outputs.artifact-digest }}
+          CHECKSUMS_ID: ${{ steps.checksums.outputs.artifact-id }}
+          CHECKSUMS_DIGEST: ${{ steps.checksums.outputs.artifact-digest }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = [ordered]@{
+            'HadramoutMikroTik-x86-Portable.zip' = @($env:X86_PORTABLE_ID, $env:X86_PORTABLE_DIGEST)
+            'HadramoutMikroTik-x86-Setup.exe' = @($env:X86_SETUP_ID, $env:X86_SETUP_DIGEST)
+            'HadramoutMikroTik-x64-Portable.zip' = @($env:X64_PORTABLE_ID, $env:X64_PORTABLE_DIGEST)
+            'HadramoutMikroTik-x64-Setup.exe' = @($env:X64_SETUP_ID, $env:X64_SETUP_DIGEST)
+            'SHA256SUMS.txt' = @($env:CHECKSUMS_ID, $env:CHECKSUMS_DIGEST)
+          }
+          $ids = [System.Collections.Generic.HashSet[string]]::new()
+          $manifest = @(Get-Content -LiteralPath 'artifacts/release/SHA256SUMS.txt')
+          if ($manifest.Count -ne 4) { throw 'Expected four package digests in manifest.' }
+          foreach ($name in $files.Keys) {
+            $id, $digest = $files[$name]
+            if ($id -notmatch '^[1-9][0-9]*      - name: Test evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: hadramout-windows-foundation
-          path: artifacts/release/*
-          if-no-files-found: error
+          name: release-test-results
+          path: '**/TestResults/*.trx'
+          if-no-files-found: warn
+      - name: Smoke stage evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke-evidence
+          path: artifacts/smoke-evidence/*.log
+          if-no-files-found: warn
+ -or -not $ids.Add($id)) {
+              throw "Missing or duplicate uploaded artifact identity: $name"
+            }
+            $hash = (Get-FileHash -LiteralPath (Join-Path 'artifacts/release' $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($digest -cne $hash) { throw "Uploaded artifact digest mismatch: $name" }
+            if ($name -ne 'SHA256SUMS.txt' -and @($manifest | Where-Object { $_ -ceq "$hash  $name" }).Count -ne 1) {
+              throw "Package manifest mismatch: $name"
+            }
+            Write-Host "Verified separate artifact: $name (id=$id, sha256=$hash)"
+          }
+          if ($ids.Count -ne 5) { throw 'Expected exactly five independent release artifacts.' }
       - name: Test evidence
         if: always()
         uses: actions/upload-artifact@v4
