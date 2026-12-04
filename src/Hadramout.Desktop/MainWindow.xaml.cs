@@ -202,10 +202,10 @@ public partial class MainWindow : Window
         SetBusy(true, cancellable: true);
         PasswordInput.Clear();
         ResultText.Text = "جارٍ فحص الراوتر المختار...";
+        var observation = new RouterReadObservation(CreateReadProgress(cancellation));
         try
         {
-            var progress = CreateReadProgress(cancellation);
-            var result = await Task.Run(() => read(session, profile.RouterId, cancellation.Token, progress),
+            var result = await Task.Run(() => read(session, profile.RouterId, cancellation.Token, observation),
                 cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             ResultText.Text = profile.DisplayName + Environment.NewLine + format(result);
@@ -213,11 +213,23 @@ public partial class MainWindow : Window
         catch (Exception ex) { ResultText.Text = DescribeCheckError(ex); }
         finally
         {
+            AppendReadMetrics(observation.Snapshot());
             SavedConsent.IsChecked = false;
             activeCheck = null;
             SetBusy(false);
             if (closeRequested) Close();
         }
+    }
+
+    private void AppendReadMetrics(RouterReadMetrics metrics)
+    {
+        ResultText.Text += Environment.NewLine + Environment.NewLine +
+            $"زمن الفحص حتى النتيجة: {metrics.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)} ms" +
+            Environment.NewLine +
+            $"مراحل القراءة بعد المصادقة: {metrics.AuthenticatedReadingPhases.ToString(CultureInfo.InvariantCulture)}" +
+            Environment.NewLine +
+            $"إشارات إعادة الاتصال: {metrics.ReconnectSignals.ToString(CultureInfo.InvariantCulture)}" +
+            Environment.NewLine + "هذه قياسات للفحص الحالي فقط؛ لا تثبت اتصالاً نشطاً أو اكتمال التأهيل الميداني.";
     }
 
     // Progress<T> captures the WPF dispatcher. Ignore late callbacks after cancellation,
@@ -338,6 +350,7 @@ public partial class MainWindow : Window
         activeCheck = cancellation;
         SetBusy(true, cancellable: true);
         ResultText.Text = "جارٍ التحقق من الاتصال الآمن...";
+        var observation = new RouterReadObservation(CreateReadProgress(cancellation));
         try
         {
             using (SecureString secret = PasswordInput.SecurePassword)
@@ -345,7 +358,7 @@ public partial class MainWindow : Window
             PasswordInput.Clear();
             byte[] ca = await Task.Run(() => ReadCaAsync(path, cancellation.Token), cancellation.Token);
             var result = await RouterConnectionCheck.CheckAsync(host, port, name, pin, ca,
-                username, password, cancellation.Token, CreateReadProgress(cancellation));
+                username, password, cancellation.Token, observation);
             cancellation.Token.ThrowIfCancellationRequested();
             ResultText.Text = FormatResult(result);
         }
@@ -356,6 +369,7 @@ public partial class MainWindow : Window
             CryptographicOperations.ZeroMemory(password);
             PasswordInput.Clear();
             LabConsent.IsChecked = false;
+            AppendReadMetrics(observation.Snapshot());
             activeCheck = null;
             SetBusy(false);
             if (closeRequested) Close();

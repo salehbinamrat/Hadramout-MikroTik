@@ -548,7 +548,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 "synthetic-user"u8, "synthetic-private-password"u8);
             var phases = new List<RouterReadPhase>();
             using var cancellation = new CancellationTokenSource();
-            var progress = new InlineReadProgress(phase =>
+            var progress = new RouterReadObservation(new InlineReadProgress(phase =>
             {
                 phases.Add(phase);
                 if (phase != RouterReadPhase.Reconnecting) return;
@@ -557,7 +557,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                     RouterOsReadRecovery.AcquireEndpoint("::ffff:127.0.0.1", server.Port, CancellationToken.None));
                 Assert.Equal(RouterOsReadBusyReason.EndpointBusy, busy.Reason);
                 if (scenario == "cancel") cancellation.Cancel();
-            });
+            }));
             Task serve = ServeAsync();
             async Task ServeAsync()
             {
@@ -624,6 +624,10 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 ? [RouterReadPhase.Connecting, RouterReadPhase.Reading, RouterReadPhase.Reconnecting]
                 : [RouterReadPhase.Connecting, RouterReadPhase.Reading, RouterReadPhase.Reconnecting, RouterReadPhase.Reading];
             Assert.Equal(expected, phases);
+            var metrics = progress.Snapshot();
+            Assert.Equal(1, metrics.ReconnectSignals);
+            Assert.Equal(scenario == "cancel" ? 1 : 2, metrics.AuthenticatedReadingPhases);
+            Assert.True(metrics.ElapsedMilliseconds >= 0);
             Assert.False(server.HasPendingConnection);
             // The next explicit read can acquire the same endpoint after completion or cancellation.
             using var next = RouterOsReadRecovery.AcquireEndpoint("127.0.0.1", server.Port, CancellationToken.None);
