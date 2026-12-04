@@ -46,6 +46,12 @@ function Invoke-Smoke([string] $Exe, [string] $Arch) {
                 $checkpoints = @('workspace-ready','source-open','source-seeded','source-closed','encrypted-created',
                     'precaution-prepared','candidate-open','candidate-checked','workspace-cleaned')
             }
+            if ($stage -eq 'restore-credential') {
+                $checkpoints = @('workspace-ready','source-open','source-seeded','source-closed',
+                    'credential-saved','encrypted-created','candidate-prepared','initial-status-checked',
+                    'synthetic-envelope-invalidated','unavailable-status-checked','credential-reentered',
+                    'final-status-checked','workspace-cleaned')
+            }
             if ($lines.Count -ne (2 + $checkpoints.Count) -or $lines[0] -ne "START $stage $Arch" -or
                 $lines[-1] -notmatch ('^PASS ' + [regex]::Escape($stage) + ' [0-9]+ms\z')) {
                 throw "Invalid smoke completion evidence: $label/$stage"

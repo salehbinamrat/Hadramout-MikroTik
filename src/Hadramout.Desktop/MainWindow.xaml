@@ -3,14 +3,35 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="حضرموت مايكروتيك — فحص الاتصال" Height="650" Width="760" MinHeight="360" MinWidth="520"
  FlowDirection="RightToLeft" WindowStartupLocation="CenterScreen" FontFamily="Arial" Background="#F1F5F9"
- Closing="Window_Closing">
+ Closing="Window_Closing" Loaded="Window_Loaded">
  <ScrollViewer VerticalScrollBarVisibility="Auto">
   <Border Margin="20" Padding="24" Background="White" CornerRadius="12">
    <StackPanel>
     <TextBlock Text="حضرموت مايكروتيك" FontSize="28" FontWeight="Bold" Foreground="#0F172A"/>
     <TextBlock Text="فحص اتصال RouterOS الآمن — بيئة اختبار معزولة" Margin="0,8,0,14" FontSize="17" Foreground="#0F766E" TextWrapping="Wrap"/>
     <TextBlock Text="يقرأ هذا الفحص إصدار الراوتر فقط عبر API-SSL. استخدم شهادة CA عامة بصيغة DER وبصمة SHA-256 تحققت منها بشكل مستقل. يمكن استخدام LAN أو VPN قائم، دون تهيئة VPN من البرنامج." TextWrapping="Wrap" Foreground="#475569"/>
+    <Border Margin="0,14,0,0" Padding="12" Background="#F1F5F9" CornerRadius="6">
+     <StackPanel x:Name="SavedPanel" IsEnabled="False">
+      <TextBlock Text="الراوترات المحفوظة محلياً" FontSize="17" FontWeight="Bold"/>
+      <ComboBox x:Name="SavedRouterInput" Margin="0,8,0,8" DisplayMemberPath="DisplayName"
+                SelectionChanged="SavedRouter_SelectionChanged" AutomationProperties.Name="الراوتر المحفوظ"/>
+      <TextBlock Text="وجود بيانات اعتماد محفوظة لا يعني صحة كلمة المرور أو إمكانية الوصول." TextWrapping="Wrap" Foreground="#475569"/>
+      <CheckBox x:Name="SavedConsent" Margin="0,8,0,8">
+       <TextBlock Text="أؤكد أن الراوتر المختار معزول ومصرح بفحصه للقراءة فقط." TextWrapping="Wrap"/>
+      </CheckBox>
+      <WrapPanel>
+       <Button x:Name="RefreshButton" Content="تحديث القائمة" Padding="12,6" Margin="0,0,8,0" Click="Refresh_Click"/>
+       <Button x:Name="SavedCheckButton" Content="فحص الراوتر المختار" Padding="12,6" IsEnabled="False" Click="SavedCheck_Click"/>
+      </WrapPanel>
+      <TextBlock x:Name="SavedListStatus" Margin="0,8,0,0" Text="لا توجد قائمة محملة." TextWrapping="Wrap"/>
+     </StackPanel>
+    </Border>
+    <TextBlock Text="إعداد راوتر جديد أو فحص مباشر" FontSize="17" FontWeight="Bold" Margin="0,16,0,0"/>
     <StackPanel x:Name="InputPanel" Margin="0,14,0,0">
+     <TextBlock Text="اسم الموقع (للحفظ فقط)"/>
+     <TextBox x:Name="SiteInput" MaxLength="128" Margin="0,3,0,9" AutomationProperties.Name="اسم الموقع"/>
+     <TextBlock Text="اسم الراوتر (للحفظ فقط)"/>
+     <TextBox x:Name="RouterNameInput" MaxLength="128" Margin="0,3,0,9" AutomationProperties.Name="اسم الراوتر"/>
      <TextBlock Text="عنوان الراوتر أو اسم المضيف"/>
      <TextBox x:Name="HostInput" MaxLength="253" FlowDirection="LeftToRight" Margin="0,3,0,9" AutomationProperties.Name="عنوان الراوتر"/>
      <TextBlock Text="منفذ API-SSL"/>
@@ -34,9 +55,10 @@
     </StackPanel>
     <WrapPanel Margin="0,10,0,0">
      <Button x:Name="CheckButton" Content="فحص الاتصال" Padding="20,8" Margin="0,0,8,0" Click="Check_Click"/>
+     <Button x:Name="SaveButton" Content="حفظ محلي مشفر" Padding="16,8" Margin="0,0,8,0" IsEnabled="False" Click="Save_Click"/>
      <Button x:Name="CancelButton" Content="إلغاء الفحص" Padding="16,8" IsEnabled="False" Click="Cancel_Click"/>
     </WrapPanel>
-    <TextBlock x:Name="ResultText" Text="لم يُنفذ أي فحص بعد. لن تُحفظ بيانات الاعتماد." Margin="0,16,0,0" TextWrapping="Wrap" Foreground="#0F172A" AutomationProperties.LiveSetting="Polite"/>
+    <TextBlock x:Name="ResultText" Text="لم يُنفذ أي فحص بعد. الحفظ اختياري ولا يحدث تلقائياً." Margin="0,16,0,0" TextWrapping="Wrap" Foreground="#0F172A" AutomationProperties.LiveSetting="Polite"/>
    </StackPanel>
   </Border>
  </ScrollViewer>

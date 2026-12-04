@@ -259,6 +259,106 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         finally { directory.Delete(recursive: true); }
     }
 
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void SavedRouterListIsBoundedMetadataOnlyAndPersistsAcrossReopen()
+    {
+        using var certificates = new Certificates();
+        using var other = new Certificates();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        int secondPort = port == 65535 ? 65534 : port + 1;
+        var directory = Directory.CreateTempSubdirectory("hadramout-profile-list-");
+        try
+        {
+            Guid first, second;
+            using (var session = ManagedDatabase.OpenSession(directory.FullName))
+            {
+                Assert.Empty(RouterConnectionProfiles.List(session, session.Generation));
+                first = RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "z-router",
+                    "127.0.0.1", port, "router.test",
+                    Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData)), certificates.Root.RawData,
+                    "synthetic-user"u8, "synthetic-private-password"u8);
+                second = RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "a-router",
+                    "127.0.0.1", secondPort, "router.test",
+                    Convert.ToHexString(SHA256.HashData(other.Leaf.RawData)), other.Root.RawData,
+                    "another-user"u8, "another-password"u8);
+                using var c = DatabaseStore.OpenExisting(session.DatabasePath);
+                using var cmd = c.CreateCommand();
+                cmd.CommandText = """
+                    INSERT INTO routers(Id,SiteId,Name)
+                    SELECT $id,Id,'unenrolled' FROM sites WHERE Name='lab';
+                    """;
+                cmd.Parameters.AddWithValue("$id", Guid.NewGuid());
+                cmd.ExecuteNonQuery();
+                Assert.True(new RouterCredentialStore(session.DatabasePath).Remove(second));
+            }
+            using var reopened = ManagedDatabase.OpenSession(directory.FullName);
+            var rows = RouterConnectionProfiles.List(reopened, reopened.Generation);
+            Assert.Collection(rows,
+                row =>
+                {
+                    Assert.Equal(second, row.RouterId);
+                    Assert.Equal("a-router", row.RouterName);
+                    Assert.False(row.HasStoredCredentials);
+                    Assert.Equal(secondPort, row.Port);
+                },
+                row =>
+                {
+                    Assert.Equal(first, row.RouterId);
+                    Assert.Equal("lab", row.SiteName);
+                    Assert.Equal("127.0.0.1", row.Host);
+                    Assert.True(row.HasStoredCredentials);
+                    Assert.DoesNotContain("synthetic-private-password", row.ToString(), StringComparison.Ordinal);
+                    Assert.DoesNotContain("synthetic-user", row.DisplayName, StringComparison.Ordinal);
+                });
+            Assert.False(listener.Pending());
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void SavedRouterListRejectsInvalidGenerationAndDisposedSession()
+    {
+        var directory = Directory.CreateTempSubdirectory("hadramout-profile-list-generation-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            Assert.Throws<InvalidOperationException>(() => RouterConnectionProfiles.List(session, Guid.Empty));
+            Assert.Empty(RouterConnectionProfiles.List(session, session.Generation));
+            session.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => RouterConnectionProfiles.List(session, session.Generation));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public async Task SavedRouterCheckMissingCredentialRefusesBeforeNetwork()
+    {
+        using var certificates = new Certificates();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var directory = Directory.CreateTempSubdirectory("hadramout-profile-list-missing-");
+        try
+        {
+            using var session = ManagedDatabase.OpenSession(directory.FullName);
+            Guid router = RouterConnectionProfiles.SaveNew(session, session.Generation, "lab", "router",
+                "127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, "router.test",
+                Convert.ToHexString(SHA256.HashData(certificates.Leaf.RawData)), certificates.Root.RawData,
+                "synthetic-user"u8, "synthetic-private-password"u8);
+            Assert.True(new RouterCredentialStore(session.DatabasePath).Remove(router));
+            Assert.False(Assert.Single(RouterConnectionProfiles.List(session, session.Generation)).HasStoredCredentials);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                RouterConnectionProfiles.CheckSavedAsync(session, session.Generation, router));
+            Assert.False(listener.Pending());
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task TrustedPrivateCaAuthenticatesAndExchangesFramedData()
     {
