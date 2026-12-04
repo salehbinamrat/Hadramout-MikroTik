@@ -47,6 +47,14 @@ jobs:
           if ([regex]::Matches($source, [regex]::Escape($archLoop)).Count -ne 2) {
             throw 'Expected exactly two architecture loops.'
           }
+          if ([regex]::Matches($source, [regex]::Escape("'--disable-build-servers'")).Count -ne 3) {
+            throw 'Expected build-server isolation for test, build and publish.'
+          }
+          foreach ($anchor in @('$start.UseShellExecute = $false', '$start.ArgumentList.Add($argument)', '$p.WaitForExit(30000)')) {
+            if ([regex]::Matches($source, [regex]::Escape($anchor)).Count -ne 1) {
+              throw "Missing or duplicated smoke launch invariant: $anchor"
+            }
+          }
           Write-Host 'Packaging script syntax and structure verified.'
       - name: Restore
         run: dotnet restore Hadramout.slnx
