@@ -26,6 +26,7 @@
    <StackPanel>
     <TextBlock Text="حضرموت مايكروتيك" FontSize="25" FontWeight="Bold" Foreground="White"/>
     <TextBlock Text="اتصال الراوتر • RouterOS v6 / v7" FontSize="13" Foreground="#CDE3F2" Margin="0,4,0,0"/>
+    <TextBlock x:Name="BuildIdentityText" FontSize="11" Foreground="#CDE3F2" Margin="0,5,0,0" FlowDirection="LeftToRight" TextWrapping="Wrap" AutomationProperties.Name="هوية بناء البرنامج وبيئة التشغيل"/>
    </StackPanel>
   </Border>
   <ScrollViewer x:Name="ConnectionScroll" Grid.Row="1" Background="White" VerticalScrollBarVisibility="Auto">
