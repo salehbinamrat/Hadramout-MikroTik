@@ -66,7 +66,19 @@ internal static class Program
             && identity.Text.Contains($" | {RuntimeInformation.ProcessArchitecture} | Windows ", StringComparison.Ordinal)
             && identity.Text.Contains(RuntimeInformation.FrameworkDescription, StringComparison.Ordinal)
             && identity.Text.Contains(" | Commit ", StringComparison.Ordinal)
+            && MatchesExpectedBuildRevision(identity.Text)
             && VerifyConnectionFormTransitions(window);
+    }
+
+    // Packaging supplies the exact checked-out Git revision to every smoke process.
+    // Standalone legacy smoke callers may omit it, but a supplied invalid or mismatched
+    // value cannot be accepted, including an "unavailable" embedded revision.
+    private static bool MatchesExpectedBuildRevision(string identity)
+    {
+        string? expected = Environment.GetEnvironmentVariable("HADRAMOUT_SMOKE_SOURCE_REVISION");
+        if (expected is null) return true;
+        return (expected.Length is 40 or 64) && expected.All(Uri.IsHexDigit)
+            && identity.Contains($" | Commit {expected} | ", StringComparison.OrdinalIgnoreCase);
     }
 
     // Exercise the real WPF handlers without showing the window, connecting to a
