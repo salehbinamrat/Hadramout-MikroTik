@@ -2,6 +2,13 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $project = 'src/Hadramout.Desktop/Hadramout.Desktop.csproj'
+# Bind each packaged shell check to the source actually checked out (which can
+# be a PR test merge commit), not a guessed PR head or inherited environment.
+$sourceRevision = (git rev-parse --verify HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $sourceRevision -notmatch '^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})\z') {
+    throw 'Unable to determine checked-out Git source revision.'
+}
+Write-Host "Packaging source revision: $sourceRevision"
 $root = Join-Path (Get-Location) 'artifacts'
 if (Test-Path $root) { throw 'Artifact directory must be clean.' }
 New-Item -ItemType Directory -Path $root | Out-Null
@@ -29,6 +36,7 @@ function Invoke-Smoke([string] $Exe, [string] $Arch) {
             $start = [System.Diagnostics.ProcessStartInfo]::new()
             $start.FileName = $Exe
             $start.UseShellExecute = $false
+            $start.Environment['HADRAMOUT_SMOKE_SOURCE_REVISION'] = $sourceRevision
             foreach ($argument in @('--smoke-stage', $Arch, $stage, $trace)) {
                 $start.ArgumentList.Add($argument)
             }
@@ -92,7 +100,7 @@ function Invoke-Smoke([string] $Exe, [string] $Arch) {
 Invoke-Checked 'dotnet' @('test','Hadramout.slnx','-c','Release','--logger','trx','--disable-build-servers')
 foreach ($arch in @('x86','x64')) {
     $probe = Join-Path $root "probe-$arch"
-    Invoke-Checked 'dotnet' @('build',$project,'-c','Release','-r',"win-$arch",'--self-contained','true','--disable-build-servers','-o',$probe)
+    Invoke-Checked 'dotnet' @('build',$project,'-c','Release','-r',"win-$arch",'--self-contained','true','--disable-build-servers',"-p:SourceRevisionId=$sourceRevision",'-p:IncludeSourceRevisionInInformationalVersion=true','-o',$probe)
     Invoke-Smoke (Join-Path $probe 'HadramoutMikroTik.exe') $arch
 }
 $release = Join-Path $root 'release'
@@ -101,7 +109,7 @@ $iscc = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Inno Setup 
 if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 compiler not found.' }
 foreach ($arch in @('x86','x64')) {
     $payload = Join-Path $root "publish-$arch"
-    Invoke-Checked 'dotnet' @('publish',$project,'-c','Release','-r',"win-$arch",'--self-contained','true','--disable-build-servers','-p:PublishTrimmed=false','-p:PublishReadyToRun=false','-o',$payload)
+    Invoke-Checked 'dotnet' @('publish',$project,'-c','Release','-r',"win-$arch",'--self-contained','true','--disable-build-servers',"-p:SourceRevisionId=$sourceRevision",'-p:IncludeSourceRevisionInInformationalVersion=true','-p:PublishTrimmed=false','-p:PublishReadyToRun=false','-o',$payload)
     Invoke-Smoke (Join-Path $payload 'HadramoutMikroTik.exe') $arch
     $zip = Join-Path $release "HadramoutMikroTik-$arch-Portable.zip"
     Compress-Archive -Path (Join-Path $payload '*') -DestinationPath $zip
