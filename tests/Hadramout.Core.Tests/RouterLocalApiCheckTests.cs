@@ -88,6 +88,102 @@ public sealed class RouterLocalApiCheckTests
         Assert.False(listener.Pending());
     }
 
+    [Fact]
+    public async Task CancelledBeforeConnectNeverOpensSocket()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RouterLocalApiCheck.CheckAsync(
+            "127.0.0.1", port, "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), cancelled.Token));
+        Assert.False(listener.Pending());
+    }
+
+    [Fact]
+    public async Task IncompleteVersionNeverReturnsPartialResultOrRetries()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Task peer = Serve();
+        async Task Serve()
+        {
+            using var client = await listener.AcceptTcpClientAsync(deadline.Token);
+            using var stream = client.GetStream();
+            await VerifyVersionRequest(stream, deadline.Token);
+            await RouterOsWireCodec.WriteSentenceAsync(stream,
+                ["!re"u8.ToArray(), "=version=6.49.23"u8.ToArray()], deadline.Token);
+            // Close before !done: a row alone is not a completed observation.
+        }
+        try
+        {
+            var error = await Record.ExceptionAsync(() => RouterLocalApiCheck.CheckAsync("127.0.0.1", port,
+                "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), deadline.Token));
+            Assert.True(error is EndOfStreamException or InvalidDataException, error?.GetType().Name);
+        }
+        finally { await peer; }
+        Assert.False(listener.Pending());
+    }
+
+    [Fact]
+    public async Task CancelDuringVersionReadReleasesEndpointForExplicitNewCheck()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        Task peer = Serve();
+        async Task Serve()
+        {
+            using var client = await listener.AcceptTcpClientAsync(deadline.Token);
+            using var stream = client.GetStream();
+            await VerifyVersionRequest(stream, deadline.Token);
+            // Cancel once the full version request has arrived, without sending a reply.
+            cancelled.Cancel();
+            Assert.Equal(0, await stream.ReadAsync(new byte[1], deadline.Token));
+        }
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RouterLocalApiCheck.CheckAsync(
+                "127.0.0.1", port, "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), cancelled.Token));
+        }
+        finally { await peer; }
+        Assert.False(deadline.IsCancellationRequested);
+        Assert.False(listener.Pending());
+
+        Task nextPeer = ServeNext();
+        async Task ServeNext()
+        {
+            using var client = await listener.AcceptTcpClientAsync(deadline.Token);
+            using var stream = client.GetStream();
+            await VerifyVersionRequest(stream, deadline.Token);
+            await RouterOsWireCodec.WriteSentenceAsync(stream,
+                ["!re"u8.ToArray(), "=version=7.21.1"u8.ToArray()], deadline.Token);
+            await RouterOsWireCodec.WriteSentenceAsync(stream, ["!done"u8.ToArray()], deadline.Token);
+            Assert.Equal(0, await stream.ReadAsync(new byte[1], deadline.Token));
+        }
+        try
+        {
+            var result = await RouterLocalApiCheck.CheckAsync("127.0.0.1", port,
+                "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), deadline.Token);
+            Assert.Equal("7.21.1", result.Version);
+        }
+        finally { await nextPeer; }
+        Assert.False(listener.Pending());
+    }
+
+    private static async Task VerifyVersionRequest(Stream stream, CancellationToken token)
+    {
+        await VerifyLogin(stream, token);
+        await RouterOsWireCodec.WriteSentenceAsync(stream, ["!done"u8.ToArray()], token);
+        Assert.Equal(new[] { "/system/resource/print", "=.proplist=version" },
+            (await RouterOsWireCodec.ReadSentenceAsync(stream, token)).Select(x => Encoding.ASCII.GetString(x)));
+    }
+
     private static async Task VerifyLogin(Stream stream, CancellationToken token) =>
         Assert.Equal(new[] { "/login", "=name=synthetic-user", "=password=synthetic-password" },
             (await RouterOsWireCodec.ReadSentenceAsync(stream, token)).Select(x => Encoding.ASCII.GetString(x)));
