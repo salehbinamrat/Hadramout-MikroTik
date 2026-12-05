@@ -176,6 +176,61 @@ public sealed class RouterLocalApiCheckTests
         Assert.False(listener.Pending());
     }
 
+    [Fact]
+    public async Task ActiveOrdinaryReadRejectsConcurrentOrdinaryAndTlsReadsOnSameEndpoint()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var requestReceived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowReply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task peer = Serve();
+        async Task Serve()
+        {
+            using var client = await listener.AcceptTcpClientAsync(deadline.Token);
+            using var stream = client.GetStream();
+            await VerifyVersionRequest(stream, deadline.Token);
+            requestReceived.SetResult(true);
+            await allowReply.Task.WaitAsync(deadline.Token);
+            await RouterOsWireCodec.WriteSentenceAsync(stream,
+                ["!re"u8.ToArray(), "=version=6.49.23"u8.ToArray()], deadline.Token);
+            await RouterOsWireCodec.WriteSentenceAsync(stream, ["!done"u8.ToArray()], deadline.Token);
+            Assert.Equal(0, await stream.ReadAsync(new byte[1], deadline.Token));
+        }
+
+        Task<RouterConnectionResult> first = RouterLocalApiCheck.CheckAsync("127.0.0.1", port,
+            "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), deadline.Token);
+        try
+        {
+            await requestReceived.Task.WaitAsync(deadline.Token);
+            var ordinary = await Assert.ThrowsAsync<RouterOsReadBusyException>(() =>
+                RouterLocalApiCheck.CheckAsync("127.0.0.1", port,
+                    "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), deadline.Token));
+            Assert.Equal(RouterOsReadBusyReason.EndpointBusy, ordinary.Reason);
+            Assert.Equal(RouterLocalApiFailure.BusyOrInvalidState, RouterLocalApiCheck.ClassifyFailure(ordinary));
+
+            var tls = await Assert.ThrowsAsync<RouterOsReadBusyException>(() =>
+                RouterOsReadRecovery.ReadVersionAsync("127.0.0.1", "localhost",
+                    "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), port,
+                    cancellationToken: deadline.Token));
+            Assert.Equal(RouterOsReadBusyReason.EndpointBusy, tls.Reason);
+            Assert.False(listener.Pending());
+            Assert.False(first.IsCompleted);
+        }
+        finally
+        {
+            allowReply.TrySetResult(true);
+            await Task.WhenAll(first, peer);
+        }
+
+        Assert.Equal("6.49.23", (await first).Version);
+        Assert.False(listener.Pending());
+        // A new lease can be acquired after the completed operation, without
+        // queueing or a second socket being opened by either rejected caller.
+        using var released = RouterOsReadRecovery.AcquireEndpoint("127.0.0.1", port, deadline.Token);
+    }
+
     [Theory]
     [InlineData(SocketError.ConnectionRefused, RouterLocalApiFailure.ConnectionRefused)]
     [InlineData(SocketError.NetworkUnreachable, RouterLocalApiFailure.Unreachable)]
