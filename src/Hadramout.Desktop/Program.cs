@@ -61,6 +61,11 @@ internal static class Program
             && window.FindName("UseTlsInput") is System.Windows.Controls.CheckBox { IsChecked: false }
             && window.FindName("SecurityExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Collapsed }
             && window.FindName("SaveDetailsExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Collapsed }
+            && window.FindName("BuildIdentityText") is System.Windows.Controls.TextBlock identity
+            && identity.Text == MainWindow.DescribeBuildIdentity()
+            && identity.Text.Contains($" | {RuntimeInformation.ProcessArchitecture} | Windows ", StringComparison.Ordinal)
+            && identity.Text.Contains(RuntimeInformation.FrameworkDescription, StringComparison.Ordinal)
+            && identity.Text.Contains(" | Commit ", StringComparison.Ordinal)
             && VerifyConnectionFormTransitions(window);
     }
 
