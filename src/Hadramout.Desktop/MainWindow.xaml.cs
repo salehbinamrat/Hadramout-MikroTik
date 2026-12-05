@@ -131,7 +131,7 @@ public partial class MainWindow : Window
         }
         if (tls && port == 8728)
         {
-            ResultText.Text = "المنفذ 8728 هو API العادي غير المشفر افتراضياً. هذه النسخة تتطلب API-SSL؛ تحقق من المنفذ والشهادة (8729 افتراضياً).";
+            ResultText.Text = "اختر منفذ API-SSL الصحيح (8729 افتراضياً) أو ألغ تحديد API-SSL لاستخدام API العادي (8728 افتراضياً).";
             return false;
         }
         if (tls && (PinInput.Text.Length != 64 || string.IsNullOrWhiteSpace(CaPathInput.Text)))
@@ -369,6 +369,21 @@ public partial class MainWindow : Window
         _ => "حدث خطأ غير متوقع. لم يتم اعتماد نتيجة اتصال."
     };
 
+    private static string DescribeOrdinaryApiError(Exception error) =>
+        RouterLocalApiCheck.ClassifyFailure(error) switch
+        {
+            RouterLocalApiFailure.Cancelled => "أُلغي الفحص. لم يتم اعتماد نتيجة اتصال.",
+            RouterLocalApiFailure.Timeout => "انتهت مهلة فحص API. تحقق من المسار والمنفذ واستجابة الراوتر.",
+            RouterLocalApiFailure.InvalidInput => "أدخل عنوان IPv4 خاصاً صحيحاً ومنفذاً صالحاً وبيانات الدخول.",
+            RouterLocalApiFailure.AuthenticationRejected => "رفض الراوتر تسجيل الدخول عبر API. تحقق من بيانات الدخول وصلاحية الحساب.",
+            RouterLocalApiFailure.ConnectionRefused => "رُفض الاتصال بالمنفذ. تحقق من تشغيل خدمة API والمنفذ المخصص لها وقواعد السماح.",
+            RouterLocalApiFailure.Unreachable => "تعذر الوصول إلى الراوتر. تحقق من الشبكة المحلية أو اتصال VPN ومسار العنوان.",
+            RouterLocalApiFailure.Interrupted => "انقطع الاتصال قبل اكتمال القراءة. لم يتم اعتماد بيانات جزئية؛ يمكنك الفحص مجدداً.",
+            RouterLocalApiFailure.InvalidReply => "رد الراوتر غير صالح أو رُفض أمر القراءة. تحقق من إصدار RouterOS وصلاحية القراءة.",
+            RouterLocalApiFailure.BusyOrInvalidState => "تعذر بدء الفحص أو يوجد فحص آخر. حاول بعد انتهاء العملية الحالية.",
+            _ => "تعذر إكمال فحص API العادي. لم يتم اعتماد نتيجة اتصال."
+        };
+
     private void ChooseCa_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog
@@ -425,11 +440,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ResultText.Text = !tls && ex is ArgumentException
-                ? "أدخل عنوان IPv4 خاصاً صحيحاً ومنفذاً صالحاً وبيانات الدخول. لا يُسمح بالعناوين العامة في API العادي."
-                : !tls && ex is AuthenticationException
-                    ? "رفض الراوتر بيانات تسجيل الدخول عبر API."
-                    : DescribeCheckError(ex);
+            ResultText.Text = tls ? DescribeCheckError(ex) : DescribeOrdinaryApiError(ex);
         }
         finally
         {
