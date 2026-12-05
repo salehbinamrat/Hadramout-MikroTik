@@ -142,8 +142,7 @@ public sealed class RouterLocalApiCheckTests
             using var client = await listener.AcceptTcpClientAsync(deadline.Token);
             using var stream = client.GetStream();
             await VerifyVersionRequest(stream, deadline.Token);
-            await RouterOsWireCodec.WriteSentenceAsync(stream,
-                ["!re"u8.ToArray(), "=version=6.49.23"u8.ToArray()], deadline.Token);
+            // Cancel once the full version request has arrived, without sending a reply.
             cancelled.Cancel();
             Assert.Equal(0, await stream.ReadAsync(new byte[1], deadline.Token));
         }
