@@ -1,12 +1,40 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Authentication;
 
 namespace Hadramout.Infrastructure;
+
+// Safe diagnostic categories; never return raw exception messages or endpoint data.
+public enum RouterLocalApiFailure
+{
+    Cancelled, Timeout, InvalidInput, AuthenticationRejected, ConnectionRefused,
+    Unreachable, Interrupted, InvalidReply, BusyOrInvalidState, Other
+}
 
 // Explicit ordinary API, private IPv4 only, read-only version check.
 // No TLS downgrade, DNS, saved target, or mutation authorization.
 public static class RouterLocalApiCheck
 {
+    public static RouterLocalApiFailure ClassifyFailure(Exception error) => error switch
+    {
+        OperationCanceledException => RouterLocalApiFailure.Cancelled,
+        TimeoutException => RouterLocalApiFailure.Timeout,
+        ArgumentException => RouterLocalApiFailure.InvalidInput,
+        AuthenticationException => RouterLocalApiFailure.AuthenticationRejected,
+        SocketException { SocketErrorCode: SocketError.ConnectionRefused } => RouterLocalApiFailure.ConnectionRefused,
+        SocketException { SocketErrorCode: SocketError.NetworkUnreachable or SocketError.HostUnreachable or
+            SocketError.NetworkDown or SocketError.HostDown } => RouterLocalApiFailure.Unreachable,
+        SocketException { SocketErrorCode: SocketError.TimedOut } => RouterLocalApiFailure.Timeout,
+        SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted or
+            SocketError.NetworkReset or SocketError.Shutdown } => RouterLocalApiFailure.Interrupted,
+        EndOfStreamException => RouterLocalApiFailure.Interrupted,
+        InvalidDataException => RouterLocalApiFailure.InvalidReply,
+        IOException { InnerException: SocketException socket } => ClassifyFailure(socket),
+        IOException => RouterLocalApiFailure.Interrupted,
+        InvalidOperationException => RouterLocalApiFailure.BusyOrInvalidState,
+        _ => RouterLocalApiFailure.Other
+    };
+
     internal static IPAddress ValidateEndpoint(string host, int port)
     {
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
