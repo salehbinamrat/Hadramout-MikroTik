@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Authentication;
@@ -26,6 +27,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        BuildIdentityText.Text = DescribeBuildIdentity();
         // Attach only after all named controls have been initialized.
         HostInput.TextChanged += ConnectionIdentityChanged;
         PortInput.TextChanged += ConnectionIdentityChanged;
@@ -33,6 +35,26 @@ public partial class MainWindow : Window
         CertificateNameInput.TextChanged += ConnectionIdentityChanged;
         PinInput.TextChanged += ConnectionIdentityChanged;
         CaPathInput.TextChanged += ConnectionIdentityChanged;
+    }
+
+    internal static string DescribeBuildIdentity()
+    {
+        var assembly = typeof(MainWindow).Assembly;
+        string version = assembly.GetName().Version?.ToString() ?? "unknown";
+        string? informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        string revision = "unavailable";
+        if (informational is not null)
+        {
+            int separator = informational.IndexOf('+');
+            if (separator >= 0)
+            {
+                string candidate = informational[(separator + 1)..];
+                if ((candidate.Length is 40 or 64) && candidate.All(Uri.IsHexDigit))
+                    revision = candidate;
+            }
+        }
+        return $"Build {version} | Commit {revision} | {RuntimeInformation.ProcessArchitecture}" +
+            $" | Windows {Environment.OSVersion.Version} | {RuntimeInformation.FrameworkDescription}";
     }
 
     // A confirmation belongs to the entered endpoint and login identity, not to
