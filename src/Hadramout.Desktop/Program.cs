@@ -60,7 +60,72 @@ internal static class Program
             && window.FindName("PortInput") is System.Windows.Controls.TextBox { Text: "8728" }
             && window.FindName("UseTlsInput") is System.Windows.Controls.CheckBox { IsChecked: false }
             && window.FindName("SecurityExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Collapsed }
-            && window.FindName("SaveDetailsExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Collapsed };
+            && window.FindName("SaveDetailsExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Collapsed }
+            && VerifyConnectionFormTransitions(window);
+    }
+
+    // Exercise the real WPF handlers without showing the window, connecting to a
+    // router, or touching the normal database. The existing shell smoke is mandatory.
+    private static bool VerifyConnectionFormTransitions(MainWindow window)
+    {
+        if (window.FindName("HostInput") is not System.Windows.Controls.TextBox host ||
+            window.FindName("PortInput") is not System.Windows.Controls.TextBox port ||
+            window.FindName("UsernameInput") is not System.Windows.Controls.TextBox user ||
+            window.FindName("CertificateNameInput") is not System.Windows.Controls.TextBox name ||
+            window.FindName("PinInput") is not System.Windows.Controls.TextBox pin ||
+            window.FindName("CaPathInput") is not System.Windows.Controls.TextBox ca ||
+            window.FindName("PasswordInput") is not System.Windows.Controls.PasswordBox password ||
+            window.FindName("UseTlsInput") is not System.Windows.Controls.CheckBox tls ||
+            window.FindName("LabConsent") is not System.Windows.Controls.CheckBox consent ||
+            window.FindName("SecurityExpander") is not System.Windows.Controls.Expander security ||
+            window.FindName("SaveDetailsExpander") is not System.Windows.Controls.Expander saveDetails ||
+            window.FindName("SaveButton") is not System.Windows.Controls.Button save ||
+            window.FindName("ResultText") is not System.Windows.Controls.TextBlock result)
+            return false;
+
+        bool EditInvalidates(System.Windows.Controls.TextBox field, string value)
+        {
+            consent.IsChecked = true;
+            result.Text = "synthetic previous result";
+            field.Text = value;
+            return consent.IsChecked == false && result.Text != "synthetic previous result";
+        }
+        void SwitchMode(bool enabled)
+        {
+            tls.IsChecked = enabled;
+            tls.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        }
+
+        if (!EditInvalidates(host, "127.0.0.1") ||
+            !EditInvalidates(port, "8878") ||
+            !EditInvalidates(user, "synthetic-user"))
+            return false;
+        port.Text = "8728";
+        consent.IsChecked = true;
+        password.Password = "synthetic";
+        SwitchMode(true);
+        if (port.Text != "8729" || consent.IsChecked != false || password.Password.Length != 0 ||
+            security.Visibility != Visibility.Visible || saveDetails.Visibility != Visibility.Visible ||
+            save.Visibility != Visibility.Visible || save.IsEnabled || security.IsExpanded || saveDetails.IsExpanded)
+            return false;
+
+        if (!EditInvalidates(name, "synthetic-name") ||
+            !EditInvalidates(pin, new string('A', 64)) ||
+            !EditInvalidates(ca, "synthetic-ca.der"))
+            return false;
+        consent.IsChecked = true;
+        password.Password = "synthetic";
+        SwitchMode(false);
+        if (port.Text != "8728" || consent.IsChecked != false || password.Password.Length != 0 ||
+            security.Visibility != Visibility.Collapsed || saveDetails.Visibility != Visibility.Collapsed ||
+            save.Visibility != Visibility.Collapsed || save.IsEnabled)
+            return false;
+
+        // A non-default explicitly entered port must survive mode selection.
+        port.Text = "8878";
+        SwitchMode(true);
+        SwitchMode(false);
+        return port.Text == "8878" && consent.IsChecked == false;
     }
 
     // Fixed allowlist, synthetic fixtures only. Record progress durably enough for
