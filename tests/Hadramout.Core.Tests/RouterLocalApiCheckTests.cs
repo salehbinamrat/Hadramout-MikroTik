@@ -176,6 +176,35 @@ public sealed class RouterLocalApiCheckTests
         Assert.False(listener.Pending());
     }
 
+    [Theory]
+    [InlineData(SocketError.ConnectionRefused, RouterLocalApiFailure.ConnectionRefused)]
+    [InlineData(SocketError.NetworkUnreachable, RouterLocalApiFailure.Unreachable)]
+    [InlineData(SocketError.HostUnreachable, RouterLocalApiFailure.Unreachable)]
+    [InlineData(SocketError.TimedOut, RouterLocalApiFailure.Timeout)]
+    [InlineData(SocketError.ConnectionReset, RouterLocalApiFailure.Interrupted)]
+    [InlineData(SocketError.ConnectionAborted, RouterLocalApiFailure.Interrupted)]
+    [InlineData(SocketError.AccessDenied, RouterLocalApiFailure.Other)]
+    public void ClassifiesSocketFailuresIncludingWrappedErrors(SocketError code, RouterLocalApiFailure expected)
+    {
+        var error = new SocketException((int)code);
+        Assert.Equal(expected, RouterLocalApiCheck.ClassifyFailure(error));
+        Assert.Equal(expected, RouterLocalApiCheck.ClassifyFailure(new IOException("synthetic", error)));
+    }
+
+    [Fact]
+    public void ClassifiesNonSocketFailuresWithoutUsingMessage()
+    {
+        Assert.Equal(RouterLocalApiFailure.Cancelled, RouterLocalApiCheck.ClassifyFailure(new OperationCanceledException()));
+        Assert.Equal(RouterLocalApiFailure.Timeout, RouterLocalApiCheck.ClassifyFailure(new TimeoutException()));
+        Assert.Equal(RouterLocalApiFailure.InvalidInput, RouterLocalApiCheck.ClassifyFailure(new ArgumentException()));
+        Assert.Equal(RouterLocalApiFailure.AuthenticationRejected, RouterLocalApiCheck.ClassifyFailure(new AuthenticationException()));
+        Assert.Equal(RouterLocalApiFailure.Interrupted, RouterLocalApiCheck.ClassifyFailure(new EndOfStreamException()));
+        Assert.Equal(RouterLocalApiFailure.InvalidReply, RouterLocalApiCheck.ClassifyFailure(new InvalidDataException()));
+        Assert.Equal(RouterLocalApiFailure.Interrupted, RouterLocalApiCheck.ClassifyFailure(new IOException()));
+        Assert.Equal(RouterLocalApiFailure.BusyOrInvalidState, RouterLocalApiCheck.ClassifyFailure(new InvalidOperationException()));
+        Assert.Equal(RouterLocalApiFailure.Other, RouterLocalApiCheck.ClassifyFailure(new Exception("synthetic secret")));
+    }
+
     private static async Task VerifyVersionRequest(Stream stream, CancellationToken token)
     {
         await VerifyLogin(stream, token);
