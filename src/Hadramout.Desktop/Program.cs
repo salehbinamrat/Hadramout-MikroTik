@@ -94,6 +94,10 @@ internal static class Program
             window.FindName("PasswordInput") is not System.Windows.Controls.PasswordBox password ||
             window.FindName("UseTlsInput") is not System.Windows.Controls.CheckBox tls ||
             window.FindName("LabConsent") is not System.Windows.Controls.CheckBox consent ||
+            window.FindName("SavedConsent") is not System.Windows.Controls.CheckBox savedConsent ||
+            window.FindName("ServiceInput") is not System.Windows.Controls.ComboBox service ||
+            window.FindName("ServiceButton") is not System.Windows.Controls.Button serviceButton ||
+            window.FindName("CheckButton") is not System.Windows.Controls.Button checkButton ||
             window.FindName("SecurityExpander") is not System.Windows.Controls.Expander security ||
             window.FindName("SaveDetailsExpander") is not System.Windows.Controls.Expander saveDetails ||
             window.FindName("SaveButton") is not System.Windows.Controls.Button save ||
@@ -117,9 +121,24 @@ internal static class Program
             !EditInvalidates(port, "8878") ||
             !EditInvalidates(user, "synthetic-user"))
             return false;
-        port.Text = "8728";
+        // Editing a password after confirming must invalidate the previous evidence.
         consent.IsChecked = true;
+        result.Text = "synthetic previous result";
         password.Password = "synthetic";
+        if (consent.IsChecked != false || result.Text == "synthetic previous result")
+            return false;
+
+        // A failed local validation clears the password but must retain the useful
+        // validation message. Invalid port prevents any network access.
+        port.Text = "0";
+        consent.IsChecked = true;
+        checkButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (password.Password.Length != 0 || result.Text != "أدخل عنوان الراوتر واسم المستخدم ومنفذ الاتصال الصحيح.")
+            return false;
+
+        port.Text = "8728";
+        password.Password = "synthetic";
+        consent.IsChecked = true;
         SwitchMode(true);
         if (port.Text != "8729" || consent.IsChecked != false || password.Password.Length != 0 ||
             security.Visibility != Visibility.Visible || saveDetails.Visibility != Visibility.Visible ||
@@ -130,8 +149,8 @@ internal static class Program
             !EditInvalidates(pin, new string('A', 64)) ||
             !EditInvalidates(ca, "synthetic-ca.der"))
             return false;
-        consent.IsChecked = true;
         password.Password = "synthetic";
+        consent.IsChecked = true;
         SwitchMode(false);
         if (port.Text != "8728" || consent.IsChecked != false || password.Password.Length != 0 ||
             security.Visibility != Visibility.Collapsed || saveDetails.Visibility != Visibility.Collapsed ||
@@ -142,7 +161,16 @@ internal static class Program
         port.Text = "8878";
         SwitchMode(true);
         SwitchMode(false);
-        return port.Text == "8878" && consent.IsChecked == false;
+        if (port.Text != "8878" || consent.IsChecked != false)
+            return false;
+
+        // Change the selected service on the real control without a database or
+        // router. It must discard the old approval and result; no read is triggered.
+        savedConsent.IsChecked = true;
+        result.Text = "synthetic previous service result";
+        service.SelectedIndex = 1;
+        return savedConsent.IsChecked == false && result.Text != "synthetic previous service result"
+            && !serviceButton.IsEnabled;
     }
 
     // Fixed allowlist, synthetic fixtures only. Record progress durably enough for
