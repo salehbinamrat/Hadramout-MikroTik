@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? activeCheck;
     private bool closeRequested;
     private bool localOperation;
+    private bool clearingDirectPassword;
     private readonly ManagedDatabaseSession? database;
 
     public MainWindow()
@@ -35,6 +36,8 @@ public partial class MainWindow : Window
         CertificateNameInput.TextChanged += ConnectionIdentityChanged;
         PinInput.TextChanged += ConnectionIdentityChanged;
         CaPathInput.TextChanged += ConnectionIdentityChanged;
+        PasswordInput.PasswordChanged += DirectPasswordChanged;
+        ServiceInput.SelectionChanged += SavedServiceChanged;
     }
 
     internal static string DescribeBuildIdentity()
@@ -64,6 +67,29 @@ public partial class MainWindow : Window
         LabConsent.IsChecked = false;
         if (!IsBusy)
             ResultText.Text = "تغيرت بيانات الاتصال. أكد صلاحية الفحص من جديد؛ لا يوجد اتصال نشط.";
+    }
+
+    // Ignore programmatic password clearing during an operation so that an
+    // internal cleanup does not replace the result or interrupt its progress.
+    private void DirectPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || clearingDirectPassword) return;
+        LabConsent.IsChecked = false;
+        ResultText.Text = "تغيرت بيانات الدخول. أكد صلاحية الفحص من جديد؛ لا يوجد اتصال نشط.";
+    }
+
+    private void ClearDirectPassword()
+    {
+        clearingDirectPassword = true;
+        try { PasswordInput.Clear(); }
+        finally { clearingDirectPassword = false; }
+    }
+
+    private void SavedServiceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        SavedConsent.IsChecked = false;
+        if (!IsBusy)
+            ResultText.Text = "تغيرت الخدمة المختارة. أكد صلاحية القراءة من جديد؛ لا توجد نتيجة للخدمة الجديدة.";
     }
 
     internal MainWindow(ManagedDatabaseSession session) : this()
@@ -148,7 +174,7 @@ public partial class MainWindow : Window
         SecurityExpander.Visibility = SaveDetailsExpander.Visibility = SaveButton.Visibility =
             tls ? Visibility.Visible : Visibility.Collapsed;
         LabConsent.IsChecked = false;
-        PasswordInput.Clear();
+        ClearDirectPassword();
         ResultText.Text = tls ? "اختر بيانات الشهادة للاتصال المشفر." :
             "API العادي: قراءة فقط عبر شبكة محلية موثوقة أو VPN قائم. لا يتطلب شهادة.";
         SetBusy(false);
@@ -201,7 +227,7 @@ public partial class MainWindow : Window
         ResultText.Text = "لم تُحفظ بيانات جديدة.";
         if (!TryReadEndpoint(forSave: true, out int port))
         {
-            PasswordInput.Clear();
+            ClearDirectPassword();
             return;
         }
         if (MessageBox.Show(this,
@@ -209,7 +235,7 @@ public partial class MainWindow : Window
             "تأكيد الحفظ المحلي", MessageBoxButton.YesNo, MessageBoxImage.Question,
             MessageBoxResult.No) != MessageBoxResult.Yes)
         {
-            PasswordInput.Clear();
+            ClearDirectPassword();
             LabConsent.IsChecked = false;
             return;
         }
@@ -223,7 +249,7 @@ public partial class MainWindow : Window
         {
             using (SecureString secret = PasswordInput.SecurePassword)
                 password = EncodeSecret(secret);
-            PasswordInput.Clear();
+            ClearDirectPassword();
             byte[] ca = await Task.Run(() => ReadCaAsync(path, CancellationToken.None));
             Guid id = await Task.Run(() => RouterConnectionProfiles.SaveNew(session, session.Generation,
                 site, router, host, port, name, pin, ca, username, password));
@@ -250,7 +276,7 @@ public partial class MainWindow : Window
         {
             CryptographicOperations.ZeroMemory(username);
             CryptographicOperations.ZeroMemory(password);
-            PasswordInput.Clear();
+            ClearDirectPassword();
             LabConsent.IsChecked = false;
             localOperation = false;
             SetBusy(false);
@@ -296,7 +322,7 @@ public partial class MainWindow : Window
         using var cancellation = new CancellationTokenSource();
         activeCheck = cancellation;
         SetBusy(true, cancellable: true);
-        PasswordInput.Clear();
+        ClearDirectPassword();
         ResultText.Text = "جارٍ فحص الراوتر المختار...";
         var observation = new RouterReadObservation(CreateReadProgress(cancellation));
         try
@@ -442,7 +468,7 @@ public partial class MainWindow : Window
         ResultText.Text = "لم يُنفذ فحص صالح بعد.";
         if (!TryReadEndpoint(forSave: false, out int port))
         {
-            PasswordInput.Clear();
+            ClearDirectPassword();
             return;
         }
 
@@ -462,7 +488,7 @@ public partial class MainWindow : Window
         {
             using (SecureString secret = PasswordInput.SecurePassword)
                 password = EncodeSecret(secret);
-            PasswordInput.Clear();
+            ClearDirectPassword();
             RouterConnectionResult result;
             if (tls)
             {
@@ -487,7 +513,7 @@ public partial class MainWindow : Window
         {
             CryptographicOperations.ZeroMemory(username);
             CryptographicOperations.ZeroMemory(password);
-            PasswordInput.Clear();
+            ClearDirectPassword();
             LabConsent.IsChecked = false;
             AppendReadMetrics(observation.Snapshot());
             activeCheck = null;
