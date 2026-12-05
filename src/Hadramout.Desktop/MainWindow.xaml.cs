@@ -23,7 +23,26 @@ public partial class MainWindow : Window
     private bool localOperation;
     private readonly ManagedDatabaseSession? database;
 
-    public MainWindow() => InitializeComponent();
+    public MainWindow()
+    {
+        InitializeComponent();
+        // Attach only after all named controls have been initialized.
+        HostInput.TextChanged += ConnectionIdentityChanged;
+        PortInput.TextChanged += ConnectionIdentityChanged;
+        UsernameInput.TextChanged += ConnectionIdentityChanged;
+        CertificateNameInput.TextChanged += ConnectionIdentityChanged;
+        PinInput.TextChanged += ConnectionIdentityChanged;
+        CaPathInput.TextChanged += ConnectionIdentityChanged;
+    }
+
+    // A confirmation belongs to the entered endpoint and login identity, not to
+    // a subsequently edited target. Do not keep an earlier success visible.
+    private void ConnectionIdentityChanged(object sender, TextChangedEventArgs e)
+    {
+        LabConsent.IsChecked = false;
+        if (!IsBusy)
+            ResultText.Text = "تغيرت بيانات الاتصال. أكد صلاحية الفحص من جديد؛ لا يوجد اتصال نشط.";
+    }
 
     internal MainWindow(ManagedDatabaseSession session) : this()
     {
