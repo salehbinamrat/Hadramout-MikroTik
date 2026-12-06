@@ -1,0 +1,96 @@
+using System.Globalization;
+using System.Runtime.Versioning;
+using System.Security.Cryptography;
+using Microsoft.Data.Sqlite;
+
+namespace Hadramout.Infrastructure;
+
+// A protected local receipt over the exact two encrypted credential envelopes
+// and explicit ordinary endpoint. Never confers network identity or authorization.
+[SupportedOSPlatform("windows")]
+internal static class OrdinaryApiCredentialBinding
+{
+    private static string Purpose(OrdinaryApiTarget target) =>
+        "ordinary-api-binding/v1/" + target.Host + "/" + target.Port.ToString(CultureInfo.InvariantCulture);
+
+    private static (byte[] User, byte[] Password, byte[]? Proof)? Read(
+        SqliteConnection c, SqliteTransaction tx, Guid routerId)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            SELECT CASE WHEN typeof(c.UsernameEnvelope)='blob' AND length(c.UsernameEnvelope) BETWEEN 1 AND $max
+                THEN c.UsernameEnvelope END,
+                   CASE WHEN typeof(c.PasswordEnvelope)='blob' AND length(c.PasswordEnvelope) BETWEEN 1 AND $max
+                THEN c.PasswordEnvelope END,
+                   CASE WHEN typeof(b.Proof)='blob' AND length(b.Proof) BETWEEN 1 AND $max
+                THEN b.Proof END
+            FROM router_credentials c LEFT JOIN ordinary_api_credential_bindings b ON b.RouterId=c.RouterId
+            WHERE c.RouterId=$id;
+            """;
+        cmd.Parameters.AddWithValue("$max", RouterCredentialProtector.MaxEnvelopeLength);
+        cmd.Parameters.AddWithValue("$id", routerId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read() || reader.IsDBNull(0) || reader.IsDBNull(1)) return null;
+        return (reader.GetFieldValue<byte[]>(0), reader.GetFieldValue<byte[]>(1),
+            reader.IsDBNull(2) ? null : reader.GetFieldValue<byte[]>(2));
+    }
+
+    private static byte[] Digest(byte[] usernameEnvelope, byte[] passwordEnvelope)
+    {
+        Span<byte> pair = stackalloc byte[64];
+        SHA256.HashData(usernameEnvelope, pair[..32]);
+        SHA256.HashData(passwordEnvelope, pair[32..]);
+        return SHA256.HashData(pair);
+    }
+
+    internal static bool HasBinding(SqliteConnection c, SqliteTransaction tx, OrdinaryApiTarget target)
+    {
+        var row = Read(c, tx, target.RouterId);
+        if (row is not { } value || value.Proof is null) return false;
+        try
+        {
+            byte[] clear = RouterCredentialProtector.Unprotect(target.RouterId, Purpose(target), value.Proof);
+            try
+            {
+                if (!CryptographicOperations.FixedTimeEquals(clear, Digest(value.User, value.Password))) return false;
+                using var lease = RouterCredentialStore.OpenLease(target.RouterId, value.User, value.Password);
+                return true;
+            }
+            finally { CryptographicOperations.ZeroMemory(clear); }
+        }
+        catch (CryptographicException) { return false; }
+    }
+
+    // The caller owns the exact target and generation transaction. An existing
+    // credential must have been explicitly confirmed or written in that transaction.
+    internal static void Record(SqliteConnection c, SqliteTransaction tx, OrdinaryApiTarget target)
+    {
+        var row = Read(c, tx, target.RouterId)
+            ?? throw new InvalidOperationException("Available local credential required.");
+        using var lease = RouterCredentialStore.OpenLease(target.RouterId, row.User, row.Password);
+        byte[] digest = Digest(row.User, row.Password);
+        byte[] proof = RouterCredentialProtector.Protect(target.RouterId, Purpose(target), digest);
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            INSERT INTO ordinary_api_credential_bindings(RouterId,Proof) VALUES($id,$proof)
+            ON CONFLICT(RouterId) DO UPDATE SET Proof=excluded.Proof;
+            """;
+        cmd.Parameters.AddWithValue("$id", target.RouterId);
+        cmd.Parameters.Add("$proof", SqliteType.Blob).Value = proof;
+        cmd.ExecuteNonQuery();
+    }
+
+    internal static void Confirm(SqliteConnection c, SqliteTransaction tx, OrdinaryApiTarget target,
+        ReadOnlySpan<byte> username, ReadOnlySpan<byte> password)
+    {
+        var row = Read(c, tx, target.RouterId)
+            ?? throw new InvalidOperationException("Available local credential required.");
+        using var lease = RouterCredentialStore.OpenLease(target.RouterId, row.User, row.Password);
+        bool matches = CryptographicOperations.FixedTimeEquals(lease.Username, username)
+            & CryptographicOperations.FixedTimeEquals(lease.Password, password);
+        if (!matches) throw new InvalidOperationException("Explicit credential confirmation did not match.");
+        if (!HasBinding(c, tx, target)) Record(c, tx, target);
+    }
+}
