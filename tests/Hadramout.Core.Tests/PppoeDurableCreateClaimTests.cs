@@ -167,4 +167,26 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Equal(generation, reopened.Generation);
         Assert.Equal(claim, new PppoeCreateClaimStore(reopened.DatabasePath).Read(claim.Intent.OperationId));
     }
+    [Theory]
+    [InlineData("malformed")]
+    [InlineData("noncanonical")]
+    public void DurablePppoeCreateClaimBackupRejectsInvalidStoredIdentity(string scenario)
+    {
+        using var file = new TestFile();
+        var target = OrdinaryApiTargetContract.Create(SeedPppoeJournalRouter(file.Path), "192.168.1.1");
+        Assert.True(new OrdinaryApiTargetStore(file.Path).Enroll(target));
+        var intent = new PppoeCreateIntentStore(file.Path).Prepare(CreatePppoeIntent(target));
+        var store = new PppoeCreateClaimStore(file.Path);
+        store.Claim(intent, Guid.NewGuid());
+        using var c = DatabaseStore.OpenExisting(file.Path);
+        Execute(c, "DROP TRIGGER pppoe_create_claim_no_update;");
+        Execute(c, scenario == "malformed"
+            ? "UPDATE pppoe_create_claims SET ClaimId='xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx';"
+            : "UPDATE pppoe_create_claims SET ClaimId='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';");
+        Execute(c, """
+            CREATE TRIGGER pppoe_create_claim_no_update BEFORE UPDATE ON pppoe_create_claims
+            BEGIN SELECT RAISE(ABORT,'PPPoE create claim is immutable'); END;
+            """);
+        Assert.Throws<InvalidDataException>(() => DatabaseBackup.ValidateConnection(c, true));
+    }
 }
