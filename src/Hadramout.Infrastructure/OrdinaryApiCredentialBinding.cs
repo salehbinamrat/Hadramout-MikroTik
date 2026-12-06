@@ -46,20 +46,32 @@ internal static class OrdinaryApiCredentialBinding
 
     internal static bool HasBinding(SqliteConnection c, SqliteTransaction tx, OrdinaryApiTarget target)
     {
+        var bound = OpenBound(c, tx, target);
+        if (bound is not { } value) return false;
+        using var lease = value.Lease;
+        return true;
+    }
+
+    // Load and authenticate the exact credential envelopes from one SQLite
+    // snapshot. The caller owns the plaintext lease; the stamp identifies
+    // the authenticated receipt, not the router or the plaintext password.
+    internal static (RouterCredentialLease Lease, byte[] Stamp)? OpenBound(
+        SqliteConnection c, SqliteTransaction tx, OrdinaryApiTarget target)
+    {
         var row = Read(c, tx, target.RouterId);
-        if (row is not { } value || value.Proof is null) return false;
+        if (row is not { } value || value.Proof is null) return null;
         try
         {
             byte[] clear = RouterCredentialProtector.Unprotect(target.RouterId, Purpose(target), value.Proof);
             try
             {
-                if (!CryptographicOperations.FixedTimeEquals(clear, Digest(value.User, value.Password))) return false;
-                using var lease = RouterCredentialStore.OpenLease(target.RouterId, value.User, value.Password);
-                return true;
+                if (!CryptographicOperations.FixedTimeEquals(clear, Digest(value.User, value.Password))) return null;
+                byte[] stamp = SHA256.HashData(value.Proof);
+                return (RouterCredentialStore.OpenLease(target.RouterId, value.User, value.Password), stamp);
             }
             finally { CryptographicOperations.ZeroMemory(clear); }
         }
-        catch (CryptographicException) { return false; }
+        catch (CryptographicException) { return null; }
     }
 
     // The caller owns the exact target and generation transaction. An existing
