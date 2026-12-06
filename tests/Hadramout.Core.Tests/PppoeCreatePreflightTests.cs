@@ -9,19 +9,31 @@ namespace Hadramout.Core.Tests;
 public sealed class PppoeCreatePreflightTests
 {
     [Theory]
-    [InlineData("6.49.23", "clear")]
-    [InlineData("7.21.1", "clear")]
-    [InlineData("7.21.1", "existing")]
-    [InlineData("7.21.1", "other-service")]
-    [InlineData("7.21.1", "missing-profile")]
-    [InlineData("7.21.1", "initial-session")]
-    [InlineData("7.21.1", "late-session")]
-    [InlineData("7.21.1", "late-account")]
-    [InlineData("7.21.1", "profile-drift")]
-    [InlineData("7.21.1", "profile-disappears")]
-    [InlineData("7.21.1", "session-trap")]
-    [InlineData("8.0.1", "unsupported")]
-    public async Task CreateReviewRemainsReadOnlyAndRejectsVisibleConflicts(string version, string scenario)
+    [InlineData("6.49.23", "clear", false)]
+    [InlineData("6.49.23", "clear", true)]
+    [InlineData("7.21.1", "clear", false)]
+    [InlineData("7.21.1", "clear", true)]
+    [InlineData("7.21.1", "existing", false)]
+    [InlineData("7.21.1", "existing", true)]
+    [InlineData("7.21.1", "other-service", false)]
+    [InlineData("7.21.1", "other-service", true)]
+    [InlineData("7.21.1", "missing-profile", false)]
+    [InlineData("7.21.1", "missing-profile", true)]
+    [InlineData("7.21.1", "initial-session", false)]
+    [InlineData("7.21.1", "initial-session", true)]
+    [InlineData("7.21.1", "late-session", false)]
+    [InlineData("7.21.1", "late-session", true)]
+    [InlineData("7.21.1", "late-account", false)]
+    [InlineData("7.21.1", "late-account", true)]
+    [InlineData("7.21.1", "profile-drift", false)]
+    [InlineData("7.21.1", "profile-drift", true)]
+    [InlineData("7.21.1", "profile-disappears", false)]
+    [InlineData("7.21.1", "profile-disappears", true)]
+    [InlineData("7.21.1", "session-trap", false)]
+    [InlineData("7.21.1", "session-trap", true)]
+    [InlineData("8.0.1", "unsupported", false)]
+    [InlineData("8.0.1", "unsupported", true)]
+    public async Task CreateReviewRemainsReadOnlyAndRejectsVisibleConflicts(string version, string scenario, bool ordinaryApi)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -72,6 +84,11 @@ public sealed class PppoeCreatePreflightTests
         {
             using var client = await listener.AcceptTcpClientAsync(deadline.Token);
             using var stream = client.GetStream();
+            if (ordinaryApi)
+            {
+                await Expect(stream, "/login", "=name=synthetic-user", "=password=synthetic-password");
+                await Send(stream, "!done");
+            }
             await Expect(stream, "/system/resource/print", "=.proplist=version");
             await Send(stream, "!re", "=version=" + version);
             await Send(stream, "!done");
@@ -101,11 +118,14 @@ public sealed class PppoeCreatePreflightTests
 
         try
         {
-            using var client = new TcpClient(AddressFamily.InterNetwork);
-            await client.ConnectAsync(IPAddress.Loopback, port, deadline.Token);
-            using var stream = client.GetStream();
-            Task<PppoeCreatePreflight> Read() =>
-                RouterOsSession.ReviewPppoeCreateCoreAsync(stream, "lab-user", "lab-plan", deadline.Token);
+            using var client = ordinaryApi ? null : new TcpClient(AddressFamily.InterNetwork);
+            if (client is not null) await client.ConnectAsync(IPAddress.Loopback, port, deadline.Token);
+            using var stream = client?.GetStream();
+            Task<PppoeCreatePreflight> Read() => ordinaryApi
+                ? RouterLocalApiCheck.ReviewPppoeCreateAsync("127.0.0.1", port,
+                    "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(),
+                    "lab-user", "lab-plan", deadline.Token)
+                : RouterOsSession.ReviewPppoeCreateCoreAsync(stream!, "lab-user", "lab-plan", deadline.Token);
             if (scenario == "unsupported") await Assert.ThrowsAsync<NotSupportedException>(Read);
             else if (scenario is "profile-drift" or "profile-disappears" or "session-trap")
                 await Assert.ThrowsAsync<InvalidDataException>(Read);
@@ -125,5 +145,8 @@ public sealed class PppoeCreatePreflightTests
             }
         }
         finally { await peer; }
+        Assert.False(deadline.IsCancellationRequested);
+        Assert.False(listener.Pending());
+        using var released = RouterOsReadRecovery.AcquireEndpoint("127.0.0.1", port, deadline.Token);
     }
 }
