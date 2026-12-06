@@ -162,4 +162,57 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Equal(PppoeCreateDispatchState.Claimed, store.Read(intent.OperationId));
         Assert.False(store.TryClaim(intent));
     }
+
+    [Fact]
+    public void CreateDispatchCancellationCannotReopenConsumedClaim()
+    {
+        using var file = new TestFile();
+        var target = OrdinaryApiTargetContract.Create(SeedPppoeJournalRouter(file.Path), "192.168.1.1");
+        Assert.True(new OrdinaryApiTargetStore(file.Path).Enroll(target));
+        var intent = new PppoeCreateIntentStore(file.Path).Prepare(CreatePppoeIntent(target));
+        var store = new PppoeCreateDispatchStore(file.Path);
+        Assert.True(store.TryClaim(intent));
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => store.MarkIndeterminate(intent, cancel.Token));
+        Assert.Equal(PppoeCreateDispatchState.Claimed, store.Read(intent.OperationId));
+        Assert.False(store.TryClaim(intent));
+        Assert.True(store.MarkIndeterminate(intent));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CreateDispatchRejectsOrphanOrInitialIndeterminate(bool orphan)
+    {
+        using var file = new TestFile();
+        var target = OrdinaryApiTargetContract.Create(SeedPppoeJournalRouter(file.Path), "192.168.1.1");
+        Assert.True(new OrdinaryApiTargetStore(file.Path).Enroll(target));
+        var intent = new PppoeCreateIntentStore(file.Path).Prepare(CreatePppoeIntent(target));
+        using var c = DatabaseStore.OpenExisting(file.Path);
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "INSERT INTO pppoe_create_dispatch(OperationId,State) VALUES($id,$state);";
+        cmd.Parameters.AddWithValue("$id", orphan ? Guid.NewGuid() : intent.OperationId);
+        cmd.Parameters.AddWithValue("$state", orphan ? 1 : 2);
+        Assert.Throws<SqliteException>(() => cmd.ExecuteNonQuery());
+        Assert.Null(new PppoeCreateDispatchStore(file.Path).Read(intent.OperationId));
+    }
+
+    [Fact]
+    public void CreateDispatchFailedInsertDoesNotConsumeClaim()
+    {
+        using var file = new TestFile();
+        var target = OrdinaryApiTargetContract.Create(SeedPppoeJournalRouter(file.Path), "192.168.1.1");
+        Assert.True(new OrdinaryApiTargetStore(file.Path).Enroll(target));
+        var intent = new PppoeCreateIntentStore(file.Path).Prepare(CreatePppoeIntent(target));
+        var store = new PppoeCreateDispatchStore(file.Path);
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+            Execute(c, "CREATE TRIGGER synthetic_dispatch_failure BEFORE INSERT ON pppoe_create_dispatch BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;");
+        Assert.Throws<SqliteException>(() => store.TryClaim(intent));
+        Assert.Null(store.Read(intent.OperationId));
+        using (var c = DatabaseStore.OpenExisting(file.Path))
+            Execute(c, "DROP TRIGGER synthetic_dispatch_failure;");
+        Assert.True(store.TryClaim(intent));
+        Assert.False(store.TryClaim(intent));
+    }
 }
