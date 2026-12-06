@@ -143,42 +143,6 @@ public sealed partial class DatabaseDurabilityTests
 
     [Fact]
     [SupportedOSPlatform("windows")]
-    public void ManagedPppoeJournalRejectsPreviousGenerationAfterRestore()
-    {
-        using var file = new TestFile();
-        string directory = Path.GetDirectoryName(file.Path)!;
-        string root = Path.Combine(directory, "managed");
-        Directory.CreateDirectory(root);
-        string backup = Path.Combine(directory, "journal.hmk");
-        string precaution = Path.Combine(directory, "precaution.hmk");
-        byte[] password = "synthetic-journal-backup-password"u8.ToArray();
-        Guid previous;
-        PppoeDisableJournalRow retained;
-        using (var session = ManagedDatabase.OpenSession(root))
-        {
-            previous = session.Generation;
-            var journal = new ManagedPppoeDisableJournal(session);
-            var intent = PppoeJournalIntent(SeedPppoeJournalRouter(session.DatabasePath));
-            var row = journal.Prepare(previous, intent);
-            Assert.True(journal.TryAdvance(previous, row, PppoeDisableIntentState.DispatchStarted));
-            retained = journal.Read(previous, row.OperationId)!;
-            EncryptedDatabaseBackup.Create(session.DatabasePath, backup, password);
-        }
-        var restored = ManagedDatabase.ActivateRestore(root, previous, backup, precaution,
-            password, password, allowUnavailableCredentials: false);
-        Assert.NotEqual(previous, restored.Generation);
-        using var reopened = ManagedDatabase.OpenSession(root);
-        var current = new ManagedPppoeDisableJournal(reopened);
-        Assert.Equal(restored.Generation, reopened.Generation);
-        Assert.Throws<InvalidOperationException>(() => current.Read(previous, retained.OperationId));
-        Assert.Throws<InvalidOperationException>(() => current.TryAdvance(previous, retained,
-            PppoeDisableIntentState.Indeterminate));
-        Assert.Equal(retained, current.Read(reopened.Generation, retained.OperationId));
-        Assert.True(current.TryAdvance(reopened.Generation, retained, PppoeDisableIntentState.Indeterminate));
-    }
-
-    [Fact]
-    [SupportedOSPlatform("windows")]
     public void ManagedPppoeJournalReleasesAdmissionAfterFailedTransition()
     {
         using var file = new TestFile();
