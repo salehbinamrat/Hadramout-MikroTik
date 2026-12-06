@@ -567,7 +567,11 @@ public static class DatabaseBackup
                 """;
             if ((long)cmd.ExecuteScalar()! != 6)
                 throw new InvalidDataException("Backup is missing PPPoE disable journal objects.");
-            PppoeDisableJournalStore.ValidateRetainedRows(c);
+            try { PppoeDisableJournalStore.ValidateRetainedRows(c); }
+            catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or OverflowException or InvalidCastException)
+            {
+                throw new InvalidDataException("Backup contains invalid retained PPPoE journal scope.", ex);
+            }
         }
     }
 
