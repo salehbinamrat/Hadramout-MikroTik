@@ -186,4 +186,83 @@ public sealed partial class DatabaseDurabilityTests
         Assert.True(loaded.Username.SequenceEqual("synthetic-user"u8));
         Assert.True(loaded.Password.SequenceEqual("synthetic-pass"u8));
     }
+
+    [Theory]
+    [InlineData("success")]
+    [InlineData("missing")]
+    [InlineData("available")]
+    [InlineData("different-endpoint")]
+    [InlineData("wrong-generation")]
+    [InlineData("cancelled")]
+    [InlineData("audit-failure")]
+    [SupportedOSPlatform("windows")]
+    public void OrdinaryApiCredentialRecoveryRequiresExactUnavailableTarget(string scenario)
+    {
+        using var file = new TestFile();
+        using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
+        string path = session.DatabasePath;
+        Guid generation = session.Generation;
+        Guid router = SeedPppoeJournalRouter(path);
+        var target = OrdinaryApiTargetContract.Create(router, "192.168.1.1");
+        Assert.True(new ManagedOrdinaryApiTargets(session).Enroll(generation, target));
+        var credentials = new ManagedOrdinaryApiCredentials(session);
+        if (scenario != "missing")
+            credentials.SaveInitial(generation, router, "old-user"u8, "old-password"u8);
+        if (scenario is not ("missing" or "available"))
+        {
+            using var c = DatabaseStore.OpenExisting(path);
+            Execute(c, "UPDATE router_credentials SET PasswordEnvelope=X'0102';");
+            if (scenario == "audit-failure")
+                Execute(c, """
+                    CREATE TRIGGER synthetic_credential_reentry_failure BEFORE INSERT ON audit_events
+                    BEGIN SELECT RAISE(ABORT,'synthetic re-entry audit failure'); END;
+                    """);
+        }
+
+        using var cancel = new CancellationTokenSource();
+        if (scenario == "cancelled") cancel.Cancel();
+        void Reenter() => credentials.ReenterUnavailable(
+            scenario == "wrong-generation" ? Guid.NewGuid() : generation,
+            scenario == "different-endpoint" ? OrdinaryApiTargetContract.Create(router, "192.168.1.2") : target,
+            "replacement-user"u8, "replacement-password"u8, cancel.Token);
+
+        if (scenario == "success")
+        {
+            Assert.Equal(RestoreCredentialState.Unavailable, credentials.ReadStatus(generation, router));
+            Reenter();
+            Assert.Equal(RestoreCredentialState.AvailableLocally, credentials.ReadStatus(generation, router));
+            using var loaded = new RouterCredentialStore(path).LoadReadOnly(router);
+            Assert.NotNull(loaded);
+            Assert.True(loaded.Username.SequenceEqual("replacement-user"u8));
+            Assert.True(loaded.Password.SequenceEqual("replacement-password"u8));
+            Assert.Throws<InvalidOperationException>(Reenter);
+        }
+        else
+        {
+            if (scenario == "cancelled") Assert.ThrowsAny<OperationCanceledException>(Reenter);
+            else if (scenario == "audit-failure") Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(Reenter);
+            else Assert.Throws<InvalidOperationException>(Reenter);
+
+            var expected = scenario switch
+            {
+                "missing" => RestoreCredentialState.Missing,
+                "available" => RestoreCredentialState.AvailableLocally,
+                _ => RestoreCredentialState.Unavailable
+            };
+            Assert.Equal(expected, credentials.ReadStatus(generation, router));
+            if (scenario == "available")
+            {
+                using var loaded = new RouterCredentialStore(path).LoadReadOnly(router);
+                Assert.NotNull(loaded);
+                Assert.True(loaded.Password.SequenceEqual("old-password"u8));
+            }
+            if (scenario == "audit-failure")
+            {
+                using var db = DatabaseStore.OpenExisting(path);
+                using var cmd = db.CreateCommand();
+                cmd.CommandText = "SELECT hex(PasswordEnvelope) FROM router_credentials;";
+                Assert.Equal("0102", (string?)cmd.ExecuteScalar());
+            }
+        }
+    }
 }
