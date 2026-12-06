@@ -90,6 +90,71 @@ public sealed partial class DatabaseDurabilityTests
         }
     }
 
+    [Theory]
+    [InlineData("changed-endpoint")]
+    [InlineData("different-router")]
+    [InlineData("same-remote-id")]
+    public void PppoeJournalRejectsAmbiguousLocalScope(string scenario)
+    {
+        using var file = new TestFile();
+        Guid router = SeedPppoeJournalRouter(file.Path);
+        var store = new PppoeDisableJournalStore(file.Path);
+        var first = store.Prepare(PppoeJournalIntent(router));
+        Guid other = scenario == "different-router" ? SeedPppoeJournalRouter(file.Path) : router;
+        string host = scenario == "changed-endpoint" ? "192.168.1.2" : "192.168.1.1";
+        var conflict = PppoeDisableIntent.Prepare(Guid.NewGuid(), other, host, 8728,
+            new(PppoeDisablePreflightState.NoVisibleSessionConflict,
+                new("*a1", "other-user", "lab-plan", "pppoe", false)));
+        Assert.Throws<InvalidOperationException>(() => store.Prepare(conflict));
+        Assert.Equal(first, store.Read(first.OperationId));
+    }
+
+    [Fact]
+    public void PppoeJournalAcknowledgedStateCannotReopen()
+    {
+        using var file = new TestFile();
+        var store = new PppoeDisableJournalStore(file.Path);
+        var row = store.Prepare(PppoeJournalIntent(SeedPppoeJournalRouter(file.Path)));
+        Assert.True(store.TryAdvance(row, PppoeDisableIntentState.DispatchStarted));
+        var started = store.Read(row.OperationId)!;
+        Assert.True(store.TryAdvance(started, PppoeDisableIntentState.Acknowledged));
+        var acknowledged = store.Read(row.OperationId)!;
+        Assert.Equal(PppoeDisableIntentState.Acknowledged, acknowledged.State);
+        Assert.False(store.TryAdvance(started, PppoeDisableIntentState.Indeterminate));
+        Assert.Throws<InvalidOperationException>(() => store.Prepare(PppoeJournalIntent(row.RouterId)));
+        Assert.Throws<InvalidOperationException>(() => store.TryAdvance(acknowledged, PppoeDisableIntentState.DispatchStarted));
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void PppoeManagedRestoreCannotReactivatePreClaimHistory()
+    {
+        using var root = new TestFile();
+        string directory = System.IO.Path.GetDirectoryName(root.Path)!;
+        string managed = System.IO.Path.Combine(directory, "managed");
+        Directory.CreateDirectory(managed);
+        string backup = System.IO.Path.Combine(directory, "before.hmk");
+        string precaution = System.IO.Path.Combine(directory, "precaution.hmk");
+        byte[] password = "synthetic-backup-password"u8.ToArray();
+        Guid generation;
+        Guid operation;
+        using (var session = ManagedDatabase.OpenSession(managed))
+        {
+            generation = session.Generation;
+            var store = new PppoeDisableJournalStore(session.DatabasePath);
+            var row = store.Prepare(PppoeJournalIntent(SeedPppoeJournalRouter(session.DatabasePath)));
+            operation = row.OperationId;
+            EncryptedDatabaseBackup.Create(session.DatabasePath, backup, password);
+            Assert.True(store.TryAdvance(row, PppoeDisableIntentState.DispatchStarted));
+        }
+        Assert.Throws<InvalidOperationException>(() => ManagedDatabase.ActivateRestore(managed, generation,
+            backup, precaution, password, password, allowUnavailableCredentials: false));
+        using var reopened = ManagedDatabase.OpenSession(managed);
+        Assert.Equal(generation, reopened.Generation);
+        Assert.Equal(PppoeDisableIntentState.DispatchStarted,
+            new PppoeDisableJournalStore(reopened.DatabasePath).Read(operation)!.State);
+    }
+
     private static PppoeDisableIntent PppoeJournalIntent(Guid router) =>
         PppoeDisableIntent.Prepare(Guid.NewGuid(), router, "192.168.1.1", 8728,
             new(PppoeDisablePreflightState.NoVisibleSessionConflict,
