@@ -1484,9 +1484,9 @@ public static class DatabaseStore
     // remain unbound until explicit confirmation; raw changes invalidate proof.
     private const string SchemaV38 = """
         CREATE TABLE ordinary_api_credential_bindings (
-            RouterId TEXT NOT NULL PRIMARY KEY REFERENCES ordinary_api_targets(RouterId) ON DELETE RESTRICT
-                REFERENCES router_credentials(RouterId) ON DELETE CASCADE,
-            Proof BLOB NOT NULL CHECK(typeof(Proof)='blob' AND length(Proof) BETWEEN 1 AND 20533)
+            RouterId TEXT NOT NULL PRIMARY KEY REFERENCES ordinary_api_targets(RouterId) ON DELETE RESTRICT,
+            Proof BLOB NOT NULL CHECK(typeof(Proof)='blob' AND length(Proof) BETWEEN 1 AND 20513),
+            FOREIGN KEY(RouterId) REFERENCES router_credentials(RouterId) ON DELETE CASCADE
         );
         CREATE TRIGGER ordinary_api_binding_invalidate_update AFTER UPDATE ON router_credentials
         BEGIN DELETE FROM ordinary_api_credential_bindings WHERE RouterId=OLD.RouterId; END;
