@@ -157,4 +157,37 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Equal(generation, reopened.Generation);
         Assert.True(new ManagedOrdinaryApiCredentials(reopened).HasBinding(generation, target));
     }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("unbound")]
+    [InlineData("changed")]
+    [InlineData("wrong-endpoint")]
+    [SupportedOSPlatform("windows")]
+    public async Task BoundSavedPppoeReadsRejectInvalidBindingBeforeNetwork(string scenario)
+    {
+        using var file = new TestFile();
+        using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
+        Guid router = SeedPppoeJournalRouter(session.DatabasePath);
+        var target = OrdinaryApiTargetContract.Create(router, "192.168.1.1");
+        Assert.True(new ManagedOrdinaryApiTargets(session).Enroll(session.Generation, target));
+        var raw = new RouterCredentialStore(session.DatabasePath);
+        if (scenario == "unbound") raw.Save(router, "synthetic-user"u8, "synthetic-pass"u8);
+        else if (scenario is "changed" or "wrong-endpoint")
+        {
+            new ManagedOrdinaryApiCredentials(session).SaveInitial(session.Generation, router,
+                "synthetic-user"u8, "synthetic-pass"u8);
+            if (scenario == "changed") raw.Save(router, "different-user"u8, "different-pass"u8);
+        }
+        var selected = scenario == "wrong-endpoint"
+            ? OrdinaryApiTargetContract.Create(router, "192.168.1.2") : target;
+        var service = new ManagedOrdinaryApiConnection(session);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReviewSavedAccountAsync(session.Generation, selected, "lab-user"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReviewSavedCreateAsync(session.Generation, selected, "lab-user", "lab-plan"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReviewSavedDisableAsync(session.Generation, selected, "lab-user", "*A1"));
+        using var released = session.AcquireQualificationOperation(session.Generation);
+    }
 }
