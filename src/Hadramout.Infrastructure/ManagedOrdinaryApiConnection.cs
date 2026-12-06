@@ -44,8 +44,9 @@ internal sealed class ManagedOrdinaryApiConnection
         ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password, string accountName, string profileName,
         CancellationToken cancellationToken = default) =>
         RunAsync(generation, expected, username, password,
-            (t, u, p, token) => RouterLocalApiCheck.ReviewPppoeCreateAsync(
-                t.Host, t.Port, u, p, accountName, profileName, token), cancellationToken);
+            async (t, u, p, token) => (await RouterLocalApiCheck.ReviewPppoeCreateAsync(
+                t.Host, t.Port, u, p, accountName, profileName, token).ConfigureAwait(false))
+                with { ObservedTarget = t }, cancellationToken);
 
     internal Task<PppoeDisablePreflight> ReviewDisableAsync(Guid generation, OrdinaryApiTarget expected,
         ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password, string accountName, string expectedRemoteId,
@@ -68,8 +69,9 @@ internal sealed class ManagedOrdinaryApiConnection
     internal Task<PppoeCreatePreflight> ReviewSavedCreateAsync(Guid generation, OrdinaryApiTarget expected,
         string accountName, string profileName, CancellationToken cancellationToken = default) =>
         RunSavedAsync(generation, expected,
-            (t, u, p, token) => RouterLocalApiCheck.ReviewPppoeCreateAsync(
-                t.Host, t.Port, u, p, accountName, profileName, token), cancellationToken);
+            async (t, u, p, token) => (await RouterLocalApiCheck.ReviewPppoeCreateAsync(
+                t.Host, t.Port, u, p, accountName, profileName, token).ConfigureAwait(false))
+                with { ObservedTarget = t }, cancellationToken);
 
     internal Task<PppoeDisablePreflight> ReviewSavedDisableAsync(Guid generation, OrdinaryApiTarget expected,
         string accountName, string expectedRemoteId, CancellationToken cancellationToken = default) =>

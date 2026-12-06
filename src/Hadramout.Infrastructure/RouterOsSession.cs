@@ -326,7 +326,7 @@ internal sealed class RouterOsSession : IDisposable
         var sessions = await ReadPppoeActiveSessionsRowsAsync(stream, username, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         return new(sessions.Count == 0 ? PppoeCreatePreflightState.NoVisibleLocalConflict
-            : PppoeCreatePreflightState.VisibleSessionConflict, profile);
+            : PppoeCreatePreflightState.VisibleSessionConflict, profile, username);
     }
 
     internal Task<PppoeDisablePreflight> ReviewPppoeDisableAsync(string username, string expectedRemoteId,

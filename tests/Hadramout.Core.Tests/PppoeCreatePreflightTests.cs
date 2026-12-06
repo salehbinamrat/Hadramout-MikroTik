@@ -140,6 +140,8 @@ public sealed class PppoeCreatePreflightTests
                     _ => PppoeCreatePreflightState.NoVisibleLocalConflict
                 };
                 Assert.Equal(expected, result.State);
+                if (expected == PppoeCreatePreflightState.NoVisibleLocalConflict)
+                    Assert.Equal("lab-user", result.ObservedUsername);
                 if (scenario is "existing" or "other-service" or "missing-profile") Assert.Null(result.Profile);
                 else Assert.Equal("*A2", result.Profile?.RemoteId);
             }
