@@ -189,17 +189,68 @@ internal sealed class RouterOsSession : IDisposable
         Stream stream, string username, CancellationToken token)
     {
         PppoeRecords.ValidateName(username, nameof(username));
-        token.ThrowIfCancellationRequested();
-        var family = RouterOsInventory.ClassifyVersion(
-            await ReadVersionCoreAsync(stream, token).ConfigureAwait(false));
-        if (family is not (RouterOsFamily.V6 or RouterOsFamily.V7))
-            throw new NotSupportedException("Unsupported RouterOS family for PPP local read.");
+        await RequirePppoeFamilyAsync(stream, token).ConfigureAwait(false);
         var rows = await ReadCommandAsync(stream,
             ["/ppp/secret/print"u8.ToArray(), "=.proplist=.id,name,profile,service,disabled"u8.ToArray(),
                 UserManager6Records.Query("name", username)],
             words => PppoeRecords.ParseAccount(words, username), 1, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         return rows.Count == 0 ? null : rows[0];
+    }
+
+    internal Task<PppoeLocalProfile?> ReadPppoeProfileAsync(string name,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        PppoeRecords.ValidateName(name, nameof(name));
+        return WithReadSessionAsync((stream, token) =>
+            ReadPppoeProfileCoreAsync(stream, name, token), timeout, cancellationToken);
+    }
+
+    internal static async Task<PppoeLocalProfile?> ReadPppoeProfileCoreAsync(
+        Stream stream, string name, CancellationToken token)
+    {
+        PppoeRecords.ValidateName(name, nameof(name));
+        await RequirePppoeFamilyAsync(stream, token).ConfigureAwait(false);
+        var rows = await ReadCommandAsync(stream,
+            ["/ppp/profile/print"u8.ToArray(),
+                "=.proplist=.id,name,rate-limit,only-one,session-timeout,idle-timeout"u8.ToArray(),
+                UserManager6Records.Query("name", name)],
+            words => PppoeRecords.ParseProfile(words, name), 1, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return rows.Count == 0 ? null : rows[0];
+    }
+
+    internal Task<IReadOnlyList<PppoeActiveSession>> ReadPppoeActiveSessionsAsync(string username,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        PppoeRecords.ValidateName(username, nameof(username));
+        return WithReadSessionAsync((stream, token) =>
+            ReadPppoeActiveSessionsCoreAsync(stream, username, token), timeout, cancellationToken);
+    }
+
+    internal static async Task<IReadOnlyList<PppoeActiveSession>> ReadPppoeActiveSessionsCoreAsync(
+        Stream stream, string username, CancellationToken token)
+    {
+        PppoeRecords.ValidateName(username, nameof(username));
+        await RequirePppoeFamilyAsync(stream, token).ConfigureAwait(false);
+        var rows = await ReadCommandAsync(stream,
+            ["/ppp/active/print"u8.ToArray(), "=.proplist=.id,name,service,uptime"u8.ToArray(),
+                UserManager6Records.Query("name", username), "?service=pppoe"u8.ToArray(), "?#&"u8.ToArray()],
+            words => PppoeRecords.ParseActiveSession(words, username), 128, token).ConfigureAwait(false);
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows)
+            if (!ids.Add(row.RemoteId)) throw new InvalidDataException("Duplicate PPPoE session identity.");
+        token.ThrowIfCancellationRequested();
+        return rows;
+    }
+
+    private static async Task RequirePppoeFamilyAsync(Stream stream, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var family = RouterOsInventory.ClassifyVersion(
+            await ReadVersionCoreAsync(stream, token).ConfigureAwait(false));
+        if (family is not (RouterOsFamily.V6 or RouterOsFamily.V7))
+            throw new NotSupportedException("Unsupported RouterOS family for PPP local read.");
     }
 
     // UM7 uses its own menu and name identity; never fall back to the legacy menu.
