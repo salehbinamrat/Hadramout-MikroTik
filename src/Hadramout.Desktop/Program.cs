@@ -67,7 +67,48 @@ internal static class Program
             && identity.Text.Contains(RuntimeInformation.FrameworkDescription, StringComparison.Ordinal)
             && identity.Text.Contains(" | Commit ", StringComparison.Ordinal)
             && MatchesExpectedBuildRevision(identity.Text)
+            && VerifyGlossyTheme(window)
             && VerifyConnectionFormTransitions(window);
+    }
+
+    // Exercise loaded WPF resources and actual controls in the existing shell
+    // smoke stage on each architecture and packaging type. No window/network.
+    private static bool VerifyGlossyTheme(MainWindow window)
+    {
+        static bool Solid(object value, string hex) =>
+            value is System.Windows.Media.SolidColorBrush brush &&
+            brush.Color == (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(hex);
+
+        static bool Glossy(object value, string top, string bottom) =>
+            value is System.Windows.Media.LinearGradientBrush gradient &&
+            gradient.GradientStops.Count >= 3 &&
+            gradient.GradientStops[0].Color == (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(top) &&
+            gradient.GradientStops[gradient.GradientStops.Count - 1].Color ==
+                (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(bottom);
+
+        return Glossy(window.Background, "#103568", "#06162F")
+            && Solid(window.FindResource("SurfaceBrush"), "#FFFFFF")
+            && window.FindName("ThemeHeader") is System.Windows.Controls.Border header
+            && Glossy(header.Background, "#245A9A", "#071F46")
+            && window.FindName("HeaderTitle") is System.Windows.Controls.TextBlock title
+            && Solid(title.Foreground, "#FFFFFF")
+            && window.FindName("ConnectionScroll") is System.Windows.Controls.ScrollViewer scroll
+            && Solid(scroll.Background, "#FFFFFF")
+            && window.FindName("ActionFooter") is System.Windows.Controls.Border footer
+            && Solid(footer.Background, "#FFFFFF")
+            && window.FindName("HostInput") is System.Windows.Controls.TextBox host
+            && Solid(host.Background, "#FFFFFF") && Solid(host.Foreground, "#10264A")
+            && window.FindName("PasswordInput") is System.Windows.Controls.PasswordBox password
+            && Solid(password.Background, "#FFFFFF") && Solid(password.Foreground, "#10264A")
+            && window.FindName("CheckButton") is System.Windows.Controls.Button primary
+            && Glossy(primary.Background, "#245A9A", "#071F46")
+            && Solid(primary.Foreground, "#FFFFFF")
+            && window.FindName("RefreshButton") is System.Windows.Controls.Button secondary
+            && Solid(secondary.Background, "#FFFFFF")
+            && window.FindName("SavedRouterInput") is System.Windows.Controls.ComboBox combo
+            && Solid(combo.Background, "#FFFFFF")
+            && window.FindName("SavedExpander") is System.Windows.Controls.Expander section
+            && Solid(section.Background, "#FFFFFF");
     }
 
     // Packaging supplies the exact checked-out Git revision to every smoke process.
