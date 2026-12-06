@@ -100,4 +100,44 @@ public sealed partial class DatabaseDurabilityTests
         }
         using var released = session.AcquireQualificationOperation(generation);
     }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void ManagedPppoeJournalRejectsOldGenerationAfterEquivalentRestore()
+    {
+        using var file = new TestFile();
+        string directory = Path.GetDirectoryName(file.Path)!;
+        string root = Path.Combine(directory, "managed");
+        Directory.CreateDirectory(root);
+        string backup = Path.Combine(directory, "equivalent.hmk");
+        string precaution = Path.Combine(directory, "precaution.hmk");
+        byte[] password = "synthetic-backup-password"u8.ToArray();
+        Guid previous;
+        PppoeDisableJournalRow retained;
+        ManagedPppoeDisableJournal previousJournal;
+        using (var session = ManagedDatabase.OpenSession(root))
+        {
+            previous = session.Generation;
+            previousJournal = new ManagedPppoeDisableJournal(session);
+            var intent = PppoeJournalIntent(SeedPppoeJournalRouter(session.DatabasePath));
+            var prepared = previousJournal.Prepare(previous, intent);
+            Assert.True(previousJournal.TryAdvance(previous, prepared, PppoeDisableIntentState.DispatchStarted));
+            retained = previousJournal.Read(previous, prepared.OperationId)!;
+            EncryptedDatabaseBackup.Create(session.DatabasePath, backup, password);
+        }
+        var restored = ManagedDatabase.ActivateRestore(root, previous, backup, precaution,
+            password, password, allowUnavailableCredentials: false);
+        Assert.NotEqual(previous, restored.Generation);
+        using var reopened = ManagedDatabase.OpenSession(root);
+        var journal = new ManagedPppoeDisableJournal(reopened);
+        Assert.Equal(restored.Generation, reopened.Generation);
+        Assert.Throws<ObjectDisposedException>(() => previousJournal.Read(previous, retained.OperationId));
+        Assert.Throws<InvalidOperationException>(() => journal.Read(previous, retained.OperationId));
+        Assert.Throws<InvalidOperationException>(() => journal.TryAdvance(previous, retained,
+            PppoeDisableIntentState.Indeterminate));
+        Assert.Equal(retained, journal.Read(reopened.Generation, retained.OperationId));
+        Assert.True(journal.TryAdvance(reopened.Generation, retained, PppoeDisableIntentState.Indeterminate));
+        Assert.Equal(PppoeDisableIntentState.Indeterminate,
+            journal.Read(reopened.Generation, retained.OperationId)!.State);
+    }
 }
