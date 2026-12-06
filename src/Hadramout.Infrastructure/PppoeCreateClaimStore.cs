@@ -7,7 +7,8 @@ namespace Hadramout.Infrastructure;
 internal sealed class PppoeCreateClaimStore(string databasePath)
 {
     internal PppoeCreateDispatchClaim Claim(PppoeCreateIntent fresh, Guid claimId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<SqliteConnection, SqliteTransaction>? requireCurrentBinding = null)
     {
         ArgumentNullException.ThrowIfNull(fresh);
         cancellationToken.ThrowIfCancellationRequested();
@@ -18,6 +19,7 @@ internal sealed class PppoeCreateClaimStore(string databasePath)
             ?? throw Conflict();
         var history = ReadAll(c, tx, intents);
         var claim = PppoeCreateDispatchClaim.Claim(retained, fresh, claimId, history);
+        requireCurrentBinding?.Invoke(c, tx);
         cancellationToken.ThrowIfCancellationRequested();
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;

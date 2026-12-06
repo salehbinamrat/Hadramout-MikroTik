@@ -108,6 +108,57 @@ internal sealed class ManagedOrdinaryApiConnection
             cancellationToken, PersistPreparation);
     }
 
+    // Claim admission only: no router command or transferable dispatch authority.
+    // Reject a known claimed operation before network I/O; the transaction
+    // independently checks the entire retained history again.
+    internal Task<PppoeCreateDispatchClaim> ClaimEnteredCreateAsync(Guid generation,
+        PppoeCreateIntent expected, Guid claimId, ReadOnlyMemory<byte> username,
+        ReadOnlyMemory<byte> password, CancellationToken cancellationToken = default)
+    {
+        ValidateClaim(expected, claimId);
+        return RunEnteredCompletedAsync(generation, expected.Target, username, password,
+            (t, u, p, token) => ObserveClaimAsync(t, expected, u, p, token),
+            cancellationToken, (fresh, stamp, token) => PersistClaim(fresh, claimId, stamp, token));
+    }
+
+    internal Task<PppoeCreateDispatchClaim> ClaimSavedCreateAsync(Guid generation,
+        PppoeCreateIntent expected, Guid claimId, CancellationToken cancellationToken = default)
+    {
+        ValidateClaim(expected, claimId);
+        return RunSavedCompletedAsync(generation, expected.Target,
+            (t, u, p, token) => ObserveClaimAsync(t, expected, u, p, token),
+            cancellationToken, (fresh, stamp, token) => PersistClaim(fresh, claimId, stamp, token));
+    }
+
+    private static void ValidateClaim(PppoeCreateIntent expected, Guid claimId)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        if (claimId == Guid.Empty) throw new ArgumentException("Claim identity required.", nameof(claimId));
+        ValidatePreparation(expected.OperationId, expected.Username, expected.ExpectedProfile.Name);
+    }
+
+    private async Task<PppoeCreateIntent> ObserveClaimAsync(OrdinaryApiTarget target,
+        PppoeCreateIntent expected, ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password,
+        CancellationToken cancellationToken)
+    {
+        if (new PppoeCreateIntentStore(session.DatabasePath).Read(expected.OperationId) != expected ||
+            new PppoeCreateClaimStore(session.DatabasePath).Read(expected.OperationId) is not null)
+            throw ClaimConflict();
+        cancellationToken.ThrowIfCancellationRequested();
+        var fresh = await ObserveCreateAsync(target, expected.OperationId, username, password,
+            expected.Username, expected.ExpectedProfile.Name, cancellationToken).ConfigureAwait(false);
+        if (fresh != expected) throw ClaimConflict();
+        return fresh;
+    }
+
+    private PppoeCreateDispatchClaim PersistClaim(PppoeCreateIntent fresh, Guid claimId, byte[]? stamp,
+        CancellationToken cancellationToken) =>
+        new PppoeCreateClaimStore(session.DatabasePath).Claim(fresh, claimId, cancellationToken,
+            CurrentBindingGuard(fresh.Target, stamp));
+
+    private static InvalidOperationException ClaimConflict() =>
+        new("Exact prepared, unclaimed PPPoE creation required; explicit review required.");
+
     private static void ValidatePreparation(Guid operationId, string accountName, string profileName)
     {
         if (operationId == Guid.Empty) throw new ArgumentException("Operation identity required.", nameof(operationId));
@@ -133,19 +184,29 @@ internal sealed class ManagedOrdinaryApiConnection
         // check, when required, runs in the same write transaction as the insert.
         // No network I/O or cancellation check after a successful commit.
         return new PppoeCreateIntentStore(session.DatabasePath).Prepare(intent, cancellationToken,
-            stamp is null ? null : (connection, tx) =>
-            {
-                ManagedOrdinaryApiCredentials.RequireExactTarget(connection, tx, intent.Target);
-                var current = OrdinaryApiCredentialBinding.OpenBound(connection, tx, intent.Target)
-                    ?? throw BindingConflict();
-                using var credential = current.Lease;
-                if (!CryptographicOperations.FixedTimeEquals(stamp, current.Stamp)) throw BindingConflict();
-            });
+            CurrentBindingGuard(intent.Target, stamp));
     }
 
-    private async Task<T> RunSavedAsync<T>(Guid generation, OrdinaryApiTarget expected,
+    private static Action<SqliteConnection, SqliteTransaction>? CurrentBindingGuard(
+        OrdinaryApiTarget target, byte[]? stamp) =>
+        stamp is null ? null : (connection, tx) =>
+        {
+            ManagedOrdinaryApiCredentials.RequireExactTarget(connection, tx, target);
+            var current = OrdinaryApiCredentialBinding.OpenBound(connection, tx, target)
+                ?? throw BindingConflict();
+            using var credential = current.Lease;
+            if (!CryptographicOperations.FixedTimeEquals(stamp, current.Stamp)) throw BindingConflict();
+        };
+
+    private Task<T> RunSavedAsync<T>(Guid generation, OrdinaryApiTarget expected,
         Func<OrdinaryApiTarget, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, CancellationToken, Task<T>> operation,
-        CancellationToken cancellationToken, Func<T, byte[]?, CancellationToken, T>? complete = null)
+        CancellationToken cancellationToken, Func<T, byte[]?, CancellationToken, T>? complete = null) =>
+        RunSavedCompletedAsync(generation, expected, operation, cancellationToken,
+            complete ?? ((result, _, _) => result));
+
+    private async Task<TResult> RunSavedCompletedAsync<T, TResult>(Guid generation, OrdinaryApiTarget expected,
+        Func<OrdinaryApiTarget, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken, Func<T, byte[]?, CancellationToken, TResult> complete)
     {
         ArgumentNullException.ThrowIfNull(expected);
         cancellationToken.ThrowIfCancellationRequested();
@@ -170,7 +231,7 @@ internal sealed class ManagedOrdinaryApiConnection
         if (!CryptographicOperations.FixedTimeEquals(bound.Stamp, current.Stamp))
             throw BindingConflict();
         cancellationToken.ThrowIfCancellationRequested();
-        return complete is null ? result : complete(result, bound.Stamp, cancellationToken);
+        return complete(result, bound.Stamp, cancellationToken);
     }
 
     private (RouterCredentialLease Lease, byte[] Stamp) LoadBound(OrdinaryApiTarget target)
@@ -195,10 +256,17 @@ internal sealed class ManagedOrdinaryApiConnection
     private static InvalidOperationException BindingConflict() =>
         new("Explicit current ordinary API credential binding required; review saved credentials.");
 
-    private async Task<T> RunAsync<T>(Guid generation, OrdinaryApiTarget expected,
+    private Task<T> RunAsync<T>(Guid generation, OrdinaryApiTarget expected,
         ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password,
         Func<OrdinaryApiTarget, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, CancellationToken, Task<T>> operation,
-        CancellationToken cancellationToken, Func<T, byte[]?, CancellationToken, T>? complete = null)
+        CancellationToken cancellationToken, Func<T, byte[]?, CancellationToken, T>? complete = null) =>
+        RunEnteredCompletedAsync(generation, expected, username, password, operation, cancellationToken,
+            complete ?? ((result, _, _) => result));
+
+    private async Task<TResult> RunEnteredCompletedAsync<T, TResult>(Guid generation, OrdinaryApiTarget expected,
+        ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password,
+        Func<OrdinaryApiTarget, ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, CancellationToken, Task<T>> operation,
+        CancellationToken cancellationToken, Func<T, byte[]?, CancellationToken, TResult> complete)
     {
         ArgumentNullException.ThrowIfNull(expected);
         cancellationToken.ThrowIfCancellationRequested();
@@ -221,7 +289,7 @@ internal sealed class ManagedOrdinaryApiConnection
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!retained.Equals(store.Read(retained.RouterId))) throw Conflict();
                 cancellationToken.ThrowIfCancellationRequested();
-                return complete is null ? result : complete(result, null, cancellationToken);
+                return complete(result, null, cancellationToken);
             }
             finally { CryptographicOperations.ZeroMemory(pass); }
         }
