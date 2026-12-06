@@ -70,6 +70,10 @@ public sealed partial class DatabaseDurabilityTests
         {
             var journal = new PppoeDisableJournalStore(file.Path);
             var retained = journal.Prepare(PppoeJournalIntent(router));
+            using (var c = DatabaseStore.OpenExisting(file.Path))
+                RecreateLegacyFixture(c, 36);
+            using (var c = DatabaseStore.OpenExisting(file.Path))
+                Assert.Equal(37L, Scalar(c, "PRAGMA user_version;"));
             Assert.Null(store.Read(router));
             if (scenario == "legacy-match") Assert.True(store.Enroll(target));
             else
