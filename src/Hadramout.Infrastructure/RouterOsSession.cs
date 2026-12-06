@@ -173,6 +173,35 @@ internal sealed class RouterOsSession : IDisposable
         }, timeout, cancellationToken);
     }
 
+    // P19a: independent read-only qualification. The session wrapper enforces
+    // authenticated exclusive TLS and the existing bounded command deadline.
+    internal Task<PppoeLocalAccount?> ReadPppoeLocalAccountAsync(string username,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        PppoeRecords.ValidateName(username, nameof(username));
+        return WithReadSessionAsync((stream, token) =>
+            ReadPppoeLocalAccountCoreAsync(stream, username, token), timeout, cancellationToken);
+    }
+
+    // Caller owns the authenticated exclusive stream and closes it on failure.
+    // Not exposed to the desktop or production command dispatch.
+    internal static async Task<PppoeLocalAccount?> ReadPppoeLocalAccountCoreAsync(
+        Stream stream, string username, CancellationToken token)
+    {
+        PppoeRecords.ValidateName(username, nameof(username));
+        token.ThrowIfCancellationRequested();
+        var family = RouterOsInventory.ClassifyVersion(
+            await ReadVersionCoreAsync(stream, token).ConfigureAwait(false));
+        if (family is not (RouterOsFamily.V6 or RouterOsFamily.V7))
+            throw new NotSupportedException("Unsupported RouterOS family for PPP local read.");
+        var rows = await ReadCommandAsync(stream,
+            ["/ppp/secret/print"u8.ToArray(), "=.proplist=.id,name,profile,service,disabled"u8.ToArray(),
+                UserManager6Records.Query("name", username)],
+            words => PppoeRecords.ParseAccount(words, username), 1, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return rows.Count == 0 ? null : rows[0];
+    }
+
     // UM7 uses its own menu and name identity; never fall back to the legacy menu.
     // Local Hotspot adapter; never queries RADIUS credentials or remote secrets.
     internal Task<HotspotLocalUser?> FindHotspotLocalUserAsync(string username,
