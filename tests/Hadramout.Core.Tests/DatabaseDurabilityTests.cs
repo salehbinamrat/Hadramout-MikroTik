@@ -3972,13 +3972,14 @@ public sealed partial class DatabaseDurabilityTests
     // guard in sync with new migrations; never silently leave a newer table behind.
     internal static void RecreateLegacyFixture(SqliteConnection c, int version)
     {
-        if (version is < 1 or > 37) throw new ArgumentOutOfRangeException(nameof(version));
-        Assert.Equal(38, DatabaseStore.CurrentSchemaVersion);
+        if (version is < 1 or > 38) throw new ArgumentOutOfRangeException(nameof(version));
+        Assert.Equal(39, DatabaseStore.CurrentSchemaVersion);
         Assert.Equal((long)DatabaseStore.CurrentSchemaVersion, Scalar(c, "PRAGMA user_version;"));
         using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "DROP TRIGGER ordinary_api_binding_invalidate_update; DROP TRIGGER ordinary_api_binding_invalidate_delete; DROP TRIGGER ordinary_api_binding_invalidate_insert; DROP TABLE ordinary_api_credential_bindings;";
+        cmd.CommandText = "DROP TRIGGER pppoe_create_exclude_disable; DROP TRIGGER pppoe_create_backend_no_delete; DROP TRIGGER pppoe_create_backend_no_move; DROP TABLE pppoe_create_intents;";
+        if (version < 38) cmd.CommandText += " DROP TRIGGER ordinary_api_binding_invalidate_update; DROP TRIGGER ordinary_api_binding_invalidate_delete; DROP TRIGGER ordinary_api_binding_invalidate_insert; DROP TABLE ordinary_api_credential_bindings;";
         if (version < 37) cmd.CommandText += " DROP TRIGGER ordinary_api_exclude_tls; DROP TRIGGER ordinary_api_journal_scope; DROP TABLE ordinary_api_targets;";
         if (version < 36) cmd.CommandText += " DROP TRIGGER pppoe_disable_backend_no_delete; DROP TRIGGER pppoe_disable_backend_no_move; DROP TABLE pppoe_disable_journal;";
         if (version < 35) cmd.CommandText += " DROP TRIGGER hotspot_recovery_no_ack; DROP TABLE hotspot_creation_recoveries;";
@@ -4022,7 +4023,7 @@ public sealed partial class DatabaseDurabilityTests
 
         cmd.Transaction = null;
         cmd.CommandText = "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%';";
-        Assert.Equal(version == 37 ? 41L : version == 36 ? 40L : version == 35 ? 39L : version == 34 ? 38L : version == 33 ? 37L : version == 32 ? 36L : version == 31 ? 35L : version == 30 ? 34L : version == 29 ? 33L : version == 28 ? 32L : version == 27 ? 31L : version == 26 ? 30L : version == 25 ? 29L : version == 24 ? 28L : version == 23 ? 27L : version == 22 ? 26L : version == 21 ? 25L : version == 20 ? 24L : version == 19 ? 23L : version == 18 ? 22L : version == 17 ? 21L : version == 16 ? 20L : version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
+        Assert.Equal(version == 38 ? 42L : version == 37 ? 41L : version == 36 ? 40L : version == 35 ? 39L : version == 34 ? 38L : version == 33 ? 37L : version == 32 ? 36L : version == 31 ? 35L : version == 30 ? 34L : version == 29 ? 33L : version == 28 ? 32L : version == 27 ? 31L : version == 26 ? 30L : version == 25 ? 29L : version == 24 ? 28L : version == 23 ? 27L : version == 22 ? 26L : version == 21 ? 25L : version == 20 ? 24L : version == 19 ? 23L : version == 18 ? 22L : version == 17 ? 21L : version == 16 ? 20L : version == 15 ? 19L : version == 14 ? 18L : version == 13 ? 17L : version == 12 ? 16L : version == 11 ? 15L : version == 10 ? 14L : version == 9 ? 13L : version == 8 ? 12L : version == 7 ? 11L : version == 6 ? 10L : version == 5 ? 9L : version == 4 ? 8L : version == 3 ? 7L : 6L, (long)cmd.ExecuteScalar()!);
         Assert.Equal((long)version, Scalar(c, "PRAGMA user_version;"));
     }
 
@@ -4064,6 +4065,7 @@ public sealed partial class DatabaseDurabilityTests
     [InlineData(35)]
     [InlineData(36)]
     [InlineData(37)]
+    [InlineData(38)]
     public void EveryLegacyFixtureHasOnlyItsOwnSchemaAndUpgrades(int version)
     {
         using var file = new TestFile();

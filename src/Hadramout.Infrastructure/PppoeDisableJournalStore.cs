@@ -22,6 +22,7 @@ internal sealed class PppoeDisableJournalStore(string databasePath)
             if (existing != row) throw Conflict();
             return existing;
         }
+        PppoeCreateIntentStore.RequireDisableCompatible(c, tx, row);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
