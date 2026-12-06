@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 39;
+    public const int CurrentSchemaVersion = 40;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -338,6 +338,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV39);
             Execute(connection, tx, "PRAGMA user_version=39;");
             version = 39;
+        }
+
+        if (version == 39)
+        {
+            Execute(connection, tx, SchemaV40);
+            Execute(connection, tx, "PRAGMA user_version=40;");
+            version = 40;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1544,5 +1551,22 @@ public static class DatabaseStore
         WHEN OLD.Kind=4 AND (NEW.RouterId<>OLD.RouterId OR NEW.Kind<>OLD.Kind)
             AND EXISTS(SELECT 1 FROM pppoe_create_intents i WHERE i.RouterId=OLD.RouterId)
         BEGIN SELECT RAISE(ABORT,'PPPoE backend has retained creation history'); END;
+        """;
+    // An immutable claim means a possible dispatch, never a confirmed creation.
+    private const string SchemaV40 = """
+        CREATE TABLE pppoe_create_claims (
+            OperationId TEXT NOT NULL PRIMARY KEY REFERENCES pppoe_create_intents(OperationId) ON DELETE RESTRICT
+                CHECK(typeof(OperationId)='text' AND length(OperationId)=36),
+            ClaimId TEXT NOT NULL UNIQUE CHECK(typeof(ClaimId)='text' AND length(ClaimId)=36
+                AND ClaimId<>'00000000-0000-0000-0000-000000000000')
+        );
+        CREATE TRIGGER pppoe_create_claim_insert_guard BEFORE INSERT ON pppoe_create_claims
+        WHEN NOT EXISTS(SELECT 1 FROM pppoe_create_intents WHERE OperationId=NEW.OperationId)
+            OR EXISTS(SELECT 1 FROM pppoe_create_claims WHERE OperationId=NEW.OperationId OR ClaimId=NEW.ClaimId COLLATE NOCASE)
+        BEGIN SELECT RAISE(ABORT,'Conflicting PPPoE create claim'); END;
+        CREATE TRIGGER pppoe_create_claim_no_update BEFORE UPDATE ON pppoe_create_claims
+        BEGIN SELECT RAISE(ABORT,'PPPoE create claim is immutable'); END;
+        CREATE TRIGGER pppoe_create_claim_no_delete BEFORE DELETE ON pppoe_create_claims
+        BEGIN SELECT RAISE(ABORT,'PPPoE create claim is retained'); END;
         """;
 }
