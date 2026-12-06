@@ -104,4 +104,35 @@ public sealed partial class DatabaseDurabilityTests
         service.SaveInitial(session.Generation, router, "user"u8, "pass"u8);
         Assert.True(service.HasBinding(session.Generation, target));
     }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void OrdinaryApiCredentialBindingRejectsRestoreOfEarlierUnboundCredential()
+    {
+        using var file = new TestFile();
+        string directory = Path.GetDirectoryName(file.Path)!;
+        string root = Path.Combine(directory, "managed");
+        Directory.CreateDirectory(root);
+        string backup = Path.Combine(directory, "before.hmk");
+        string precaution = Path.Combine(directory, "precaution.hmk");
+        byte[] password = "synthetic-backup-password"u8.ToArray();
+        Guid generation;
+        OrdinaryApiTarget target;
+        using (var session = ManagedDatabase.OpenSession(root))
+        {
+            generation = session.Generation;
+            target = OrdinaryApiTargetContract.Create(SeedPppoeJournalRouter(session.DatabasePath), "192.168.1.1");
+            Assert.True(new ManagedOrdinaryApiTargets(session).Enroll(generation, target));
+            new RouterCredentialStore(session.DatabasePath).Save(target.RouterId, "user"u8, "pass"u8);
+            EncryptedDatabaseBackup.Create(session.DatabasePath, backup, password);
+            var credentials = new ManagedOrdinaryApiCredentials(session);
+            credentials.ConfirmExisting(generation, target, "user"u8, "pass"u8);
+            Assert.True(credentials.HasBinding(generation, target));
+        }
+        Assert.Throws<InvalidOperationException>(() => ManagedDatabase.ActivateRestore(root, generation,
+            backup, precaution, password, password, allowUnavailableCredentials: false));
+        using var reopened = ManagedDatabase.OpenSession(root);
+        Assert.Equal(generation, reopened.Generation);
+        Assert.True(new ManagedOrdinaryApiCredentials(reopened).HasBinding(generation, target));
+    }
 }
