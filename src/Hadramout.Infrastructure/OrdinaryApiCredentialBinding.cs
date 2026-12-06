@@ -105,13 +105,18 @@ internal static class OrdinaryApiCredentialBinding
         using var a = current.CreateCommand();
         using var b = candidate.CreateCommand();
         const string query = """
-            SELECT b.RouterId, b.Proof, c.UsernameEnvelope, c.PasswordEnvelope
+            SELECT b.RouterId,
+                CASE WHEN typeof(b.Proof)='blob' AND length(b.Proof) BETWEEN 1 AND $max THEN b.Proof END,
+                CASE WHEN typeof(c.UsernameEnvelope)='blob' AND length(c.UsernameEnvelope) BETWEEN 1 AND $max THEN c.UsernameEnvelope END,
+                CASE WHEN typeof(c.PasswordEnvelope)='blob' AND length(c.PasswordEnvelope) BETWEEN 1 AND $max THEN c.PasswordEnvelope END
             FROM ordinary_api_credential_bindings b
-            JOIN router_credentials c ON c.RouterId=b.RouterId
+            LEFT JOIN router_credentials c ON c.RouterId=b.RouterId
             ORDER BY b.RouterId COLLATE BINARY;
             """;
         a.CommandText = query;
         b.CommandText = query;
+        a.Parameters.AddWithValue("$max", RouterCredentialProtector.MaxEnvelopeLength);
+        b.Parameters.AddWithValue("$max", RouterCredentialProtector.MaxEnvelopeLength);
         using var left = a.ExecuteReader();
         using var right = b.ExecuteReader();
         while (true)
@@ -121,7 +126,8 @@ internal static class OrdinaryApiCredentialBinding
             if (!hasLeft) return;
             if (left.GetString(0) != right.GetString(0)) throw RestoreConflict();
             for (int i = 1; i <= 3; i++)
-                if (!left.GetFieldValue<byte[]>(i).AsSpan().SequenceEqual(right.GetFieldValue<byte[]>(i)))
+                if (left.IsDBNull(i) || right.IsDBNull(i) ||
+                    !left.GetFieldValue<byte[]>(i).AsSpan().SequenceEqual(right.GetFieldValue<byte[]>(i)))
                     throw RestoreConflict();
         }
     }
