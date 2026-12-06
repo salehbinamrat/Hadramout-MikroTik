@@ -155,6 +155,25 @@ public sealed partial class DatabaseDurabilityTests
             new PppoeDisableJournalStore(reopened.DatabasePath).Read(operation)!.State);
     }
 
+    [Fact]
+    public void PppoeSnapshotRejectsMalformedRetainedEndpoint()
+    {
+        using var file = new TestFile();
+        Guid router = SeedPppoeJournalRouter(file.Path);
+        var store = new PppoeDisableJournalStore(file.Path);
+        var row = store.Prepare(PppoeJournalIntent(router));
+        using var c = DatabaseStore.OpenExisting(file.Path);
+        // A syntactically valid row with a public endpoint is not valid local scope.
+        Execute(c, "DROP TRIGGER pppoe_disable_update_guard;");
+        Execute(c, "UPDATE pppoe_disable_journal SET Host='8.8.8.8';");
+        Execute(c, """
+            CREATE TRIGGER pppoe_disable_update_guard BEFORE UPDATE ON pppoe_disable_journal
+            BEGIN SELECT RAISE(ABORT,'synthetic damaged fixture'); END;
+            """);
+        Assert.Throws<InvalidOperationException>(() => store.Read(row.OperationId));
+        Assert.Throws<InvalidDataException>(() => DatabaseBackup.ValidateConnection(c, true));
+    }
+
     private static PppoeDisableIntent PppoeJournalIntent(Guid router) =>
         PppoeDisableIntent.Prepare(Guid.NewGuid(), router, "192.168.1.1", 8728,
             new(PppoeDisablePreflightState.NoVisibleSessionConflict,
@@ -165,7 +184,7 @@ public sealed partial class DatabaseDurabilityTests
         using var c = DatabaseStore.Open(path);
         var site = Guid.NewGuid();
         var router = Guid.NewGuid();
-        Execute(c, $"INSERT INTO sites VALUES ('{site.ToString("D").ToUpperInvariant()}','lab-site');");
+        Execute(c, $"INSERT INTO sites VALUES ('{site.ToString("D").ToUpperInvariant()}','lab-site-{site:N}');");
         Execute(c, $"INSERT INTO routers VALUES ('{router.ToString("D").ToUpperInvariant()}','{site.ToString("D").ToUpperInvariant()}','lab-router');");
         Execute(c, $"INSERT INTO backends VALUES ('{Guid.NewGuid().ToString("D").ToUpperInvariant()}','{router.ToString("D").ToUpperInvariant()}',4);");
         return router;
