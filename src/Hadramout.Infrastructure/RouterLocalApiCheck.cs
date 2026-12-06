@@ -11,7 +11,7 @@ public enum RouterLocalApiFailure
     Unreachable, Interrupted, InvalidReply, BusyOrInvalidState, Other
 }
 
-// Explicit ordinary API, private IPv4 only, read-only version check.
+// Explicit ordinary API, private IPv4 only, fixed read-only operations.
 // No TLS downgrade, DNS, saved target, or mutation authorization.
 public static class RouterLocalApiCheck
 {
@@ -48,9 +48,35 @@ public static class RouterLocalApiCheck
         return ip;
     }
 
-    public static async Task<RouterConnectionResult> CheckAsync(string host, int port,
+    public static Task<RouterConnectionResult> CheckAsync(string host, int port,
         ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password,
-        CancellationToken cancellationToken = default, IProgress<RouterReadPhase>? progress = null)
+        CancellationToken cancellationToken = default, IProgress<RouterReadPhase>? progress = null) =>
+        ReadAsync(host, port, username, password, async (stream, token) =>
+        {
+            string version = await RouterOsSession.ReadVersionCoreAsync(stream, token).ConfigureAwait(false);
+            return new RouterConnectionResult(version,
+                RouterOsInventory.ClassifyVersion(version) != RouterOsFamily.Unsupported);
+        }, cancellationToken, progress);
+
+    // Explicit ordinary API only; fixed read-only service entry, no saved
+    // credentials, generic command execution, TLS downgrade or mutation.
+    internal static async Task<PppoeLocalReview?> ReviewPppoeLocalAccountAsync(string host, int port,
+        ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password, string accountName,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        PppoeRecords.ValidateName(accountName, nameof(accountName));
+        return await ReadAsync(host, port, username, password,
+            (stream, token) => RouterOsSession.ReviewPppoeLocalAccountCoreAsync(stream, accountName, token),
+            cancellationToken, null).ConfigureAwait(false);
+    }
+
+    // Private fixed-operation dispatcher: one authenticated socket, one shared
+    // deadline and admission lease; never reconnect or replay on failure.
+    private static async Task<T> ReadAsync<T>(string host, int port,
+        ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password,
+        Func<Stream, CancellationToken, Task<T>> read,
+        CancellationToken cancellationToken, IProgress<RouterReadPhase>? progress)
     {
         cancellationToken.ThrowIfCancellationRequested();
         IPAddress ip = ValidateEndpoint(host, port);
@@ -69,10 +95,9 @@ public static class RouterLocalApiCheck
             using var stream = client.GetStream();
             await RouterOsSession.AuthenticateAsync(stream, username, password, deadline.Token).ConfigureAwait(false);
             progress?.Report(RouterReadPhase.Reading);
-            string version = await RouterOsSession.ReadVersionCoreAsync(stream, deadline.Token).ConfigureAwait(false);
+            T result = await read(stream, deadline.Token).ConfigureAwait(false);
             deadline.Token.ThrowIfCancellationRequested();
-            return new RouterConnectionResult(version,
-                RouterOsInventory.ClassifyVersion(version) != RouterOsFamily.Unsupported);
+            return result;
         }
         catch (Exception ex) when (deadline.IsCancellationRequested)
         {
