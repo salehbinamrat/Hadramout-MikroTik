@@ -126,4 +126,30 @@ public sealed partial class DatabaseDurabilityTests
         }
         using var released = session.AcquireQualificationOperation(generation);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CreatePreparationTransactionGuardAlsoProtectsExactRepeat(bool repeat)
+    {
+        using var file = new TestFile();
+        var target = OrdinaryApiTargetContract.Create(SeedPppoeJournalRouter(file.Path), "192.168.1.1");
+        Assert.True(new OrdinaryApiTargetStore(file.Path).Enroll(target));
+        var intent = CreatePppoeIntent(target);
+        var store = new PppoeCreateIntentStore(file.Path);
+        if (repeat) store.Prepare(intent);
+        using var cancel = new CancellationTokenSource();
+        int checks = 0;
+        Assert.ThrowsAny<OperationCanceledException>(() => store.Prepare(intent, cancel.Token, (c, tx) =>
+        {
+            checks++;
+            cancel.Cancel();
+        }));
+        Assert.Equal(1, checks);
+        Assert.Equal(repeat ? intent : null, store.Read(intent.OperationId));
+        Assert.Throws<InvalidOperationException>(() => store.Prepare(intent, default, (c, tx) =>
+            throw new InvalidOperationException("synthetic binding drift")));
+        Assert.Equal(repeat ? intent : null, store.Read(intent.OperationId));
+        Assert.Equal(intent, store.Prepare(intent));
+    }
 }
