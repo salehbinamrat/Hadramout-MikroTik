@@ -67,6 +67,9 @@ public sealed class PppoeCreateIntentTests
     [InlineData("new")]
     [InlineData("repeat")]
     [InlineData("duplicate-name")]
+    [InlineData("case-duplicate")]
+    [InlineData("disable-operation-id")]
+    [InlineData("different-disable-name")]
     [InlineData("changed-profile")]
     [InlineData("changed-target")]
     [InlineData("same-endpoint-other-router")]
@@ -81,6 +84,8 @@ public sealed class PppoeCreateIntentTests
         var candidate = scenario switch
         {
             "duplicate-name" => Prepare(operation: other),
+            "case-duplicate" => Prepare(operation: other, name: "LAB-USER",
+                preflight: Clear with { ObservedUsername = "LAB-USER" }),
             "changed-profile" => Prepare(profile: "other-plan",
                 preflight: Clear with { Profile = Profile with { Name = "other-plan" } }),
             "changed-target" => Prepare(operation: other, host: "192.168.1.2"),
@@ -92,14 +97,15 @@ public sealed class PppoeCreateIntentTests
         };
         PppoeCreateIntent[] retained = scenario switch
         {
-            "new" or "retained-disable" => [],
+            "new" or "retained-disable" or "disable-operation-id" or "different-disable-name" => [],
             "invalid-retained-set" => [first, first],
             _ => [first]
         };
-        PppoeDisableJournalRow[] disables = scenario == "retained-disable"
-            ? [new(Guid.NewGuid(), Router, first.Target.Host, first.Target.Port, first.Username,
+        PppoeDisableJournalRow[] disables = scenario is "retained-disable" or "disable-operation-id" or "different-disable-name"
+            ? [new(scenario == "disable-operation-id" ? Operation : Guid.NewGuid(), Router, first.Target.Host, first.Target.Port,
+                scenario == "retained-disable" ? first.Username : "different-user",
                 "*A1", Profile.Name, PppoeDisableIntentState.Prepared)] : [];
-        if (scenario is "new" or "repeat" or "different-name" or "different-router")
+        if (scenario is "new" or "repeat" or "different-name" or "different-router" or "different-disable-name")
             Assert.Equal(scenario != "repeat", PppoeCreateIntentContract.RequiresInsert(retained, disables, candidate));
         else Assert.Throws<InvalidOperationException>(() =>
             PppoeCreateIntentContract.RequiresInsert(retained, disables, candidate));
