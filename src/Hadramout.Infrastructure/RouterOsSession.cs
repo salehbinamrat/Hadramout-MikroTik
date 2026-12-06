@@ -329,6 +329,47 @@ internal sealed class RouterOsSession : IDisposable
             : PppoeCreatePreflightState.VisibleSessionConflict, profile);
     }
 
+    internal Task<PppoeDisablePreflight> ReviewPppoeDisableAsync(string username, string expectedRemoteId,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        ValidatePppoeDisableTarget(username, expectedRemoteId);
+        return WithReadSessionAsync((stream, token) =>
+            ReviewPppoeDisableCoreAsync(stream, username, expectedRemoteId, token), timeout, cancellationToken);
+    }
+
+    private static void ValidatePppoeDisableTarget(string username, string expectedRemoteId)
+    {
+        PppoeRecords.ValidateName(username, nameof(username));
+        if (!UserManager6Records.IsOpaqueRemoteId(expectedRemoteId))
+            throw new ArgumentException("Exact previously observed PPP account identity required.", nameof(expectedRemoteId));
+    }
+
+    // A PPP secret scoped to any service can affect other services; do not
+    // treat it as an exclusive PPPoE target. Never infer session disconnection.
+    internal static async Task<PppoeDisablePreflight> ReviewPppoeDisableCoreAsync(Stream stream,
+        string username, string expectedRemoteId, CancellationToken token)
+    {
+        ValidatePppoeDisableTarget(username, expectedRemoteId);
+        await RequirePppoeFamilyAsync(stream, token).ConfigureAwait(false);
+        var first = await ReadPppoeLocalAccountRowsAsync(stream, username, token).ConfigureAwait(false);
+        if (first is null) return new(PppoeDisablePreflightState.LocalAccountNotVisible);
+        if (first.RemoteId != expectedRemoteId)
+            throw new InvalidDataException("PPP disable account identity differs.");
+        if (first.Service != "pppoe")
+            return new(PppoeDisablePreflightState.ServiceScopeConflict, first);
+        if (first.Disabled)
+            return new(PppoeDisablePreflightState.AlreadyDisabled, first);
+        if ((await ReadPppoeActiveSessionsRowsAsync(stream, username, token).ConfigureAwait(false)).Count != 0)
+            return new(PppoeDisablePreflightState.VisibleSessionConflict, first);
+        var second = await ReadPppoeLocalAccountRowsAsync(stream, username, token).ConfigureAwait(false);
+        if (second != first)
+            throw new InvalidDataException("PPP disable account scope changed during review.");
+        var sessions = await ReadPppoeActiveSessionsRowsAsync(stream, username, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return new(sessions.Count == 0 ? PppoeDisablePreflightState.NoVisibleSessionConflict
+            : PppoeDisablePreflightState.VisibleSessionConflict, first);
+    }
+
     private static async Task RequirePppoeFamilyAsync(Stream stream, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
