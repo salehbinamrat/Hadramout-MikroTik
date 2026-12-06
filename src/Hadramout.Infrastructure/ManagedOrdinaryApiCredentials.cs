@@ -104,7 +104,7 @@ internal sealed class ManagedOrdinaryApiCredentials(ManagedDatabaseSession sessi
         new OrdinaryApiTargetStore(session.DatabasePath).Read(routerId)
             ?? throw new InvalidOperationException("Explicit ordinary API enrollment required.");
 
-    private static void RequireExactTarget(SqliteConnection connection, SqliteTransaction tx,
+    internal static void RequireExactTarget(SqliteConnection connection, SqliteTransaction tx,
         OrdinaryApiTarget target)
     {
         using var cmd = connection.CreateCommand();
