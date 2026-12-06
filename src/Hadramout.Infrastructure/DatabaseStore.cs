@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 39;
+    public const int CurrentSchemaVersion = 40;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -338,6 +338,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV39);
             Execute(connection, tx, "PRAGMA user_version=39;");
             version = 39;
+        }
+
+        if (version == 39)
+        {
+            Execute(connection, tx, SchemaV40);
+            Execute(connection, tx, "PRAGMA user_version=40;");
+            version = 40;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1544,5 +1551,24 @@ public static class DatabaseStore
         WHEN OLD.Kind=4 AND (NEW.RouterId<>OLD.RouterId OR NEW.Kind<>OLD.Kind)
             AND EXISTS(SELECT 1 FROM pppoe_create_intents i WHERE i.RouterId=OLD.RouterId)
         BEGIN SELECT RAISE(ABORT,'PPPoE backend has retained creation history'); END;
+        """;
+
+    // Separate retained one-shot claim; no acknowledgement or retry path.
+    private const string SchemaV40 = """
+        CREATE TABLE pppoe_create_dispatch (
+            OperationId TEXT NOT NULL PRIMARY KEY REFERENCES pppoe_create_intents(OperationId) ON DELETE RESTRICT
+                CHECK(typeof(OperationId)='text' AND length(OperationId)=36),
+            State INTEGER NOT NULL CHECK(typeof(State)='integer' AND State IN (1,2))
+        );
+        CREATE TRIGGER pppoe_create_dispatch_insert_guard BEFORE INSERT ON pppoe_create_dispatch
+        WHEN NEW.State<>1
+            OR NOT EXISTS(SELECT 1 FROM pppoe_create_intents i WHERE i.OperationId=NEW.OperationId)
+            OR EXISTS(SELECT 1 FROM pppoe_create_dispatch d WHERE d.OperationId=NEW.OperationId)
+        BEGIN SELECT RAISE(ABORT,'Invalid or repeated PPPoE creation claim'); END;
+        CREATE TRIGGER pppoe_create_dispatch_update_guard BEFORE UPDATE ON pppoe_create_dispatch
+        WHEN OLD.OperationId<>NEW.OperationId OR OLD.State<>1 OR NEW.State<>2
+        BEGIN SELECT RAISE(ABORT,'Invalid PPPoE creation claim transition'); END;
+        CREATE TRIGGER pppoe_create_dispatch_no_delete BEFORE DELETE ON pppoe_create_dispatch
+        BEGIN SELECT RAISE(ABORT,'PPPoE creation claim is retained'); END;
         """;
 }
