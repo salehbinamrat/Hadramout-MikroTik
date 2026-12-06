@@ -70,7 +70,7 @@ internal sealed record PppoeCreateDispatchClaim
         string? observedName, bool complete, PppoeLocalAccount? account,
         PppoeLocalProfile? profile)
     {
-        if (observedTarget != Intent.Target || observedName != Intent.Username)
+        if (!Intent.Target.Equals(observedTarget) || observedName != Intent.Username)
             return PppoeCreateRecoveryFinding.ScopeMismatch;
         if (!complete) return PppoeCreateRecoveryFinding.Incomplete;
         if (account is null) return profile is null || profile == Intent.ExpectedProfile
