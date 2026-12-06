@@ -78,6 +78,22 @@ internal sealed class PppoeCreateIntentStore(string databasePath)
         return rows;
     }
 
+    // SQLite NOCASE handles ASCII only. Application admission also uses the
+    // conservative ordinal-ignore-case rule for Unicode identities.
+    internal static void RequireDisableCompatible(SqliteConnection c, SqliteTransaction tx,
+        PppoeDisableJournalRow candidate)
+    {
+        var rows = ReadAll(c, tx);
+        if (rows.Count == 0) return;
+        var history = ReadDisableHistory(c, tx);
+        if (!history.Any(x => x.OperationId == candidate.OperationId))
+            history.Add(candidate);
+        else if (history.Single(x => x.OperationId == candidate.OperationId) != candidate)
+            throw Conflict();
+        if (PppoeCreateIntentContract.RequiresInsert(rows, history, rows[0]))
+            throw Conflict();
+    }
+
     private static List<PppoeDisableJournalRow> ReadDisableHistory(SqliteConnection c, SqliteTransaction tx)
     {
         using var cmd = c.CreateCommand();
