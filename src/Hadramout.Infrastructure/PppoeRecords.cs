@@ -8,6 +8,14 @@ internal sealed record PppoeLocalAccount(string RemoteId, string Username, strin
     internal bool IncludesPppoeService => Service is "pppoe" or "any";
 }
 
+// Configured values only; missing and empty fields remain distinct. They are
+// not resolved against defaults, RADIUS overrides or effective session limits.
+internal sealed record PppoeLocalProfile(string RemoteId, string Name,
+    string? RateLimitRaw, string? OnlyOneRaw, string? SessionTimeoutRaw, string? IdleTimeoutRaw);
+
+// A visible name-matched PPPoE session, not proof of local authentication.
+internal sealed record PppoeActiveSession(string RemoteId, string Username, string? UptimeRaw);
+
 internal static class PppoeRecords
 {
     internal static void ValidateName(string value, string parameter)
@@ -41,4 +49,31 @@ internal static class PppoeRecords
         };
         return new(id!, username, profile, service, disabled);
     }
+
+    internal static PppoeLocalProfile ParseProfile(byte[][] words, string name)
+    {
+        if (UserManager6Records.ReadText(words, "name", 128) != name)
+            throw new InvalidDataException("PPP profile returned a different name.");
+        string? id = UserManager6Records.ReadText(words, ".id", 33);
+        if (!UserManager6Records.IsOpaqueRemoteId(id))
+            throw new InvalidDataException("PPP profile identity invalid.");
+        string? onlyOne = UserManager6Records.ReadText(words, "only-one", 8);
+        if (onlyOne is not (null or "" or "default" or "yes" or "no" or "true" or "false"))
+            throw new InvalidDataException("Unknown PPP profile only-one value.");
+        return new(id!, name, UserManager6Records.ReadText(words, "rate-limit", 512),
+            onlyOne, UserManager6Records.ReadText(words, "session-timeout", 128),
+            UserManager6Records.ReadText(words, "idle-timeout", 128));
+    }
+
+    internal static PppoeActiveSession ParseActiveSession(byte[][] words, string username)
+    {
+        if (UserManager6Records.ReadText(words, "name", 128) != username ||
+            UserManager6Records.ReadText(words, "service", 16) != "pppoe")
+            throw new InvalidDataException("PPP active session scope differs.");
+        string? id = UserManager6Records.ReadText(words, ".id", 33);
+        if (!UserManager6Records.IsOpaqueRemoteId(id))
+            throw new InvalidDataException("PPP active session identity invalid.");
+        return new(id!, username, UserManager6Records.ReadText(words, "uptime", 128));
+    }
+
 }
