@@ -31,7 +31,7 @@ internal enum PppoeCreatePreflightState
 }
 
 internal sealed record PppoeCreatePreflight(PppoeCreatePreflightState State,
-    PppoeLocalProfile? Profile = null);
+    PppoeLocalProfile? Profile = null, string? ObservedUsername = null);
 
 // Diagnostic states only; none grants permission to change the router.
 internal enum PppoeDisablePreflightState
