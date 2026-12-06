@@ -142,4 +142,47 @@ public sealed partial class DatabaseDurabilityTests
         Execute(damaged, "DROP TRIGGER ordinary_api_target_no_update;");
         Assert.Throws<InvalidDataException>(() => DatabaseBackup.ValidateConnection(damaged, true));
     }
+
+    [Fact]
+    public void OrdinaryApiSnapshotRejectsMalformedRetainedAddress()
+    {
+        using var file = new TestFile();
+        var target = OrdinaryApiTargetContract.Create(SeedPppoeJournalRouter(file.Path), "192.168.1.1");
+        Assert.True(new OrdinaryApiTargetStore(file.Path).Enroll(target));
+        using var c = DatabaseStore.OpenExisting(file.Path);
+        Execute(c, "DROP TRIGGER ordinary_api_target_no_update;");
+        Execute(c, "UPDATE ordinary_api_targets SET Host='8.8.8.8';");
+        Execute(c, """
+            CREATE TRIGGER ordinary_api_target_no_update BEFORE UPDATE ON ordinary_api_targets
+            BEGIN SELECT RAISE(ABORT,'synthetic malformed fixture'); END;
+            """);
+        Assert.Throws<InvalidDataException>(() => DatabaseBackup.ValidateConnection(c, true));
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void OrdinaryApiManagedRestoreCannotDiscardEnrollment()
+    {
+        using var file = new TestFile();
+        string directory = System.IO.Path.GetDirectoryName(file.Path)!;
+        string root = System.IO.Path.Combine(directory, "managed");
+        Directory.CreateDirectory(root);
+        string backup = System.IO.Path.Combine(directory, "before.hmk");
+        string precaution = System.IO.Path.Combine(directory, "precaution.hmk");
+        byte[] password = "synthetic-backup-password"u8.ToArray();
+        Guid generation;
+        OrdinaryApiTarget target;
+        using (var session = ManagedDatabase.OpenSession(root))
+        {
+            generation = session.Generation;
+            target = OrdinaryApiTargetContract.Create(SeedPppoeJournalRouter(session.DatabasePath), "192.168.1.1");
+            EncryptedDatabaseBackup.Create(session.DatabasePath, backup, password);
+            Assert.True(new OrdinaryApiTargetStore(session.DatabasePath).Enroll(target));
+        }
+        Assert.Throws<InvalidOperationException>(() => ManagedDatabase.ActivateRestore(root, generation,
+            backup, precaution, password, password, allowUnavailableCredentials: false));
+        using var reopened = ManagedDatabase.OpenSession(root);
+        Assert.Equal(generation, reopened.Generation);
+        Assert.Equal(target, new OrdinaryApiTargetStore(reopened.DatabasePath).Read(target.RouterId));
+    }
 }
