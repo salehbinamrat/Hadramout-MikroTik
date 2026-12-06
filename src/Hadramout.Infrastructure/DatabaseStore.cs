@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 38;
+    public const int CurrentSchemaVersion = 39;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -331,6 +331,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV38);
             Execute(connection, tx, "PRAGMA user_version=38;");
             version = 38;
+        }
+
+        if (version == 38)
+        {
+            Execute(connection, tx, SchemaV39);
+            Execute(connection, tx, "PRAGMA user_version=39;");
+            version = 39;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1494,5 +1501,48 @@ public static class DatabaseStore
         BEGIN DELETE FROM ordinary_api_credential_bindings WHERE RouterId=OLD.RouterId; END;
         CREATE TRIGGER ordinary_api_binding_invalidate_insert BEFORE INSERT ON router_credentials
         BEGIN DELETE FROM ordinary_api_credential_bindings WHERE RouterId=NEW.RouterId; END;
+        """;
+
+    // Local preparation only; no dispatch state or credentials.
+    private const string SchemaV39 = """
+        CREATE TABLE pppoe_create_intents (
+            OperationId TEXT NOT NULL PRIMARY KEY CHECK(typeof(OperationId)='text' AND length(OperationId)=36),
+            RouterId TEXT NOT NULL REFERENCES ordinary_api_targets(RouterId) ON DELETE RESTRICT,
+            Host TEXT COLLATE BINARY NOT NULL CHECK(typeof(Host)='text' AND length(Host) BETWEEN 7 AND 15),
+            Port INTEGER NOT NULL CHECK(typeof(Port)='integer' AND Port BETWEEN 1 AND 65535),
+            Username TEXT COLLATE BINARY NOT NULL CHECK(typeof(Username)='text' AND length(Username) BETWEEN 1 AND 128),
+            ProfileId TEXT COLLATE BINARY NOT NULL CHECK(typeof(ProfileId)='text' AND length(ProfileId) BETWEEN 2 AND 33),
+            ProfileName TEXT COLLATE BINARY NOT NULL CHECK(typeof(ProfileName)='text' AND length(ProfileName) BETWEEN 1 AND 128),
+            RateLimit TEXT CHECK(RateLimit IS NULL OR (typeof(RateLimit)='text' AND length(RateLimit)<=512)),
+            OnlyOne TEXT CHECK(OnlyOne IS NULL OR OnlyOne IN ('','default','yes','no','true','false')),
+            SessionTimeout TEXT CHECK(SessionTimeout IS NULL OR (typeof(SessionTimeout)='text' AND length(SessionTimeout)<=128)),
+            IdleTimeout TEXT CHECK(IdleTimeout IS NULL OR (typeof(IdleTimeout)='text' AND length(IdleTimeout)<=128)),
+            UNIQUE(RouterId,Username COLLATE NOCASE)
+        );
+        CREATE TRIGGER pppoe_create_insert_guard BEFORE INSERT ON pppoe_create_intents
+        WHEN NOT EXISTS(SELECT 1 FROM ordinary_api_targets t WHERE t.RouterId=NEW.RouterId AND t.Host=NEW.Host AND t.Port=NEW.Port)
+            OR NOT EXISTS(SELECT 1 FROM backends b WHERE b.RouterId=NEW.RouterId AND b.Kind=4)
+            OR EXISTS(SELECT 1 FROM pppoe_create_intents i WHERE i.OperationId=NEW.OperationId
+                OR (i.RouterId=NEW.RouterId AND i.Username=NEW.Username COLLATE NOCASE))
+            OR EXISTS(SELECT 1 FROM pppoe_disable_journal j WHERE j.OperationId=NEW.OperationId
+                OR (j.RouterId=NEW.RouterId AND (j.Host<>NEW.Host OR j.Port<>NEW.Port OR j.Username=NEW.Username COLLATE NOCASE))
+                OR (j.Host=NEW.Host AND j.Port=NEW.Port AND j.RouterId<>NEW.RouterId))
+        BEGIN SELECT RAISE(ABORT,'Conflicting PPPoE creation preparation'); END;
+        CREATE TRIGGER pppoe_create_no_update BEFORE UPDATE ON pppoe_create_intents
+        BEGIN SELECT RAISE(ABORT,'PPPoE creation preparation is immutable'); END;
+        CREATE TRIGGER pppoe_create_no_delete BEFORE DELETE ON pppoe_create_intents
+        BEGIN SELECT RAISE(ABORT,'PPPoE creation preparation is retained'); END;
+        CREATE TRIGGER pppoe_create_exclude_disable BEFORE INSERT ON pppoe_disable_journal
+        WHEN EXISTS(SELECT 1 FROM pppoe_create_intents i WHERE i.OperationId=NEW.OperationId
+            OR (i.RouterId=NEW.RouterId AND (i.Host<>NEW.Host OR i.Port<>NEW.Port OR i.Username=NEW.Username COLLATE NOCASE))
+            OR (i.Host=NEW.Host AND i.Port=NEW.Port AND i.RouterId<>NEW.RouterId))
+        BEGIN SELECT RAISE(ABORT,'Conflicting PPPoE creation history'); END;
+        CREATE TRIGGER pppoe_create_backend_no_delete BEFORE DELETE ON backends
+        WHEN OLD.Kind=4 AND EXISTS(SELECT 1 FROM pppoe_create_intents i WHERE i.RouterId=OLD.RouterId)
+        BEGIN SELECT RAISE(ABORT,'PPPoE backend has retained creation history'); END;
+        CREATE TRIGGER pppoe_create_backend_no_move BEFORE UPDATE ON backends
+        WHEN OLD.Kind=4 AND (NEW.RouterId<>OLD.RouterId OR NEW.Kind<>OLD.Kind)
+            AND EXISTS(SELECT 1 FROM pppoe_create_intents i WHERE i.RouterId=OLD.RouterId)
+        BEGIN SELECT RAISE(ABORT,'PPPoE backend has retained creation history'); END;
         """;
 }
