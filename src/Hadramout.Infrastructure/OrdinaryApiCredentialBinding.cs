@@ -93,4 +93,39 @@ internal static class OrdinaryApiCredentialBinding
         if (!matches) throw new InvalidOperationException("Explicit credential confirmation did not match.");
         if (!HasBinding(c, tx, target)) Record(c, tx, target);
     }
+
+    // A restored snapshot must not silently introduce, roll back or drop
+    // an explicit receipt. Compare ciphertext only; no decrypt on restore.
+    internal static void RequireEquivalentForRestore(string currentPath, string candidatePath)
+    {
+        using var current = DatabaseBackup.OpenRaw(currentPath, SqliteOpenMode.ReadOnly);
+        using var candidate = DatabaseBackup.OpenRaw(candidatePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(current);
+        DatabaseBackup.RequireIdentity(candidate);
+        using var a = current.CreateCommand();
+        using var b = candidate.CreateCommand();
+        const string query = """
+            SELECT b.RouterId, b.Proof, c.UsernameEnvelope, c.PasswordEnvelope
+            FROM ordinary_api_credential_bindings b
+            JOIN router_credentials c ON c.RouterId=b.RouterId
+            ORDER BY b.RouterId COLLATE BINARY;
+            """;
+        a.CommandText = query;
+        b.CommandText = query;
+        using var left = a.ExecuteReader();
+        using var right = b.ExecuteReader();
+        while (true)
+        {
+            bool hasLeft = left.Read(), hasRight = right.Read();
+            if (hasLeft != hasRight) throw RestoreConflict();
+            if (!hasLeft) return;
+            if (left.GetString(0) != right.GetString(0)) throw RestoreConflict();
+            for (int i = 1; i <= 3; i++)
+                if (!left.GetFieldValue<byte[]>(i).AsSpan().SequenceEqual(right.GetFieldValue<byte[]>(i)))
+                    throw RestoreConflict();
+        }
+    }
+
+    private static InvalidOperationException RestoreConflict() =>
+        new("Ordinary API credential binding differs; explicit restore review required.");
 }
