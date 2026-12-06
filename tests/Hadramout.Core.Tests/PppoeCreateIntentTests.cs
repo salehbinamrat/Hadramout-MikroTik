@@ -13,10 +13,32 @@ public sealed class PppoeCreateIntentTests
 
     private static PppoeCreateIntent Prepare(Guid? operation = null, string name = "lab-user",
         string profile = "lab-plan", PppoeCreatePreflight? preflight = null, Guid? router = null,
-        string host = "192.168.1.1", int port = 8728) =>
-        PppoeCreateIntent.Prepare(operation ?? Operation,
-            OrdinaryApiTargetContract.Create(router ?? Router, host, port),
-            name, profile, preflight ?? Clear);
+        string host = "192.168.1.1", int port = 8728)
+    {
+        var target = OrdinaryApiTargetContract.Create(router ?? Router, host, port);
+        return PppoeCreateIntent.Prepare(operation ?? Operation, target,
+            name, profile, (preflight ?? Clear) with { ObservedTarget = target });
+    }
+
+    [Theory]
+    [InlineData("unbound")]
+    [InlineData("router")]
+    [InlineData("address")]
+    [InlineData("port")]
+    public void CannotTransferPreparationEvidenceBetweenTargets(string scenario)
+    {
+        var target = OrdinaryApiTargetContract.Create(Router, "192.168.1.1");
+        OrdinaryApiTarget? observed = scenario switch
+        {
+            "unbound" => null,
+            "router" => OrdinaryApiTargetContract.Create(Guid.NewGuid(), target.Host, target.Port),
+            "address" => OrdinaryApiTargetContract.Create(Router, "192.168.1.2", target.Port),
+            _ => OrdinaryApiTargetContract.Create(Router, target.Host, 8729)
+        };
+        var foreignEvidence = Clear with { ObservedTarget = observed };
+        Assert.Throws<ArgumentException>(() => PppoeCreateIntent.Prepare(
+            Operation, target, "lab-user", "lab-plan", foreignEvidence));
+    }
 
     [Fact]
     public void PreparedIntentRetainsExactNameProfileAndEndpoint()

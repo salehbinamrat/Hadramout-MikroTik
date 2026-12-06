@@ -29,10 +29,11 @@ internal sealed record PppoeCreateIntent
         PppoeRecords.ValidateName(username, nameof(username));
         PppoeRecords.ValidateName(profileName, nameof(profileName));
         if (preflight.State != PppoeCreatePreflightState.NoVisibleLocalConflict ||
+            !target.Equals(preflight.ObservedTarget) ||
             preflight.ObservedUsername != username ||
             preflight.Profile is not { } profile ||
             profile.Name != profileName || !UserManager6Records.IsOpaqueRemoteId(profile.RemoteId))
-            throw new ArgumentException("Exact name and profile preflight evidence required.", nameof(preflight));
+            throw new ArgumentException("Exact target, name and profile preflight evidence required.", nameof(preflight));
         return new(operationId, target, username, profile);
     }
 }
