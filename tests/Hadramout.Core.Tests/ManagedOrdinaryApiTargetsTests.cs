@@ -128,4 +128,42 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Equal(retained, service.ReadBoundDisable(session.Generation, retained.OperationId));
         Assert.Null(service.ReadBoundDisable(session.Generation, Guid.NewGuid()));
     }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void ManagedOrdinaryApiEnrollmentRejectsStaleGenerationAfterEquivalentRestore()
+    {
+        using var file = new TestFile();
+        string directory = Path.GetDirectoryName(file.Path)!;
+        string root = Path.Combine(directory, "managed");
+        Directory.CreateDirectory(root);
+        string backup = Path.Combine(directory, "equivalent.hmk");
+        string precaution = Path.Combine(directory, "precaution.hmk");
+        byte[] password = "synthetic-backup-password"u8.ToArray();
+        Guid previous;
+        OrdinaryApiTarget target;
+        PppoeDisableJournalRow retained;
+        ManagedOrdinaryApiTargets oldService;
+        using (var session = ManagedDatabase.OpenSession(root))
+        {
+            previous = session.Generation;
+            oldService = new ManagedOrdinaryApiTargets(session);
+            var intent = PppoeJournalIntent(SeedPppoeJournalRouter(session.DatabasePath));
+            target = OrdinaryApiTargetContract.Create(intent.RouterId, intent.Host, intent.Port);
+            Assert.True(oldService.Enroll(previous, target));
+            retained = oldService.PrepareDisable(previous, intent);
+            EncryptedDatabaseBackup.Create(session.DatabasePath, backup, password);
+        }
+        var restored = ManagedDatabase.ActivateRestore(root, previous, backup, precaution,
+            password, password, allowUnavailableCredentials: false);
+        Assert.NotEqual(previous, restored.Generation);
+        using var reopened = ManagedDatabase.OpenSession(root);
+        var service = new ManagedOrdinaryApiTargets(reopened);
+        Assert.Throws<ObjectDisposedException>(() => oldService.Read(previous, target.RouterId));
+        Assert.Throws<InvalidOperationException>(() => service.Read(previous, target.RouterId));
+        Assert.Throws<InvalidOperationException>(() => service.ReadBoundDisable(previous, retained.OperationId));
+        Assert.Equal(target, service.Read(reopened.Generation, target.RouterId));
+        Assert.Equal(retained, service.ReadBoundDisable(reopened.Generation, retained.OperationId));
+        Assert.False(service.Enroll(reopened.Generation, target));
+    }
 }
