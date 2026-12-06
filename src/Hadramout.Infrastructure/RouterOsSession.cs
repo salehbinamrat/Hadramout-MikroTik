@@ -295,6 +295,40 @@ internal sealed class RouterOsSession : IDisposable
         return new PppoeLocalReview(account, profile, sessions);
     }
 
+    internal Task<PppoeCreatePreflight> ReviewPppoeCreateAsync(string username, string profileName,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        PppoeRecords.ValidateName(username, nameof(username));
+        PppoeRecords.ValidateName(profileName, nameof(profileName));
+        return WithReadSessionAsync((stream, token) =>
+            ReviewPppoeCreateCoreAsync(stream, username, profileName, token), timeout, cancellationToken);
+    }
+
+    // Read-only diagnostic: any visible local PPP name is a conflict, including
+    // other services. Name-matched PPPoE sessions may be externally authenticated.
+    // A clear observation is not a reservation, atomic snapshot or permission to write.
+    internal static async Task<PppoeCreatePreflight> ReviewPppoeCreateCoreAsync(Stream stream,
+        string username, string profileName, CancellationToken token)
+    {
+        PppoeRecords.ValidateName(username, nameof(username));
+        PppoeRecords.ValidateName(profileName, nameof(profileName));
+        await RequirePppoeFamilyAsync(stream, token).ConfigureAwait(false);
+        if (await ReadPppoeLocalAccountRowsAsync(stream, username, token).ConfigureAwait(false) is not null)
+            return new(PppoeCreatePreflightState.LocalNameVisible);
+        var profile = await ReadPppoeProfileRowsAsync(stream, profileName, token).ConfigureAwait(false);
+        if (profile is null) return new(PppoeCreatePreflightState.ProfileNotVisible);
+        if ((await ReadPppoeActiveSessionsRowsAsync(stream, username, token).ConfigureAwait(false)).Count != 0)
+            return new(PppoeCreatePreflightState.VisibleSessionConflict, profile);
+        if (await ReadPppoeProfileRowsAsync(stream, profileName, token).ConfigureAwait(false) != profile)
+            throw new InvalidDataException("PPP create profile changed during review.");
+        if (await ReadPppoeLocalAccountRowsAsync(stream, username, token).ConfigureAwait(false) is not null)
+            return new(PppoeCreatePreflightState.LocalNameVisible, profile);
+        var sessions = await ReadPppoeActiveSessionsRowsAsync(stream, username, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return new(sessions.Count == 0 ? PppoeCreatePreflightState.NoVisibleLocalConflict
+            : PppoeCreatePreflightState.VisibleSessionConflict, profile);
+    }
+
     private static async Task RequirePppoeFamilyAsync(Stream stream, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
