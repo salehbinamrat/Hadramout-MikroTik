@@ -141,4 +141,23 @@ public sealed class PppoeOrdinaryApiTests
             host, port, "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), account));
         Assert.False(listener.Pending());
     }
+
+    [Theory]
+    [InlineData(true, "*A1", "lab-plan")]
+    [InlineData(true, "lab-user", "*A1")]
+    [InlineData(false, "*A1", "*A1")]
+    [InlineData(false, "lab-user", "invalid-id")]
+    public async Task PreflightInvalidTargetRejectedBeforeConnecting(bool create, string name, string target)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        Task Read() => create
+            ? RouterLocalApiCheck.ReviewPppoeCreateAsync("127.0.0.1", port,
+                "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), name, target)
+            : RouterLocalApiCheck.ReviewPppoeDisableAsync("127.0.0.1", port,
+                "synthetic-user"u8.ToArray(), "synthetic-password"u8.ToArray(), name, target);
+        await Assert.ThrowsAnyAsync<ArgumentException>(Read);
+        Assert.False(listener.Pending());
+    }
 }
