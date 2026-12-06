@@ -10,16 +10,21 @@ internal sealed class PppoeCreateIntentStore(string databasePath)
             RateLimit,OnlyOne,SessionTimeout,IdleTimeout FROM pppoe_create_intents
         """;
 
-    internal PppoeCreateIntent Prepare(PppoeCreateIntent intent)
+    internal PppoeCreateIntent Prepare(PppoeCreateIntent intent,
+        CancellationToken cancellationToken = default,
+        Action<SqliteConnection, SqliteTransaction>? requireCurrentBinding = null)
     {
         ArgumentNullException.ThrowIfNull(intent);
+        cancellationToken.ThrowIfCancellationRequested();
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
         RequireScope(c, tx, intent);
         var rows = ReadAll(c, tx);
         var history = ReadDisableHistory(c, tx);
-        if (!PppoeCreateIntentContract.RequiresInsert(rows, history, intent))
-            return rows.Single(x => x.OperationId == intent.OperationId);
+        bool insert = PppoeCreateIntentContract.RequiresInsert(rows, history, intent);
+        requireCurrentBinding?.Invoke(c, tx);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!insert) return rows.Single(x => x.OperationId == intent.OperationId);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -42,6 +47,7 @@ internal sealed class PppoeCreateIntentStore(string databasePath)
         try { cmd.ExecuteNonQuery(); }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
         { throw new InvalidOperationException("Conflicting PPPoE creation reservation.", ex); }
+        cancellationToken.ThrowIfCancellationRequested();
         tx.Commit();
         return intent;
     }
