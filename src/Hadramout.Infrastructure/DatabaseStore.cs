@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 36;
+    public const int CurrentSchemaVersion = 37;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -317,6 +317,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV36);
             Execute(connection, tx, "PRAGMA user_version=36;");
             version = 36;
+        }
+
+        if (version == 36)
+        {
+            Execute(connection, tx, SchemaV37);
+            Execute(connection, tx, "PRAGMA user_version=37;");
+            version = 37;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1432,5 +1439,37 @@ public static class DatabaseStore
         WHEN OLD.Kind=4 AND (NEW.RouterId<>OLD.RouterId OR NEW.Kind<>OLD.Kind)
             AND EXISTS(SELECT 1 FROM pppoe_disable_journal j WHERE j.RouterId=OLD.RouterId)
         BEGIN SELECT RAISE(ABORT,'PPPoE backend has retained intent history'); END;
+        """;
+
+    // Explicit ordinary API configuration, separate from pinned TLS trust.
+    // Never synthesize enrollment from legacy operation rows.
+    private const string SchemaV37 = """
+        CREATE TABLE ordinary_api_targets (
+            RouterId TEXT NOT NULL PRIMARY KEY REFERENCES routers(Id) ON DELETE RESTRICT
+                CHECK(typeof(RouterId)='text' AND length(RouterId)=36),
+            Host TEXT COLLATE BINARY NOT NULL CHECK(typeof(Host)='text' AND length(Host) BETWEEN 7 AND 15
+                AND Host NOT GLOB '*[^0-9.]*'),
+            Port INTEGER NOT NULL CHECK(typeof(Port)='integer' AND Port BETWEEN 1 AND 65535),
+            UNIQUE(Host,Port)
+        );
+        CREATE TRIGGER ordinary_api_target_insert_guard BEFORE INSERT ON ordinary_api_targets
+        WHEN EXISTS(SELECT 1 FROM ordinary_api_targets t WHERE t.RouterId=NEW.RouterId OR (t.Host=NEW.Host AND t.Port=NEW.Port))
+            OR EXISTS(SELECT 1 FROM router_targets t WHERE t.RouterId=NEW.RouterId OR (t.Host=NEW.Host AND t.Port=NEW.Port))
+            OR EXISTS(SELECT 1 FROM pppoe_disable_journal j WHERE
+                (j.RouterId=NEW.RouterId AND (j.Host<>NEW.Host OR j.Port<>NEW.Port))
+                OR (j.Host=NEW.Host AND j.Port=NEW.Port AND j.RouterId<>NEW.RouterId))
+        BEGIN SELECT RAISE(ABORT,'Conflicting ordinary API target scope'); END;
+        CREATE TRIGGER ordinary_api_target_no_update BEFORE UPDATE ON ordinary_api_targets
+        BEGIN SELECT RAISE(ABORT,'Explicit target rotation is not implemented'); END;
+        CREATE TRIGGER ordinary_api_target_no_delete BEFORE DELETE ON ordinary_api_targets
+        BEGIN SELECT RAISE(ABORT,'Ordinary API target history is retained'); END;
+        CREATE TRIGGER ordinary_api_exclude_tls BEFORE INSERT ON router_targets
+        WHEN EXISTS(SELECT 1 FROM ordinary_api_targets t WHERE t.RouterId=NEW.RouterId OR (t.Host=NEW.Host AND t.Port=NEW.Port))
+        BEGIN SELECT RAISE(ABORT,'Ordinary API enrollment already retained'); END;
+        CREATE TRIGGER ordinary_api_journal_scope BEFORE INSERT ON pppoe_disable_journal
+        WHEN EXISTS(SELECT 1 FROM ordinary_api_targets t WHERE
+            (t.RouterId=NEW.RouterId AND (t.Host<>NEW.Host OR t.Port<>NEW.Port))
+            OR (t.Host=NEW.Host AND t.Port=NEW.Port AND t.RouterId<>NEW.RouterId))
+        BEGIN SELECT RAISE(ABORT,'Ordinary API enrollment differs from journal scope'); END;
         """;
 }
