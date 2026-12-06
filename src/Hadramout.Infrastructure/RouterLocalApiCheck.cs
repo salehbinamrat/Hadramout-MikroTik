@@ -71,6 +71,31 @@ public static class RouterLocalApiCheck
             cancellationToken, null).ConfigureAwait(false);
     }
 
+    internal static async Task<PppoeCreatePreflight> ReviewPppoeCreateAsync(string host, int port,
+        ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password, string accountName, string profileName,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        PppoeRecords.ValidateName(accountName, nameof(accountName));
+        PppoeRecords.ValidateName(profileName, nameof(profileName));
+        return await ReadAsync(host, port, username, password,
+            (stream, token) => RouterOsSession.ReviewPppoeCreateCoreAsync(stream, accountName, profileName, token),
+            cancellationToken, null).ConfigureAwait(false);
+    }
+
+    internal static async Task<PppoeDisablePreflight> ReviewPppoeDisableAsync(string host, int port,
+        ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password, string accountName, string expectedRemoteId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        PppoeRecords.ValidateName(accountName, nameof(accountName));
+        if (!UserManager6Records.IsOpaqueRemoteId(expectedRemoteId))
+            throw new ArgumentException("Exact previously observed PPP account identity required.", nameof(expectedRemoteId));
+        return await ReadAsync(host, port, username, password,
+            (stream, token) => RouterOsSession.ReviewPppoeDisableCoreAsync(stream, accountName, expectedRemoteId, token),
+            cancellationToken, null).ConfigureAwait(false);
+    }
+
     // Private fixed-operation dispatcher: one authenticated socket, one shared
     // deadline and admission lease; never reconnect or replay on failure.
     private static async Task<T> ReadAsync<T>(string host, int port,
