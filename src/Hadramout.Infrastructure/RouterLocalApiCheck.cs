@@ -96,6 +96,19 @@ public static class RouterLocalApiCheck
             cancellationToken, null).ConfigureAwait(false);
     }
 
+    // The endpoint is taken only from the immutable local intent; callers
+    // cannot supply a different endpoint or a generic command to read back.
+    internal static async Task<PppoeDisableReviewObservation> ReadPppoeDisableObservationAsync(
+        PppoeDisableIntent intent, ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(intent);
+        cancellationToken.ThrowIfCancellationRequested();
+        return await ReadAsync(intent.Host, intent.Port, username, password,
+            (stream, token) => RouterOsSession.ReadPppoeDisableObservationCoreAsync(stream, intent, token),
+            cancellationToken, null).ConfigureAwait(false);
+    }
+
     // Private fixed-operation dispatcher: one authenticated socket, one shared
     // deadline and admission lease; never reconnect or replay on failure.
     private static async Task<T> ReadAsync<T>(string host, int port,

@@ -370,6 +370,27 @@ internal sealed class RouterOsSession : IDisposable
             : PppoeDisablePreflightState.VisibleSessionConflict, first);
     }
 
+    // Readback on a caller-owned authenticated stream. Always complete both
+    // account/session reads, even when the account is absent or disabled.
+    // Scope labels come from the local intent, not authenticated router identity.
+    internal static async Task<PppoeDisableReviewObservation> ReadPppoeDisableObservationCoreAsync(
+        Stream stream, PppoeDisableIntent intent, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(intent);
+        token.ThrowIfCancellationRequested();
+        string version = await ReadVersionCoreAsync(stream, token).ConfigureAwait(false);
+        if (RouterOsInventory.ClassifyVersion(version) is not (RouterOsFamily.V6 or RouterOsFamily.V7))
+            throw new NotSupportedException("Unsupported RouterOS family for PPP reconciliation read.");
+        string username = intent.ExpectedAccount.Username;
+        var first = await ReadPppoeLocalAccountRowsAsync(stream, username, token).ConfigureAwait(false);
+        var sessionsBefore = await ReadPppoeActiveSessionsRowsAsync(stream, username, token).ConfigureAwait(false);
+        var second = await ReadPppoeLocalAccountRowsAsync(stream, username, token).ConfigureAwait(false);
+        var sessionsAfter = await ReadPppoeActiveSessionsRowsAsync(stream, username, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return new(intent.RouterId, intent.Host, intent.Port, version, true, first, second,
+            sessionsBefore.Count != 0 || sessionsAfter.Count != 0);
+    }
+
     private static async Task RequirePppoeFamilyAsync(Stream stream, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
