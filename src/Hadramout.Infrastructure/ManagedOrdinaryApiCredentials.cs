@@ -29,6 +29,28 @@ internal sealed class ManagedOrdinaryApiCredentials(ManagedDatabaseSession sessi
         // Never report cancellation after a potentially committed write.
     }
 
+    // Recovery requires an explicit caller-selected target. It cannot rotate a
+    // locally available credential or create an initial credential.
+    internal void ReenterUnavailable(Guid expectedGeneration, OrdinaryApiTarget expectedTarget,
+        ReadOnlySpan<byte> username, ReadOnlySpan<byte> password,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(expectedTarget);
+        cancellationToken.ThrowIfCancellationRequested();
+        Guid routerId = expectedTarget.RouterId;
+        RouterCredentialStore.ValidateInput(routerId, username, password);
+        using var lease = session.AcquireQualificationOperation(expectedGeneration);
+        using var connection = DatabaseStore.OpenExisting(session.DatabasePath);
+        using var tx = connection.BeginTransaction(deferred: false);
+        RequireExactTarget(connection, tx, expectedTarget);
+        if (RestoreCredentialInspector.ReadStatus(connection, tx, routerId) != RestoreCredentialState.Unavailable)
+            throw new InvalidOperationException("Only unavailable ordinary API credentials may be re-entered.");
+        cancellationToken.ThrowIfCancellationRequested();
+        RouterCredentialStore.WriteCredentials(connection, tx, routerId, username, password);
+        tx.Commit();
+    }
+
     internal RestoreCredentialState ReadStatus(Guid expectedGeneration, Guid routerId,
         CancellationToken cancellationToken = default)
     {
