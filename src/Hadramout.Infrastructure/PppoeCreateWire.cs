@@ -45,8 +45,7 @@ internal sealed class PppoeCreateWire(Stream stream)
                 ["/ppp/secret/add"u8.ToArray(), Utf8.GetBytes("=name=" + username),
                  Utf8.GetBytes("=profile=" + profile), "=service=pppoe"u8.ToArray(),
                  passwordWord, "=disabled=yes"u8.ToArray(),
-                 Utf8.GetBytes("=comment=hmk-pppoe-create:" + claim.Intent.OperationId.ToString("N")
-                    + ":" + claim.ClaimId.ToString("N"))],
+                 Utf8.GetBytes("=comment=" + CorrelationMarker(claim))],
                 cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (UserManagerCreateExchange.IsUncertainTransportFailure(ex))
@@ -76,6 +75,9 @@ internal sealed class PppoeCreateWire(Stream stream)
             return Uncertain();
         }
     }
+
+    internal static string CorrelationMarker(PppoeCreateDispatchClaim claim) =>
+        "hmk-pppoe-create:" + claim.Intent.OperationId.ToString("N") + ":" + claim.ClaimId.ToString("N");
 
     private static PppoeCreateWireReceipt Uncertain() => new(PppoeCreateWireOutcome.Indeterminate, null);
 }
