@@ -1,0 +1,129 @@
+<ResourceDictionary
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <!-- Shared visual foundation: glossy navy chrome, opaque pure-white content.
+      Native controls retain keyboard, automation and focus behavior. -->
+ <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF"/>
+ <SolidColorBrush x:Key="InkBrush" Color="#10264A"/>
+ <SolidColorBrush x:Key="MutedInkBrush" Color="#345279"/>
+ <SolidColorBrush x:Key="BorderBrush" Color="#A8BFDF"/>
+ <SolidColorBrush x:Key="LightTextBrush" Color="#FFFFFF"/>
+ <SolidColorBrush x:Key="HeaderDetailBrush" Color="#E3F0FF"/>
+ <SolidColorBrush x:Key="HoverSurfaceBrush" Color="#EAF3FF"/>
+ <SolidColorBrush x:Key="FocusBorderBrush" Color="#2868B3"/>
+ <SolidColorBrush x:Key="DisabledSurfaceBrush" Color="#E5EAF2"/>
+ <SolidColorBrush x:Key="DisabledInkBrush" Color="#596C87"/>
+ <LinearGradientBrush x:Key="ShellBackgroundBrush" StartPoint="0,0" EndPoint="1,1">
+  <GradientStop Color="#103568" Offset="0"/>
+  <GradientStop Color="#0B2551" Offset="0.42"/>
+  <GradientStop Color="#06162F" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="GlossyNavyBrush" StartPoint="0,0" EndPoint="0,1">
+  <GradientStop Color="#245A9A" Offset="0"/>
+  <GradientStop Color="#17447D" Offset="0.40"/>
+  <GradientStop Color="#103263" Offset="0.43"/>
+  <GradientStop Color="#071F46" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="GlossyNavyHoverBrush" StartPoint="0,0" EndPoint="0,1">
+  <GradientStop Color="#306DAE" Offset="0"/>
+  <GradientStop Color="#225895" Offset="0.40"/>
+  <GradientStop Color="#153D73" Offset="0.43"/>
+  <GradientStop Color="#0A2853" Offset="1"/>
+ </LinearGradientBrush>
+ <Style TargetType="TextBox">
+  <Setter Property="MinHeight" Value="30"/>
+  <Setter Property="Padding" Value="6,3"/>
+  <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+  <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+  <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+  <Setter Property="VerticalContentAlignment" Value="Center"/>
+  <Style.Triggers>
+   <Trigger Property="IsKeyboardFocused" Value="True">
+    <Setter Property="BorderBrush" Value="{StaticResource FocusBorderBrush}"/>
+   </Trigger>
+  </Style.Triggers>
+ </Style>
+ <Style TargetType="PasswordBox">
+  <Setter Property="MinHeight" Value="30"/>
+  <Setter Property="Padding" Value="6,3"/>
+  <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+  <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+  <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+  <Setter Property="VerticalContentAlignment" Value="Center"/>
+  <Style.Triggers>
+   <Trigger Property="IsKeyboardFocused" Value="True">
+    <Setter Property="BorderBrush" Value="{StaticResource FocusBorderBrush}"/>
+   </Trigger>
+  </Style.Triggers>
+ </Style>
+ <Style TargetType="ComboBox">
+  <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+  <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+  <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+  <Setter Property="Padding" Value="6,3"/>
+ </Style>
+ <Style TargetType="Expander">
+  <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+  <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+  <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+  <Setter Property="BorderThickness" Value="1"/>
+ </Style>
+ <Style TargetType="Button">
+  <Setter Property="MinHeight" Value="32"/>
+  <Setter Property="Padding" Value="12,5"/>
+  <Setter Property="Margin" Value="0,0,6,4"/>
+  <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+  <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+  <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+  <Setter Property="BorderThickness" Value="1"/>
+  <Setter Property="HorizontalContentAlignment" Value="Center"/>
+  <Setter Property="VerticalContentAlignment" Value="Center"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="Button">
+     <Border x:Name="Chrome" Background="{TemplateBinding Background}"
+             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+             CornerRadius="5" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+      <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                        VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                        RecognizesAccessKey="True"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsKeyboardFocused" Value="True">
+       <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource FocusBorderBrush}"/>
+       <Setter TargetName="Chrome" Property="BorderThickness" Value="2"/>
+      </Trigger>
+      <Trigger Property="IsPressed" Value="True">
+       <Setter TargetName="Chrome" Property="Opacity" Value="0.80"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+  <Style.Triggers>
+   <Trigger Property="IsMouseOver" Value="True">
+    <Setter Property="Background" Value="{StaticResource HoverSurfaceBrush}"/>
+    <Setter Property="BorderBrush" Value="{StaticResource FocusBorderBrush}"/>
+   </Trigger>
+   <Trigger Property="IsEnabled" Value="False">
+    <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}"/>
+    <Setter Property="Foreground" Value="{StaticResource DisabledInkBrush}"/>
+   </Trigger>
+  </Style.Triggers>
+ </Style>
+ <Style x:Key="PrimaryActionButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+  <Setter Property="Background" Value="{StaticResource GlossyNavyBrush}"/>
+  <Setter Property="Foreground" Value="{StaticResource LightTextBrush}"/>
+  <Setter Property="BorderBrush" Value="#16457D"/>
+  <Setter Property="FontWeight" Value="Bold"/>
+  <Style.Triggers>
+   <Trigger Property="IsMouseOver" Value="True">
+    <Setter Property="Background" Value="{StaticResource GlossyNavyHoverBrush}"/>
+   </Trigger>
+   <Trigger Property="IsEnabled" Value="False">
+    <Setter Property="Background" Value="{StaticResource DisabledSurfaceBrush}"/>
+    <Setter Property="Foreground" Value="{StaticResource DisabledInkBrush}"/>
+   </Trigger>
+  </Style.Triggers>
+ </Style>
+</ResourceDictionary>
