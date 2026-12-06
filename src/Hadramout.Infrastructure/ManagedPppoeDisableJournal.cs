@@ -2,8 +2,8 @@ using System.Runtime.Versioning;
 
 namespace Hadramout.Infrastructure;
 
-// Generation-bound local journal access only. No connection factory,
-// credential handling, router dispatch or claim of physical router identity.
+// Generation-bound journal access and ordinary API diagnostic readback only.
+// No remote dispatch, credential persistence or claim of physical router identity.
 // A local state transition does not authorize a remote operation.
 [SupportedOSPlatform("windows")]
 internal sealed class ManagedPppoeDisableJournal(ManagedDatabaseSession session)
@@ -19,6 +19,35 @@ internal sealed class ManagedPppoeDisableJournal(ManagedDatabaseSession session)
     internal bool TryAdvance(Guid expectedGeneration, PppoeDisableJournalRow expected,
         PppoeDisableIntentState next, CancellationToken cancellationToken = default) =>
         Run(expectedGeneration, cancellationToken, store => store.TryAdvance(expected, next));
+
+    internal async Task<PppoeDisableReviewState> ReviewAsync(Guid expectedGeneration,
+        Guid operationId, ReadOnlyMemory<byte> username, ReadOnlyMemory<byte> password,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var lease = session.AcquireQualificationOperation(expectedGeneration);
+        var store = new PppoeDisableJournalStore(session.DatabasePath);
+        var before = store.Read(operationId) ?? throw Conflict();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (before.State == PppoeDisableIntentState.Prepared)
+            return PppoeDisableReviewState.NoDispatchRecorded;
+
+        // Reconstruct the exact expected identity from retained local data.
+        // This is not a new preflight, proof of dispatch or new authorization.
+        var intent = PppoeDisableIntent.Prepare(before.OperationId, before.RouterId,
+            before.Host, before.Port, new(PppoeDisablePreflightState.NoVisibleSessionConflict,
+                new(before.RemoteId, before.Username, before.ProfileName, "pppoe", false)));
+        var observation = await RouterLocalApiCheck.ReadPppoeDisableObservationAsync(
+            intent, username, password, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (store.Read(operationId) != before) throw Conflict();
+        cancellationToken.ThrowIfCancellationRequested();
+        return PppoeDisableReconciliation.Classify(intent, before.State, observation);
+    }
+
+    private static InvalidOperationException Conflict() =>
+        new("PPPoE retained operation is missing or changed; explicit review required.");
 
     private T Run<T>(Guid expectedGeneration, CancellationToken cancellationToken,
         Func<PppoeDisableJournalStore, T> operation)
