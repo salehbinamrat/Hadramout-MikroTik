@@ -133,4 +133,69 @@ public sealed partial class DatabaseDurabilityTests
             Assert.Throws<InvalidDataException>(() => DatabaseBackup.ValidateConnection(c, true));
         }
     }
+
+    [Fact]
+    public void DurablePppoeCreateIntentRejectsUnicodeCaseConflictInBothDirections()
+    {
+        using var file = new TestFile();
+        var target = OrdinaryApiTargetContract.Create(SeedPppoeJournalRouter(file.Path), "192.168.1.1");
+        Assert.True(new OrdinaryApiTargetStore(file.Path).Enroll(target));
+        var store = new PppoeCreateIntentStore(file.Path);
+        var disable = new PppoeDisableJournalStore(file.Path);
+        var first = store.Prepare(CreatePppoeIntent(target, "é-user"));
+        Assert.Throws<InvalidOperationException>(() => disable.Prepare(PppoeDisableIntent.Prepare(
+            Guid.NewGuid(), target.RouterId, target.Host, target.Port,
+            new(PppoeDisablePreflightState.NoVisibleSessionConflict,
+                new("*A1", "É-USER", "lab-plan", "pppoe", false)))));
+        disable.Prepare(PppoeDisableIntent.Prepare(Guid.NewGuid(), target.RouterId, target.Host, target.Port,
+            new(PppoeDisablePreflightState.NoVisibleSessionConflict,
+                new("*A3", "Ö-user", "lab-plan", "pppoe", false))));
+        Assert.Throws<InvalidOperationException>(() => store.Prepare(CreatePppoeIntent(target, "ö-user")));
+        Assert.Equal(first, store.Read(first.OperationId));
+    }
+
+    [Theory]
+    [InlineData("rate")]
+    [InlineData("one")]
+    [InlineData("timeout")]
+    public void DurablePppoeCreateIntentRejectsMalformedProfileEvidence(string scenario)
+    {
+        var target = OrdinaryApiTargetContract.Create(Guid.NewGuid(), "192.168.1.1");
+        var profile = new PppoeLocalProfile("*A2", "lab-plan",
+            scenario == "rate" ? new string('é', 257) : "1M",
+            scenario == "one" ? "unknown" : "yes",
+            scenario == "timeout" ? "bad\nvalue" : null, null);
+        Assert.Throws<ArgumentException>(() => PppoeCreateIntent.Prepare(Guid.NewGuid(), target,
+            "lab-user", profile.Name, new(PppoeCreatePreflightState.NoVisibleLocalConflict,
+                profile, "lab-user", target)));
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    public void DurablePppoeCreateIntentManagedRestoreCannotLoseReservation()
+    {
+        using var root = new TestFile();
+        string directory = Path.GetDirectoryName(root.Path)!;
+        string managed = Path.Combine(directory, "managed");
+        Directory.CreateDirectory(managed);
+        string backup = Path.Combine(directory, "before.hmk");
+        string precaution = Path.Combine(directory, "precaution.hmk");
+        byte[] password = "synthetic-backup-password"u8.ToArray();
+        Guid generation;
+        PppoeCreateIntent intent;
+        using (var session = ManagedDatabase.OpenSession(managed))
+        {
+            generation = session.Generation;
+            var target = OrdinaryApiTargetContract.Create(SeedPppoeJournalRouter(session.DatabasePath),
+                "192.168.1.1");
+            Assert.True(new OrdinaryApiTargetStore(session.DatabasePath).Enroll(target));
+            EncryptedDatabaseBackup.Create(session.DatabasePath, backup, password);
+            intent = new PppoeCreateIntentStore(session.DatabasePath).Prepare(CreatePppoeIntent(target));
+        }
+        Assert.Throws<InvalidOperationException>(() => ManagedDatabase.ActivateRestore(managed, generation,
+            backup, precaution, password, password, allowUnavailableCredentials: false));
+        using var reopened = ManagedDatabase.OpenSession(managed);
+        Assert.Equal(generation, reopened.Generation);
+        Assert.Equal(intent, new PppoeCreateIntentStore(reopened.DatabasePath).Read(intent.OperationId));
+    }
 }
