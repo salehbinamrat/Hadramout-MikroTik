@@ -21,6 +21,18 @@ internal sealed record PppoeActiveSession(string RemoteId, string Username, stri
 internal sealed record PppoeLocalReview(PppoeLocalAccount Account, PppoeLocalProfile Profile,
     IReadOnlyList<PppoeActiveSession> VisibleNameMatches);
 
+// Diagnostic observations only. No reservation, global uniqueness or write authorization.
+internal enum PppoeCreatePreflightState
+{
+    LocalNameVisible,
+    ProfileNotVisible,
+    VisibleSessionConflict,
+    NoVisibleLocalConflict
+}
+
+internal sealed record PppoeCreatePreflight(PppoeCreatePreflightState State,
+    PppoeLocalProfile? Profile = null);
+
 internal static class PppoeRecords
 {
     internal static void ValidateName(string value, string parameter)
