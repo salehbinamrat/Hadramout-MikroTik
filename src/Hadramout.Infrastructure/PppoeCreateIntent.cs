@@ -34,7 +34,27 @@ internal sealed record PppoeCreateIntent
             preflight.Profile is not { } profile ||
             profile.Name != profileName || !UserManager6Records.IsOpaqueRemoteId(profile.RemoteId))
             throw new ArgumentException("Exact target, name and profile preflight evidence required.", nameof(preflight));
+        ValidateProfileText(profile.RateLimitRaw, 512);
+        ValidateProfileText(profile.SessionTimeoutRaw, 128);
+        ValidateProfileText(profile.IdleTimeoutRaw, 128);
+        if (profile.OnlyOneRaw is not (null or "" or "default" or "yes" or "no" or "true" or "false"))
+            throw new ArgumentException("Invalid PPP profile only-one observation.", nameof(preflight));
         return new(operationId, target, username, profile);
+    }
+    private static void ValidateProfileText(string? value, int maxBytes)
+    {
+        if (value is null) return;
+        if (value.Length > maxBytes || value.Any(char.IsControl))
+            throw new ArgumentException("Invalid bounded PPP profile observation.");
+        try
+        {
+            if (new System.Text.UTF8Encoding(false, true).GetByteCount(value) > maxBytes)
+                throw new ArgumentException("PPP profile observation exceeds byte limit.");
+        }
+        catch (System.Text.EncoderFallbackException ex)
+        {
+            throw new ArgumentException("Invalid PPP profile observation encoding.", ex);
+        }
     }
 }
 
