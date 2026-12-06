@@ -103,8 +103,9 @@ internal static class Program
             && window.FindName("CheckButton") is System.Windows.Controls.Button primary
             && Glossy(primary.Background, "#245A9A", "#071F46")
             && Solid(primary.Foreground, "#FFFFFF")
-            && window.FindName("RefreshButton") is System.Windows.Controls.Button secondary
-            && Solid(secondary.Background, "#FFFFFF")
+            && window.FindName("RefreshButton") is System.Windows.Controls.Button { IsEnabled: false } secondary
+            && Solid(secondary.Background, "#E5EAF2") && Solid(secondary.Foreground, "#596C87")
+            && Solid(window.FindResource("HoverSurfaceBrush"), "#EAF3FF")
             && window.FindName("SavedRouterInput") is System.Windows.Controls.ComboBox combo
             && Solid(combo.Background, "#FFFFFF")
             && window.FindName("SavedExpander") is System.Windows.Controls.Expander section
