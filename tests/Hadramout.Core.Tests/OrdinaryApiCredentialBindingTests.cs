@@ -37,7 +37,7 @@ public sealed partial class DatabaseDurabilityTests
             using (var c = DatabaseStore.OpenExisting(path))
                 RecreateLegacyFixture(c, 37);
             using (var c = DatabaseStore.OpenExisting(path))
-                Assert.Equal(39L, Scalar(c, "PRAGMA user_version;"));
+                Assert.Equal(40L, Scalar(c, "PRAGMA user_version;"));
             Assert.False(service.HasBinding(generation, target));
             using var cancel = new CancellationTokenSource();
             if (scenario == "cancelled") cancel.Cancel();
