@@ -33,6 +33,19 @@ internal enum PppoeCreatePreflightState
 internal sealed record PppoeCreatePreflight(PppoeCreatePreflightState State,
     PppoeLocalProfile? Profile = null);
 
+// Diagnostic states only; none grants permission to change the router.
+internal enum PppoeDisablePreflightState
+{
+    LocalAccountNotVisible,
+    ServiceScopeConflict,
+    AlreadyDisabled,
+    VisibleSessionConflict,
+    NoVisibleSessionConflict
+}
+
+internal sealed record PppoeDisablePreflight(PppoeDisablePreflightState State,
+    PppoeLocalAccount? Account = null);
+
 internal static class PppoeRecords
 {
     internal static void ValidateName(string value, string parameter)
