@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 37;
+    public const int CurrentSchemaVersion = 38;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -324,6 +324,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV37);
             Execute(connection, tx, "PRAGMA user_version=37;");
             version = 37;
+        }
+
+        if (version == 37)
+        {
+            Execute(connection, tx, SchemaV38);
+            Execute(connection, tx, "PRAGMA user_version=38;");
+            version = 38;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1471,5 +1478,21 @@ public static class DatabaseStore
             (t.RouterId=NEW.RouterId AND (t.Host<>NEW.Host OR t.Port<>NEW.Port))
             OR (t.Host=NEW.Host AND t.Port=NEW.Port AND t.RouterId<>NEW.RouterId))
         BEGIN SELECT RAISE(ABORT,'Ordinary API enrollment differs from journal scope'); END;
+        """;
+
+    // Local credential provenance, not router authentication. Legacy credentials
+    // remain unbound until explicit confirmation; raw changes invalidate proof.
+    private const string SchemaV38 = """
+        CREATE TABLE ordinary_api_credential_bindings (
+            RouterId TEXT NOT NULL PRIMARY KEY REFERENCES ordinary_api_targets(RouterId) ON DELETE RESTRICT,
+            Proof BLOB NOT NULL CHECK(typeof(Proof)='blob' AND length(Proof) BETWEEN 1 AND 20513),
+            FOREIGN KEY(RouterId) REFERENCES router_credentials(RouterId) ON DELETE CASCADE
+        );
+        CREATE TRIGGER ordinary_api_binding_invalidate_update AFTER UPDATE ON router_credentials
+        BEGIN DELETE FROM ordinary_api_credential_bindings WHERE RouterId=OLD.RouterId; END;
+        CREATE TRIGGER ordinary_api_binding_invalidate_delete BEFORE DELETE ON router_credentials
+        BEGIN DELETE FROM ordinary_api_credential_bindings WHERE RouterId=OLD.RouterId; END;
+        CREATE TRIGGER ordinary_api_binding_invalidate_insert BEFORE INSERT ON router_credentials
+        BEGIN DELETE FROM ordinary_api_credential_bindings WHERE RouterId=NEW.RouterId; END;
         """;
 }

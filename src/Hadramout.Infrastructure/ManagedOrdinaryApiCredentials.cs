@@ -25,6 +25,7 @@ internal sealed class ManagedOrdinaryApiCredentials(ManagedDatabaseSession sessi
             throw new InvalidOperationException("Existing credentials require explicit review; no replacement performed.");
         cancellationToken.ThrowIfCancellationRequested();
         RouterCredentialStore.WriteCredentials(connection, tx, routerId, username, password);
+        OrdinaryApiCredentialBinding.Record(connection, tx, target);
         tx.Commit();
         // Never report cancellation after a potentially committed write.
     }
@@ -48,6 +49,7 @@ internal sealed class ManagedOrdinaryApiCredentials(ManagedDatabaseSession sessi
             throw new InvalidOperationException("Only unavailable ordinary API credentials may be re-entered.");
         cancellationToken.ThrowIfCancellationRequested();
         RouterCredentialStore.WriteCredentials(connection, tx, routerId, username, password);
+        OrdinaryApiCredentialBinding.Record(connection, tx, expectedTarget);
         tx.Commit();
     }
 
@@ -65,6 +67,37 @@ internal sealed class ManagedOrdinaryApiCredentials(ManagedDatabaseSession sessi
         var status = RestoreCredentialInspector.ReadStatus(connection, tx, routerId);
         cancellationToken.ThrowIfCancellationRequested();
         return status;
+    }
+
+    internal bool HasBinding(Guid expectedGeneration, OrdinaryApiTarget expectedTarget,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(expectedTarget);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var lease = session.AcquireQualificationOperation(expectedGeneration);
+        using var connection = DatabaseBackup.OpenRaw(session.DatabasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(connection);
+        using var tx = connection.BeginTransaction(deferred: true);
+        RequireExactTarget(connection, tx, expectedTarget);
+        bool result = OrdinaryApiCredentialBinding.HasBinding(connection, tx, expectedTarget);
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
+    }
+
+    internal void ConfirmExisting(Guid expectedGeneration, OrdinaryApiTarget expectedTarget,
+        ReadOnlySpan<byte> username, ReadOnlySpan<byte> password,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(expectedTarget);
+        cancellationToken.ThrowIfCancellationRequested();
+        RouterCredentialStore.ValidateInput(expectedTarget.RouterId, username, password);
+        using var lease = session.AcquireQualificationOperation(expectedGeneration);
+        using var connection = DatabaseStore.OpenExisting(session.DatabasePath);
+        using var tx = connection.BeginTransaction(deferred: false);
+        RequireExactTarget(connection, tx, expectedTarget);
+        cancellationToken.ThrowIfCancellationRequested();
+        OrdinaryApiCredentialBinding.Confirm(connection, tx, expectedTarget, username, password);
+        tx.Commit();
     }
 
     private OrdinaryApiTarget RequireTarget(Guid routerId) =>
