@@ -135,6 +135,11 @@ internal sealed class PppoeCreateIntentStore(string databasePath)
     private static List<PppoeCreateIntent> ReadValidated(SqliteConnection c)
     {
         using var tx = c.BeginTransaction(deferred: true);
+        return ReadValidated(c, tx);
+    }
+
+    internal static List<PppoeCreateIntent> ReadValidated(SqliteConnection c, SqliteTransaction tx)
+    {
         var rows = ReadAll(c, tx);
         var history = ReadDisableHistory(c, tx);
         PppoeDisableJournalContract.RequireEquivalent(history, history);
