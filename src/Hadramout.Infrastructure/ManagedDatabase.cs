@@ -227,6 +227,7 @@ public static class ManagedDatabase
         OrdinaryApiTargetStore.RequireEquivalentForRestore(currentPath, candidate);
         OrdinaryApiCredentialBinding.RequireEquivalentForRestore(currentPath, candidate);
         PppoeCreateIntentStore.RequireEquivalentForRestore(currentPath, candidate);
+        PppoeCreateClaimStore.RequireEquivalentForRestore(currentPath, candidate);
         var statuses = RestoreCredentialInspector.Inspect(candidate);
         if (!allowUnavailableCredentials && statuses.Any(s => s.State == RestoreCredentialState.Unavailable))
             throw new InvalidOperationException("Restored credentials require explicit review before activation.");
