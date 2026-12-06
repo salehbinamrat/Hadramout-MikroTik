@@ -51,7 +51,7 @@ public sealed partial class DatabaseDurabilityTests
         {
             using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 33);
             using (var c = DatabaseStore.OpenExisting(file.Path))
-                Assert.Equal(35L, Scalar(c, "PRAGMA user_version;"));
+                Assert.Equal((long)DatabaseStore.CurrentSchemaVersion, Scalar(c, "PRAGMA user_version;"));
         }
         var expected = journal.ReadAcknowledgedScope(id);
         Assert.Equal(scope, expected.Scope);

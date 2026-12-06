@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 35;
+    public const int CurrentSchemaVersion = 36;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -310,6 +310,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV35);
             Execute(connection, tx, "PRAGMA user_version=35;");
             version = 35;
+        }
+
+        if (version == 35)
+        {
+            Execute(connection, tx, SchemaV36);
+            Execute(connection, tx, "PRAGMA user_version=36;");
+            version = 36;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1387,5 +1394,43 @@ public static class DatabaseStore
         CREATE TRIGGER hotspot_recovery_no_ack BEFORE INSERT ON hotspot_create_acknowledgements
         WHEN EXISTS (SELECT 1 FROM hotspot_creation_recoveries r WHERE r.ReservationId=NEW.ReservationId)
         BEGIN SELECT RAISE(ABORT,'Recovery evidence cannot become a wire acknowledgement'); END;
+        """;
+
+    // Local ordinary API intent history. No credential, TLS enrollment or dispatch permission.
+    private const string SchemaV36 = """
+        CREATE TABLE pppoe_disable_journal (
+            OperationId TEXT NOT NULL PRIMARY KEY CHECK(length(OperationId)=36),
+            RouterId TEXT NOT NULL REFERENCES routers(Id) ON DELETE RESTRICT,
+            Host TEXT COLLATE BINARY NOT NULL CHECK(length(Host) BETWEEN 7 AND 15),
+            Port INTEGER NOT NULL CHECK(typeof(Port)='integer' AND Port BETWEEN 1 AND 65535),
+            Username TEXT COLLATE BINARY NOT NULL CHECK(length(Username) BETWEEN 1 AND 128 AND Username=trim(Username) AND substr(Username,1,1)<>'*' AND instr(Username,char(0))=0),
+            RemoteId TEXT COLLATE NOCASE NOT NULL CHECK(length(RemoteId) BETWEEN 2 AND 33 AND substr(RemoteId,1,1)='*' AND substr(RemoteId,2) NOT GLOB '*[^0-9A-Fa-f]*' AND instr(RemoteId,char(0))=0),
+            ProfileName TEXT COLLATE BINARY NOT NULL CHECK(length(ProfileName) BETWEEN 1 AND 128 AND ProfileName=trim(ProfileName) AND substr(ProfileName,1,1)<>'*' AND instr(ProfileName,char(0))=0),
+            State INTEGER NOT NULL CHECK(typeof(State)='integer' AND State IN (1,2,3,4)),
+            UNIQUE(RouterId,Username), UNIQUE(Host,Port,Username),
+            UNIQUE(RouterId,RemoteId), UNIQUE(Host,Port,RemoteId)
+        );
+        CREATE TRIGGER pppoe_disable_insert_guard BEFORE INSERT ON pppoe_disable_journal
+        WHEN NEW.State<>1
+            OR NOT EXISTS(SELECT 1 FROM backends b WHERE b.RouterId=NEW.RouterId AND b.Kind=4)
+            OR EXISTS(SELECT 1 FROM pppoe_disable_journal j WHERE j.OperationId=NEW.OperationId
+                OR (j.RouterId=NEW.RouterId AND (j.Host<>NEW.Host OR j.Port<>NEW.Port OR j.Username=NEW.Username OR j.RemoteId=NEW.RemoteId))
+                OR (j.Host=NEW.Host AND j.Port=NEW.Port AND (j.RouterId<>NEW.RouterId OR j.Username=NEW.Username OR j.RemoteId=NEW.RemoteId)))
+        BEGIN SELECT RAISE(ABORT,'Conflicting PPPoE local intent'); END;
+        CREATE TRIGGER pppoe_disable_update_guard BEFORE UPDATE ON pppoe_disable_journal
+        WHEN OLD.OperationId<>NEW.OperationId OR OLD.RouterId<>NEW.RouterId OR OLD.Host<>NEW.Host
+            OR OLD.Port<>NEW.Port OR OLD.Username<>NEW.Username OR OLD.RemoteId COLLATE BINARY<>NEW.RemoteId COLLATE BINARY
+            OR OLD.ProfileName<>NEW.ProfileName
+            OR NOT ((OLD.State=1 AND NEW.State=2) OR (OLD.State=2 AND NEW.State IN (3,4)))
+        BEGIN SELECT RAISE(ABORT,'Invalid PPPoE journal transition'); END;
+        CREATE TRIGGER pppoe_disable_no_delete BEFORE DELETE ON pppoe_disable_journal
+        BEGIN SELECT RAISE(ABORT,'PPPoE history is retained'); END;
+        CREATE TRIGGER pppoe_disable_backend_no_delete BEFORE DELETE ON backends
+        WHEN OLD.Kind=4 AND EXISTS(SELECT 1 FROM pppoe_disable_journal j WHERE j.RouterId=OLD.RouterId)
+        BEGIN SELECT RAISE(ABORT,'PPPoE backend has retained intent history'); END;
+        CREATE TRIGGER pppoe_disable_backend_no_move BEFORE UPDATE ON backends
+        WHEN OLD.Kind=4 AND (NEW.RouterId<>OLD.RouterId OR NEW.Kind<>OLD.Kind)
+            AND EXISTS(SELECT 1 FROM pppoe_disable_journal j WHERE j.RouterId=OLD.RouterId)
+        BEGIN SELECT RAISE(ABORT,'PPPoE backend has retained intent history'); END;
         """;
 }

@@ -223,6 +223,7 @@ public static class ManagedDatabase
         HotspotCreateClaimStore.RequireEquivalentAcknowledgementsForRestore(currentPath, candidate);
         HotspotCreateClaimStore.RequireEquivalentDisabledObservationsForRestore(currentPath, candidate);
         HotspotCreateClaimStore.RequireEquivalentCreationRecoveriesForRestore(currentPath, candidate);
+        PppoeDisableJournalStore.RequireEquivalentForRestore(currentPath, candidate);
         var statuses = RestoreCredentialInspector.Inspect(candidate);
         if (!allowUnavailableCredentials && statuses.Any(s => s.State == RestoreCredentialState.Unavailable))
             throw new InvalidOperationException("Restored credentials require explicit review before activation.");
