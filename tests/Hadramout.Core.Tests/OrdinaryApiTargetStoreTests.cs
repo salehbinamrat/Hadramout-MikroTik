@@ -73,7 +73,7 @@ public sealed partial class DatabaseDurabilityTests
             using (var c = DatabaseStore.OpenExisting(file.Path))
                 RecreateLegacyFixture(c, 36);
             using (var c = DatabaseStore.OpenExisting(file.Path))
-                Assert.Equal(39L, Scalar(c, "PRAGMA user_version;"));
+                Assert.Equal(40L, Scalar(c, "PRAGMA user_version;"));
             Assert.Null(store.Read(router));
             if (scenario == "legacy-match") Assert.True(store.Enroll(target));
             else
