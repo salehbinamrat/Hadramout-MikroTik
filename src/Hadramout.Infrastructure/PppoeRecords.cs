@@ -16,6 +16,11 @@ internal sealed record PppoeLocalProfile(string RemoteId, string Name,
 // A visible name-matched PPPoE session, not proof of local authentication.
 internal sealed record PppoeActiveSession(string RemoteId, string Username, string? UptimeRaw);
 
+// Repeated observations are not an atomic snapshot. Visible name matches
+// may have been authenticated by RADIUS or another authority.
+internal sealed record PppoeLocalReview(PppoeLocalAccount Account, PppoeLocalProfile Profile,
+    IReadOnlyList<PppoeActiveSession> VisibleNameMatches);
+
 internal static class PppoeRecords
 {
     internal static void ValidateName(string value, string parameter)

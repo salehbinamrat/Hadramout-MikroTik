@@ -190,6 +190,12 @@ internal sealed class RouterOsSession : IDisposable
     {
         PppoeRecords.ValidateName(username, nameof(username));
         await RequirePppoeFamilyAsync(stream, token).ConfigureAwait(false);
+        return await ReadPppoeLocalAccountRowsAsync(stream, username, token).ConfigureAwait(false);
+    }
+
+    private static async Task<PppoeLocalAccount?> ReadPppoeLocalAccountRowsAsync(
+        Stream stream, string username, CancellationToken token)
+    {
         var rows = await ReadCommandAsync(stream,
             ["/ppp/secret/print"u8.ToArray(), "=.proplist=.id,name,profile,service,disabled"u8.ToArray(),
                 UserManager6Records.Query("name", username)],
@@ -211,6 +217,12 @@ internal sealed class RouterOsSession : IDisposable
     {
         PppoeRecords.ValidateName(name, nameof(name));
         await RequirePppoeFamilyAsync(stream, token).ConfigureAwait(false);
+        return await ReadPppoeProfileRowsAsync(stream, name, token).ConfigureAwait(false);
+    }
+
+    private static async Task<PppoeLocalProfile?> ReadPppoeProfileRowsAsync(
+        Stream stream, string name, CancellationToken token)
+    {
         var rows = await ReadCommandAsync(stream,
             ["/ppp/profile/print"u8.ToArray(),
                 "=.proplist=.id,name,rate-limit,only-one,session-timeout,idle-timeout"u8.ToArray(),
@@ -233,6 +245,12 @@ internal sealed class RouterOsSession : IDisposable
     {
         PppoeRecords.ValidateName(username, nameof(username));
         await RequirePppoeFamilyAsync(stream, token).ConfigureAwait(false);
+        return await ReadPppoeActiveSessionsRowsAsync(stream, username, token).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<PppoeActiveSession>> ReadPppoeActiveSessionsRowsAsync(
+        Stream stream, string username, CancellationToken token)
+    {
         var rows = await ReadCommandAsync(stream,
             ["/ppp/active/print"u8.ToArray(), "=.proplist=.id,name,service,uptime"u8.ToArray(),
                 UserManager6Records.Query("name", username), "?service=pppoe"u8.ToArray(), "?#&"u8.ToArray()],
@@ -242,6 +260,39 @@ internal sealed class RouterOsSession : IDisposable
             if (!ids.Add(row.RemoteId)) throw new InvalidDataException("Duplicate PPPoE session identity.");
         token.ThrowIfCancellationRequested();
         return rows;
+    }
+
+    internal Task<PppoeLocalReview?> ReviewPppoeLocalAccountAsync(string username,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        PppoeRecords.ValidateName(username, nameof(username));
+        return WithReadSessionAsync((stream, token) =>
+            ReviewPppoeLocalAccountCoreAsync(stream, username, token), timeout, cancellationToken);
+    }
+
+    // A single supported-family check, exclusive stream and shared deadline.
+    // Repeated configuration reads detect observed drift, not all possible races.
+    // The caller must close the stream on failure.
+    internal static async Task<PppoeLocalReview?> ReviewPppoeLocalAccountCoreAsync(
+        Stream stream, string username, CancellationToken token)
+    {
+        PppoeRecords.ValidateName(username, nameof(username));
+        await RequirePppoeFamilyAsync(stream, token).ConfigureAwait(false);
+        var account = await ReadPppoeLocalAccountRowsAsync(stream, username, token).ConfigureAwait(false);
+        if (account is null) return null;
+        if (!account.IncludesPppoeService)
+            throw new InvalidOperationException("Local PPP account is not configured for PPPoE.");
+        var profile = await ReadPppoeProfileRowsAsync(stream, account.Profile, token).ConfigureAwait(false)
+            ?? throw new InvalidDataException("PPP referenced profile is not visible.");
+        var sessions = await ReadPppoeActiveSessionsRowsAsync(stream, username, token).ConfigureAwait(false);
+        var afterProfile = await ReadPppoeProfileRowsAsync(stream, account.Profile, token).ConfigureAwait(false);
+        if (afterProfile != profile)
+            throw new InvalidDataException("PPP profile changed during review.");
+        var afterAccount = await ReadPppoeLocalAccountRowsAsync(stream, username, token).ConfigureAwait(false);
+        if (afterAccount != account)
+            throw new InvalidDataException("PPP local account changed during review.");
+        token.ThrowIfCancellationRequested();
+        return new PppoeLocalReview(account, profile, sessions);
     }
 
     private static async Task RequirePppoeFamilyAsync(Stream stream, CancellationToken token)
