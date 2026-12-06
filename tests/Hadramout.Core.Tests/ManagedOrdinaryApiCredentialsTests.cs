@@ -120,4 +120,70 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Null(new RouterCredentialStore(session.DatabasePath).LoadReadOnly(second));
         Assert.Throws<InvalidOperationException>(() => credentials.ReadStatus(session.Generation, Guid.NewGuid()));
     }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void OrdinaryApiCredentialSaveRollsBackWhenAuditFails()
+    {
+        using var file = new TestFile();
+        using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
+        string path = session.DatabasePath;
+        Guid router = SeedPppoeJournalRouter(path);
+        var targets = new ManagedOrdinaryApiTargets(session);
+        Assert.True(targets.Enroll(session.Generation, OrdinaryApiTargetContract.Create(router, "192.168.1.1")));
+        var credentials = new ManagedOrdinaryApiCredentials(session);
+        using (var c = DatabaseStore.OpenExisting(path))
+            Execute(c, """
+                CREATE TRIGGER synthetic_credential_audit_failure BEFORE INSERT ON audit_events
+                BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END;
+                """);
+        Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() =>
+            credentials.SaveInitial(session.Generation, router, "synthetic-user"u8, "synthetic-pass"u8));
+        Assert.Equal(RestoreCredentialState.Missing, credentials.ReadStatus(session.Generation, router));
+        Assert.Null(new RouterCredentialStore(path).LoadReadOnly(router));
+        using (var c = DatabaseStore.OpenExisting(path))
+            Execute(c, "DROP TRIGGER synthetic_credential_audit_failure;");
+        credentials.SaveInitial(session.Generation, router, "synthetic-user"u8, "synthetic-pass"u8);
+        Assert.Equal(RestoreCredentialState.AvailableLocally, credentials.ReadStatus(session.Generation, router));
+    }
+
+    [Fact]
+    [SupportedOSPlatform("windows")]
+    public void OrdinaryApiCredentialStatusRejectsPreviousGenerationAfterRestore()
+    {
+        using var file = new TestFile();
+        string directory = Path.GetDirectoryName(file.Path)!;
+        string root = Path.Combine(directory, "managed");
+        Directory.CreateDirectory(root);
+        string backup = Path.Combine(directory, "equivalent.hmk");
+        string precaution = Path.Combine(directory, "precaution.hmk");
+        byte[] backupPassword = "synthetic-backup-password"u8.ToArray();
+        Guid previous;
+        Guid router;
+        ManagedOrdinaryApiCredentials oldService;
+        using (var session = ManagedDatabase.OpenSession(root))
+        {
+            previous = session.Generation;
+            router = SeedPppoeJournalRouter(session.DatabasePath);
+            Assert.True(new ManagedOrdinaryApiTargets(session).Enroll(previous,
+                OrdinaryApiTargetContract.Create(router, "192.168.1.1")));
+            oldService = new ManagedOrdinaryApiCredentials(session);
+            oldService.SaveInitial(previous, router, "synthetic-user"u8, "synthetic-pass"u8);
+            EncryptedDatabaseBackup.Create(session.DatabasePath, backup, backupPassword);
+        }
+        var restored = ManagedDatabase.ActivateRestore(root, previous, backup, precaution,
+            backupPassword, backupPassword, allowUnavailableCredentials: false);
+        Assert.NotEqual(previous, restored.Generation);
+        using var reopened = ManagedDatabase.OpenSession(root);
+        var credentials = new ManagedOrdinaryApiCredentials(reopened);
+        Assert.Throws<ObjectDisposedException>(() => oldService.ReadStatus(previous, router));
+        Assert.Throws<InvalidOperationException>(() => credentials.ReadStatus(previous, router));
+        Assert.Equal(RestoreCredentialState.AvailableLocally, credentials.ReadStatus(reopened.Generation, router));
+        Assert.Throws<InvalidOperationException>(() =>
+            credentials.SaveInitial(reopened.Generation, router, "other-user"u8, "other-pass"u8));
+        using var loaded = new RouterCredentialStore(reopened.DatabasePath).LoadReadOnly(router);
+        Assert.NotNull(loaded);
+        Assert.True(loaded.Username.SequenceEqual("synthetic-user"u8));
+        Assert.True(loaded.Password.SequenceEqual("synthetic-pass"u8));
+    }
 }
