@@ -5,6 +5,9 @@ namespace Hadramout.Infrastructure;
 
 internal sealed record PppoeDisabledObservation(string RemoteId, bool ReturnedIdMatched);
 
+internal sealed record PppoeDisabledQualification(PppoeDisabledObservation Account,
+    PppoeLocalProfile ObservedProfile);
+
 // Isolated read-only protocol qualification. The caller supplies a separate,
 // exclusive authenticated lab stream and the exact retained claim. No automatic
 // connection, write, retry, activation or durable receipt here. Observations
@@ -17,6 +20,45 @@ internal sealed class PppoeDisabledReadback(Stream stream)
 
     internal async Task<PppoeDisabledObservation?> ObserveOnceAsync(PppoeCreateDispatchClaim claim,
         string? returnedId, CancellationToken cancellationToken)
+    {
+        Begin(claim, returnedId, cancellationToken);
+        var first = await ReadAsync(claim, returnedId, cancellationToken).ConfigureAwait(false);
+        var second = await ReadAsync(claim, returnedId, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (first != second) throw Conflict();
+        return second;
+    }
+
+    // Each sample independently checks the account, exact configured profile
+    // and absence of visible name-matched PPPoE sessions. Never grants dispatch,
+    // activation, or proof of effective policy or an atomic router snapshot.
+    internal async Task<PppoeDisabledQualification?> ObserveQualifiedOnceAsync(
+        PppoeCreateDispatchClaim claim, string? returnedId, CancellationToken cancellationToken)
+    {
+        Begin(claim, returnedId, cancellationToken);
+        var first = await ReadQualificationAsync(claim, returnedId, cancellationToken).ConfigureAwait(false);
+        var second = await ReadQualificationAsync(claim, returnedId, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (first != second) throw Conflict();
+        return second;
+    }
+
+    private async Task<PppoeDisabledQualification?> ReadQualificationAsync(
+        PppoeCreateDispatchClaim claim, string? returnedId, CancellationToken cancellationToken)
+    {
+        var account = await ReadAsync(claim, returnedId, cancellationToken).ConfigureAwait(false);
+        if (account is null) return null;
+        var expected = claim.Intent.ExpectedProfile;
+        var profile = await RouterOsSession.ReadPppoeProfileRowsAsync(stream, expected.Name,
+            cancellationToken).ConfigureAwait(false);
+        if (profile is null || profile != expected) throw Conflict();
+        var sessions = await RouterOsSession.ReadPppoeActiveSessionsRowsAsync(stream, claim.Intent.Username,
+            cancellationToken).ConfigureAwait(false);
+        if (sessions.Count != 0) throw Conflict();
+        return new(account, profile);
+    }
+
+    private void Begin(PppoeCreateDispatchClaim claim, string? returnedId, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(claim);
         if (claim.ClaimId == Guid.Empty || claim.Intent.OperationId == Guid.Empty)
@@ -31,11 +73,6 @@ internal sealed class PppoeDisabledReadback(Stream stream)
         if (Interlocked.CompareExchange(ref started, 1, 0) != 0)
             throw new InvalidOperationException("This PPPoE readback cannot be repeated.");
 
-        var first = await ReadAsync(claim, returnedId, cancellationToken).ConfigureAwait(false);
-        var second = await ReadAsync(claim, returnedId, cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (first != second) throw Conflict();
-        return second;
     }
 
     private async Task<PppoeDisabledObservation?> ReadAsync(PppoeCreateDispatchClaim claim,

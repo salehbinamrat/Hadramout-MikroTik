@@ -139,6 +139,81 @@ public sealed class PppoeDisabledReadbackTests
         Assert.Equal(0L, readOnly.Length);
     }
 
+    [Theory]
+    [InlineData("matches")]
+    [InlineData("absent")]
+    [InlineData("missing-profile")]
+    [InlineData("profile-id-drift")]
+    [InlineData("profile-rate-drift")]
+    [InlineData("profile-null-to-empty")]
+    [InlineData("first-session")]
+    [InlineData("second-session")]
+    [InlineData("account-id-drift")]
+    [InlineData("session-trap")]
+    public async Task QualificationRequiresTwoExactProfilesAndNoVisibleSessions(string scenario)
+    {
+        var claim = NewClaim();
+        var marker = $"hmk-pppoe-create:{claim.Intent.OperationId:N}:{claim.ClaimId:N}";
+        using var input = new MemoryStream();
+        async Task Sentence(params string[] words) => await RouterOsWireCodec.WriteSentenceAsync(input,
+            words.Select(x => (ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes(x)).ToArray(), default);
+        async Task Sample(bool second)
+        {
+            if (scenario != "absent")
+                await Sentence("!re", scenario == "account-id-drift" && second ? "=.id=*AC" : "=.id=*AB",
+                    "=name=lab-user", "=profile=lab-plan", "=service=pppoe", "=disabled=yes", "=comment=" + marker);
+            await Sentence("!done");
+            if (scenario == "absent") return;
+            if (scenario != "missing-profile")
+            {
+                var profile = new List<string> { "!re",
+                    scenario == "profile-id-drift" && second ? "=.id=*A3" : "=.id=*A2", "=name=lab-plan",
+                    scenario == "profile-rate-drift" && second ? "=rate-limit=2M" : "=rate-limit=1M",
+                    "=only-one=yes", "=idle-timeout=" };
+                if (scenario == "profile-null-to-empty" && second) profile.Add("=session-timeout=");
+                await Sentence(profile.ToArray());
+            }
+            await Sentence("!done");
+            if ((scenario == "first-session" && !second) || (scenario == "second-session" && second))
+                await Sentence("!re", "=.id=*CC", "=name=lab-user", "=service=pppoe");
+            if (scenario == "session-trap") await Sentence("!trap");
+            await Sentence("!done");
+        }
+        await Sample(false);
+        await Sample(true);
+        using var stream = new Duplex(input.ToArray());
+        var reader = new PppoeDisabledReadback(stream);
+        if (scenario is "matches" or "absent")
+        {
+            var result = await reader.ObserveQualifiedOnceAsync(claim, null, default);
+            if (scenario == "matches")
+            {
+                Assert.NotNull(result);
+                Assert.Equal("*AB", result.Account.RemoteId);
+                Assert.Equal(claim.Intent.ExpectedProfile, result.ObservedProfile);
+                using var sent = new MemoryStream(stream.ToArray());
+                for (int i = 0; i < 2; i++)
+                {
+                    var account = await RouterOsWireCodec.ReadSentenceAsync(sent, default);
+                    var profile = await RouterOsWireCodec.ReadSentenceAsync(sent, default);
+                    var sessions = await RouterOsWireCodec.ReadSentenceAsync(sent, default);
+                    Assert.Equal("/ppp/secret/print", Encoding.UTF8.GetString(account[0]));
+                    Assert.Equal(new[] { "/ppp/profile/print",
+                        "=.proplist=.id,name,rate-limit,only-one,session-timeout,idle-timeout", "?name=lab-plan" },
+                        profile.Select(x => Encoding.UTF8.GetString(x)));
+                    Assert.Equal(new[] { "/ppp/active/print", "=.proplist=.id,name,service,uptime",
+                        "?name=lab-user", "?service=pppoe", "?#&" }, sessions.Select(x => Encoding.UTF8.GetString(x)));
+                }
+                Assert.Equal(sent.Length, sent.Position);
+            }
+            else Assert.Null(result);
+        }
+        else await Assert.ThrowsAsync<InvalidDataException>(() => reader.ObserveQualifiedOnceAsync(claim, null, default));
+        var writes = stream.ToArray();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => reader.ObserveOnceAsync(claim, null, default));
+        Assert.Equal(writes, stream.ToArray());
+    }
+
     private sealed class Duplex(byte[] response) : MemoryStream
     {
         private readonly MemoryStream incoming = new(response, writable: false);
