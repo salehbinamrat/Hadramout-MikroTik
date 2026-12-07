@@ -44,7 +44,7 @@ internal sealed class PppoeCreateClaimStore(string databasePath)
         return ReadValidated(c).SingleOrDefault(x => x.Intent.OperationId == operationId);
     }
 
-    private static List<PppoeCreateDispatchClaim> ReadAll(SqliteConnection c, SqliteTransaction tx,
+    internal static List<PppoeCreateDispatchClaim> ReadAll(SqliteConnection c, SqliteTransaction tx,
         IReadOnlyList<PppoeCreateIntent> intents)
     {
         var byId = intents.ToDictionary(x => x.OperationId);

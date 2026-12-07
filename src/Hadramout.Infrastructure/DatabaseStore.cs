@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 40;
+    public const int CurrentSchemaVersion = 41;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -345,6 +345,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV40);
             Execute(connection, tx, "PRAGMA user_version=40;");
             version = 40;
+        }
+
+        if (version == 40)
+        {
+            Execute(connection, tx, SchemaV41);
+            Execute(connection, tx, "PRAGMA user_version=41;");
+            version = 41;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1568,5 +1575,24 @@ public static class DatabaseStore
         BEGIN SELECT RAISE(ABORT,'PPPoE create claim is immutable'); END;
         CREATE TRIGGER pppoe_create_claim_no_delete BEFORE DELETE ON pppoe_create_claims
         BEGIN SELECT RAISE(ABORT,'PPPoE create claim is retained'); END;
+        """;
+    // The row itself records acknowledgement. A NULL returned ID is a bare
+    // acknowledgement, not absence or permission to replay the claim.
+    private const string SchemaV41 = """
+        CREATE TABLE pppoe_create_acknowledgements (
+            OperationId TEXT NOT NULL PRIMARY KEY REFERENCES pppoe_create_claims(OperationId) ON DELETE RESTRICT,
+            ClaimId TEXT NOT NULL,
+            ReturnedId TEXT,
+            CHECK(ReturnedId IS NULL OR (typeof(ReturnedId)='text' AND length(ReturnedId) BETWEEN 2 AND 33
+                AND substr(ReturnedId,1,1)='*' AND substr(ReturnedId,2) NOT GLOB '*[^0-9A-Fa-f]*'))
+        );
+        CREATE TRIGGER pppoe_create_ack_insert_guard BEFORE INSERT ON pppoe_create_acknowledgements
+        WHEN NOT EXISTS(SELECT 1 FROM pppoe_create_claims WHERE OperationId=NEW.OperationId AND ClaimId=NEW.ClaimId)
+            OR EXISTS(SELECT 1 FROM pppoe_create_acknowledgements WHERE OperationId=NEW.OperationId)
+        BEGIN SELECT RAISE(ABORT,'Conflicting PPPoE acknowledgement'); END;
+        CREATE TRIGGER pppoe_create_ack_no_update BEFORE UPDATE ON pppoe_create_acknowledgements
+        BEGIN SELECT RAISE(ABORT,'PPPoE acknowledgement is immutable'); END;
+        CREATE TRIGGER pppoe_create_ack_no_delete BEFORE DELETE ON pppoe_create_acknowledgements
+        BEGIN SELECT RAISE(ABORT,'PPPoE acknowledgement is retained'); END;
         """;
 }
