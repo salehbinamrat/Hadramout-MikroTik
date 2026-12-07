@@ -372,3 +372,7 @@ Reuse the existing pinned API-SSL session for a separate synthetic transport pro
 #172 main b13a3a63ec560c89aa552643d25cde8660e6934f: Windows Core 47785501855 and Release 47785501845 passed 2149 cases each, zero failed/skipped, four packages, independent SHA-256 and 56 smoke checks.
 
 Exercise clean TLS end-of-stream before login completes, after the read request, and after a supported-looking row without completion; also exercise explicit caller cancellation and a stalled peer at the operation deadline. Verify the synthetic peer receives no second request and the connection closes; no incomplete reply is a successful observation. Five additional cases (2154 expected per Windows path), no runtime, production, enrollment, schema, or physical qualification change. The read-only probe still does not authorize creation or map an ordinary target to loopback.
+
+### P19am — Record synthetic evidence boundaries and pending physical qualification
+
+[PPPoE synthetic evidence](../testing/PPPOE-SYNTHETIC-EVIDENCE.md) records the verified post-merge #173 baseline, the independent create/recovery and loopback read evidence, and the unsupported conclusions that must not be drawn from combining them. Align the HotSpot worksheet's sequencing wording with the December 6 checkpoint without changing any case state, authorization requirement or field gate. Documentation only; both Windows workflows and full package verification still apply before merge. No physical test is claimed.
