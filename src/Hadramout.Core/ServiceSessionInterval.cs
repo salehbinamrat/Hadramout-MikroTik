@@ -20,8 +20,7 @@ public static class ServiceSessionInterval
         ServiceSessionIntervalEvidence? first, ServiceSessionIntervalEvidence? second)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        if (scope.RouterId == Guid.Empty || scope.BackendId == Guid.Empty ||
-            scope.SubjectId == Guid.Empty || !Enum.IsDefined(scope.Kind) || windowEnd <= windowStart)
+        if (!ValidRequest(scope, windowStart, windowEnd))
             return ServiceSessionIntervalRelation.InvalidRequest;
         if (first is null || second is null)
             return ServiceSessionIntervalRelation.MembershipUnverified;
@@ -42,10 +41,14 @@ public static class ServiceSessionInterval
             : ServiceSessionIntervalRelation.Disjoint;
     }
 
-    private static bool HasMembership(ServiceSessionIntervalEvidence evidence) =>
+    internal static bool ValidRequest(ServiceUsageScope scope, DateTimeOffset start, DateTimeOffset end) =>
+        scope.RouterId != Guid.Empty && scope.BackendId != Guid.Empty &&
+        scope.SubjectId != Guid.Empty && Enum.IsDefined(scope.Kind) && start < end;
+
+    internal static bool HasMembership(ServiceSessionIntervalEvidence evidence) =>
         evidence.SessionId != Guid.Empty && evidence.MembershipEvidenceId is Guid id && id != Guid.Empty;
 
-    private static bool Within(DateTimeOffset start, DateTimeOffset end,
+    internal static bool Within(DateTimeOffset start, DateTimeOffset end,
         DateTimeOffset windowStart, DateTimeOffset windowEnd) =>
         windowStart <= start && start < end && end <= windowEnd;
 }
