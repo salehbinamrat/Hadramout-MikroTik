@@ -633,6 +633,22 @@ public static class DatabaseBackup
                 throw new InvalidDataException("Backup contains invalid PPPoE create claim history.", ex);
             }
         }
+        if (version >= 41)
+        {
+            cmd.CommandText = """
+                SELECT count(*) FROM sqlite_schema WHERE
+                    (type='table' AND name='pppoe_create_acknowledgements') OR
+                    (type='trigger' AND name IN ('pppoe_create_ack_insert_guard',
+                        'pppoe_create_ack_no_update','pppoe_create_ack_no_delete'));
+                """;
+            if ((long)cmd.ExecuteScalar()! != 4)
+                throw new InvalidDataException("Backup is missing PPPoE acknowledgement objects.");
+            try { PppoeCreateAcknowledgementStore.ValidateRetainedRows(c); }
+            catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or OverflowException or InvalidCastException)
+            {
+                throw new InvalidDataException("Backup contains invalid PPPoE acknowledgement history.", ex);
+            }
+        }
     }
 
     internal static void MakeStandalone(SqliteConnection c)
