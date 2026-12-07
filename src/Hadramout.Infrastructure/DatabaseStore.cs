@@ -6,7 +6,7 @@ namespace Hadramout.Infrastructure;
 /// <summary>Opens an owned local database with durable settings and atomic schema upgrades.</summary>
 public static class DatabaseStore
 {
-    public const int CurrentSchemaVersion = 41;
+    public const int CurrentSchemaVersion = 42;
     public const int ApplicationId = 0x484D4B54;
 
     public static SqliteConnection Open(string path) => OpenCore(path, SqliteOpenMode.ReadWriteCreate);
@@ -352,6 +352,13 @@ public static class DatabaseStore
             Execute(connection, tx, SchemaV41);
             Execute(connection, tx, "PRAGMA user_version=41;");
             version = 41;
+        }
+
+        if (version == 41)
+        {
+            Execute(connection, tx, SchemaV42);
+            Execute(connection, tx, "PRAGMA user_version=42;");
+            version = 42;
         }
 
         if (version != CurrentSchemaVersion)
@@ -1594,5 +1601,29 @@ public static class DatabaseStore
         BEGIN SELECT RAISE(ABORT,'PPPoE acknowledgement is immutable'); END;
         CREATE TRIGGER pppoe_create_ack_no_delete BEFORE DELETE ON pppoe_create_acknowledgements
         BEGIN SELECT RAISE(ABORT,'PPPoE acknowledgement is retained'); END;
+        """;
+    private const string SchemaV42 = """
+        CREATE TABLE pppoe_create_observations (
+            OperationId TEXT NOT NULL PRIMARY KEY REFERENCES pppoe_create_claims(OperationId) ON DELETE RESTRICT,
+            ClaimId TEXT NOT NULL,
+            RemoteId TEXT NOT NULL CHECK(typeof(RemoteId)='text' AND length(RemoteId) BETWEEN 2 AND 33
+                AND substr(RemoteId,1,1)='*' AND substr(RemoteId,2) NOT GLOB '*[^0-9A-Fa-f]*'),
+            ReturnedIdMatched INTEGER NOT NULL CHECK(typeof(ReturnedIdMatched)='integer' AND ReturnedIdMatched IN (0,1))
+        );
+        CREATE TRIGGER pppoe_create_observation_insert_guard BEFORE INSERT ON pppoe_create_observations
+        WHEN NOT EXISTS(SELECT 1 FROM pppoe_create_claims WHERE OperationId=NEW.OperationId AND ClaimId=NEW.ClaimId)
+            OR EXISTS(SELECT 1 FROM pppoe_create_observations WHERE OperationId=NEW.OperationId)
+            OR NEW.ReturnedIdMatched<>EXISTS(SELECT 1 FROM pppoe_create_acknowledgements
+                WHERE OperationId=NEW.OperationId AND ReturnedId IS NOT NULL)
+            OR EXISTS(SELECT 1 FROM pppoe_create_acknowledgements
+                WHERE OperationId=NEW.OperationId AND ReturnedId IS NOT NULL AND ReturnedId<>NEW.RemoteId)
+        BEGIN SELECT RAISE(ABORT,'Conflicting PPPoE observation'); END;
+        CREATE TRIGGER pppoe_create_observation_no_update BEFORE UPDATE ON pppoe_create_observations
+        BEGIN SELECT RAISE(ABORT,'PPPoE observation is immutable'); END;
+        CREATE TRIGGER pppoe_create_observation_no_delete BEFORE DELETE ON pppoe_create_observations
+        BEGIN SELECT RAISE(ABORT,'PPPoE observation is retained'); END;
+        CREATE TRIGGER pppoe_create_ack_no_late_receipt BEFORE INSERT ON pppoe_create_acknowledgements
+        WHEN EXISTS(SELECT 1 FROM pppoe_create_observations WHERE OperationId=NEW.OperationId)
+        BEGIN SELECT RAISE(ABORT,'A PPPoE recovery cannot acquire a receipt'); END;
         """;
 }

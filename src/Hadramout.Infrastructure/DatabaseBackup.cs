@@ -643,10 +643,22 @@ public static class DatabaseBackup
                 """;
             if ((long)cmd.ExecuteScalar()! != 4)
                 throw new InvalidDataException("Backup is missing PPPoE acknowledgement objects.");
-            try { PppoeCreateAcknowledgementStore.ValidateRetainedRows(c); }
+            if (version >= 42)
+            {
+                cmd.CommandText = """
+                    SELECT count(*) FROM sqlite_schema WHERE
+                        (type='table' AND name='pppoe_create_observations') OR
+                        (type='trigger' AND name IN ('pppoe_create_observation_insert_guard',
+                            'pppoe_create_observation_no_update','pppoe_create_observation_no_delete',
+                            'pppoe_create_ack_no_late_receipt'));
+                    """;
+                if ((long)cmd.ExecuteScalar()! != 5)
+                    throw new InvalidDataException("Backup is missing PPPoE observation objects.");
+            }
+            try { PppoeCreateAcknowledgementStore.ValidateRetainedRows(c, includeObservations: version >= 42); }
             catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or OverflowException or InvalidCastException)
             {
-                throw new InvalidDataException("Backup contains invalid PPPoE acknowledgement history.", ex);
+                throw new InvalidDataException("Backup contains invalid PPPoE creation evidence history.", ex);
             }
         }
     }
