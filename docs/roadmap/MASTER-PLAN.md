@@ -440,3 +440,9 @@ Classify only a supplied pair of distinct sessions in the exact same service sco
 P20h #183 Main c0020431c05e6af28e79d12294f0ca5a56522d0c: Windows Core 47928337956 and Windows Release 47928338040 passed, with all four packages and independent SHA-256 verification.
 
 Compare the explicit interval observations with an independently supplied session-ID declaration for the identical scope and window. Reject missing declarations and incomplete, duplicated, foreign or invalid observations; an explicit matching empty set is different from missing evidence. This checks consistency only: it neither authenticates the source nor implies non-overlap or policy approval. No aggregation, accounting rule, adapter, schema, UI, device I/O or change to field gates. Nineteen synthetic cases (2332 expected per Windows path); hosted verification required.
+
+### P20j — Classify overlap within the matched session set
+
+P20i #184 Main 4f06b9dc0066038123478c5bd3e9841b8d38bfe2: Windows Core 47939424111 and Windows Release 47939424100 each passed 2332 tests without failures or skips, with all four packages and their independent SHA-256 verification.
+
+Classify relationships only after P20i establishes consistency for the exact supplied declaration. Distinguish incomplete evidence, an explicit empty set, one observed interval, pairwise disjoint intervals, and overlap. Sort a validated snapshot by absolute start instant; touching half-open endpoints do not overlap. Do not report either disjointness or overlap from a partial set. No aggregate, policy, adapter, schema, UI, device access or field acceptance. Thirteen synthetic cases (2345 expected per Windows path); hosted verification required.
