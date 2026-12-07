@@ -366,3 +366,9 @@ Replace the managed qualification entry's raw subscriber password with the P19ai
 #171 main 907327ba2191b892f49e05d412e861d04d9500c4: Windows Core 47776201750 and Release 47776201765 passed 2140 tests each, with zero failures/skips, four packages, independent SHA-256 and 56 smoke checks.
 
 Reuse the existing pinned API-SSL session for a separate synthetic transport probe: exact literal 127.0.0.1 only, provisioned CA/name/leaf, real TLS and one strict RouterOS login before one fixed version read, supported v6/v7 only, one total deadline, no stream returned. Verify a disposable TLS peer accepts only the expected read and that wrong pins, rejected/challenge login and non-loopback endpoints do not permit it. Nine cases, 2149 expected per Windows path. This probe does not bind or translate the distinct ordinary enrolled endpoint, admit PPPoE creation, or prove a physical router. No relays, production transport change, account mutation or schema change. Keep deployment and actual device qualification separate.
+
+### P19al — Verify pinned loopback PPPoE interruption handling
+
+#172 main b13a3a63ec560c89aa552643d25cde8660e6934f: Windows Core 47785501855 and Release 47785501845 passed 2149 cases each, zero failed/skipped, four packages, independent SHA-256 and 56 smoke checks.
+
+Exercise clean TLS end-of-stream before login completes, after the read request, and after a supported-looking row without completion; also exercise explicit caller cancellation and a stalled peer at the operation deadline. Verify the synthetic peer receives no second request and the connection closes; no incomplete reply is a successful observation. Five additional cases (2154 expected per Windows path), no runtime, production, enrollment, schema, or physical qualification change. The read-only probe still does not authorize creation or map an ordinary target to loopback.

@@ -19,6 +19,11 @@ public sealed class PppoePinnedLoopbackProbeTests
     [InlineData("reject-login", RouterOsFamily.Unsupported)]
     [InlineData("challenge-login", RouterOsFamily.Unsupported)]
     [InlineData("wrong-pin", RouterOsFamily.Unsupported)]
+    [InlineData("login-eof", RouterOsFamily.Unsupported)]
+    [InlineData("read-eof", RouterOsFamily.Unsupported)]
+    [InlineData("partial-read-eof", RouterOsFamily.Unsupported)]
+    [InlineData("cancel-read", RouterOsFamily.Unsupported)]
+    [InlineData("read-timeout", RouterOsFamily.Unsupported)]
     public async Task OnlyPinnedAuthenticatedPeerReceivesOneRead(string scenario, RouterOsFamily family)
     {
         using var certificates = new ProbeCertificates();
@@ -32,13 +37,24 @@ public sealed class PppoePinnedLoopbackProbeTests
             pin, certificates.Root.RawData);
         using var serverTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var token = serverTimeout.Token;
+        using var callerCancellation = new CancellationTokenSource();
         var server = Serve();
         try
         {
             Task<RouterOsFamily> Read() => PppoePinnedLoopbackProbe.ReadSupportedFamilyAsync(
-                target, credential, TimeSpan.FromSeconds(15));
+                target, credential, TimeSpan.FromSeconds(scenario == "read-timeout" ? 5 : 15),
+                callerCancellation.Token);
             if (scenario is "reject-login" or "challenge-login" or "wrong-pin")
                 await Assert.ThrowsAsync<AuthenticationException>(Read);
+            else if (scenario is "login-eof" or "read-eof" or "partial-read-eof")
+                await Assert.ThrowsAnyAsync<IOException>(Read);
+            else if (scenario == "cancel-read")
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(Read);
+            else if (scenario == "read-timeout")
+            {
+                var failure = await Assert.ThrowsAsync<TimeoutException>(Read);
+                Assert.Contains("PPPoE laboratory", failure.Message);
+            }
             else if (family == RouterOsFamily.Unsupported)
                 await Assert.ThrowsAsync<NotSupportedException>(Read);
             else
@@ -69,13 +85,33 @@ public sealed class PppoePinnedLoopbackProbeTests
                     await ReadSentence(stream, token));
                 if (scenario == "reject-login") await Reply(stream, token, "!trap");
                 else if (scenario == "challenge-login") await Reply(stream, token, "!done", "=ret=synthetic");
+                else if (scenario == "login-eof") await stream.ShutdownAsync();
                 else
                 {
                     await Reply(stream, token, "!done");
                     Assert.Equal(new[] { "/system/resource/print", "=.proplist=version" },
                         await ReadSentence(stream, token));
-                    await Reply(stream, token, "!re", "=version=" + scenario);
-                    await Reply(stream, token, "!done");
+                    switch (scenario)
+                    {
+                        case "read-eof":
+                            await stream.ShutdownAsync();
+                            break;
+                        case "partial-read-eof":
+                            await Reply(stream, token, "!re", "=version=6.49.23");
+                            await stream.ShutdownAsync();
+                            break;
+                        case "cancel-read":
+                            callerCancellation.Cancel();
+                            break;
+                        case "read-timeout":
+                            // Keep the peer open without replying; the client's deadline
+                            // must close it rather than retry or report a family.
+                            break;
+                        default:
+                            await Reply(stream, token, "!re", "=version=" + scenario);
+                            await Reply(stream, token, "!done");
+                            break;
+                    }
                 }
             }
             Assert.Equal(0, await stream.ReadAsync(new byte[1], token));
