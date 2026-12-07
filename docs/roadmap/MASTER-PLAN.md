@@ -434,3 +434,9 @@ Extend P20f with an exact ordered sample window for one identified session and u
 #182 main 62af3289ae749e764d3f605cd274c10bfb25602b: Core 47917266188 and Release 47917266253 passed 2292 tests per path, zero failures or skips, 56 smoke checks and four independently verified packages with SHA-256.
 
 Classify only a supplied pair of distinct sessions in the exact same service scope. Require explicit membership evidence references and both exact half-open interval bounds within the requested window; equivalent time offsets represent the same instant, adjacent intervals do not overlap, and absent evidence cannot be treated as disjoint. The local model does not validate the authenticity of a source, infer boundaries, or establish that all sessions were observed. No subscriber-wide aggregation, charging semantics, UI, schema, adapters, policy or router operations. Twenty-one synthetic cases (2313 expected per Windows path). Preserve all physical evidence gates and validate both exact-head Windows paths, the four packages and Main before further work on independently evidenced completeness.
+
+### P20i — Check session observations against an independent declaration
+
+P20h #183 Main c0020431c05e6af28e79d12294f0ca5a56522d0c: Windows Core 47928337956 and Windows Release 47928338040 passed, with all four packages and independent SHA-256 verification.
+
+Compare the explicit interval observations with an independently supplied session-ID declaration for the identical scope and window. Reject missing declarations and incomplete, duplicated, foreign or invalid observations; an explicit matching empty set is different from missing evidence. This checks consistency only: it neither authenticates the source nor implies non-overlap or policy approval. No aggregation, accounting rule, adapter, schema, UI, device I/O or change to field gates. Nineteen synthetic cases (2332 expected per Windows path); hosted verification required.
