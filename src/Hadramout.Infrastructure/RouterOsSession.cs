@@ -220,7 +220,7 @@ internal sealed class RouterOsSession : IDisposable
         return await ReadPppoeProfileRowsAsync(stream, name, token).ConfigureAwait(false);
     }
 
-    private static async Task<PppoeLocalProfile?> ReadPppoeProfileRowsAsync(
+    internal static async Task<PppoeLocalProfile?> ReadPppoeProfileRowsAsync(
         Stream stream, string name, CancellationToken token)
     {
         var rows = await ReadCommandAsync(stream,
@@ -248,7 +248,7 @@ internal sealed class RouterOsSession : IDisposable
         return await ReadPppoeActiveSessionsRowsAsync(stream, username, token).ConfigureAwait(false);
     }
 
-    private static async Task<IReadOnlyList<PppoeActiveSession>> ReadPppoeActiveSessionsRowsAsync(
+    internal static async Task<IReadOnlyList<PppoeActiveSession>> ReadPppoeActiveSessionsRowsAsync(
         Stream stream, string username, CancellationToken token)
     {
         var rows = await ReadCommandAsync(stream,
