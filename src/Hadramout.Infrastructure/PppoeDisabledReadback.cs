@@ -5,7 +5,8 @@ namespace Hadramout.Infrastructure;
 
 internal sealed record PppoeDisabledObservation(string RemoteId, bool ReturnedIdMatched);
 
-internal sealed record PppoeDisabledQualification(PppoeDisabledObservation Account,
+internal sealed record PppoeDisabledQualification(PppoeCreateDispatchClaim Claim,
+    PppoeDisabledObservation Account,
     PppoeLocalProfile ObservedProfile);
 
 // Isolated read-only protocol qualification. The caller supplies a separate,
@@ -55,7 +56,7 @@ internal sealed class PppoeDisabledReadback(Stream stream)
         var sessions = await RouterOsSession.ReadPppoeActiveSessionsRowsAsync(stream, claim.Intent.Username,
             cancellationToken).ConfigureAwait(false);
         if (sessions.Count != 0) throw Conflict();
-        return new(account, profile);
+        return new(claim, account, profile);
     }
 
     private void Begin(PppoeCreateDispatchClaim claim, string? returnedId, CancellationToken cancellationToken)

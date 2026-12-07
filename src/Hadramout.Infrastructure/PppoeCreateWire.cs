@@ -4,7 +4,8 @@ using System.Text;
 namespace Hadramout.Infrastructure;
 
 internal enum PppoeCreateWireOutcome { Acknowledged, Indeterminate }
-internal sealed record PppoeCreateWireReceipt(PppoeCreateWireOutcome Outcome, string? ReturnedId);
+internal sealed record PppoeCreateWireReceipt(PppoeCreateDispatchClaim Claim,
+    PppoeCreateWireOutcome Outcome, string? ReturnedId);
 
 // Isolated qualification primitive, not a production dispatcher. The caller
 // must own a dedicated authenticated lab stream and a committed durable claim.
@@ -50,7 +51,7 @@ internal sealed class PppoeCreateWire(Stream stream)
         }
         catch (Exception ex) when (UserManagerCreateExchange.IsUncertainTransportFailure(ex))
         {
-            return Uncertain();
+            return Uncertain(claim);
         }
         finally { CryptographicOperations.ZeroMemory(passwordWord); }
 
@@ -62,8 +63,8 @@ internal sealed class PppoeCreateWire(Stream stream)
                 cancellationToken.ThrowIfCancellationRequested();
                 var completion = UserManagerCreateExchange.ParseCompletion(words);
                 return completion.Acknowledged
-                    ? new(PppoeCreateWireOutcome.Acknowledged, completion.ReturnedId)
-                    : Uncertain();
+                    ? new(claim, PppoeCreateWireOutcome.Acknowledged, completion.ReturnedId)
+                    : Uncertain(claim);
             }
             finally
             {
@@ -72,12 +73,13 @@ internal sealed class PppoeCreateWire(Stream stream)
         }
         catch (Exception ex) when (UserManagerCreateExchange.IsUncertainTransportFailure(ex))
         {
-            return Uncertain();
+            return Uncertain(claim);
         }
     }
 
     internal static string CorrelationMarker(PppoeCreateDispatchClaim claim) =>
         "hmk-pppoe-create:" + claim.Intent.OperationId.ToString("N") + ":" + claim.ClaimId.ToString("N");
 
-    private static PppoeCreateWireReceipt Uncertain() => new(PppoeCreateWireOutcome.Indeterminate, null);
+    private static PppoeCreateWireReceipt Uncertain(PppoeCreateDispatchClaim claim) =>
+        new(claim, PppoeCreateWireOutcome.Indeterminate, null);
 }
