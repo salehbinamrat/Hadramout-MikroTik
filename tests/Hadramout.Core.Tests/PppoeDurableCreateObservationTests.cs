@@ -53,6 +53,22 @@ public sealed partial class DatabaseDurabilityTests
     }
 
     [Theory]
+    [InlineData(40)]
+    [InlineData(41)]
+    public void PppoePreviousDatabaseVersionsRequireExplicitLegacyValidation(int version)
+    {
+        using var file = new TestFile();
+        SeedPppoeAcknowledgementClaim(file.Path);
+        using var c = DatabaseStore.OpenExisting(file.Path);
+        RecreateLegacyFixture(c, version);
+        Assert.Throws<InvalidDataException>(() => DatabaseBackup.ValidateConnection(c, true));
+        DatabaseBackup.ValidateConnection(c, fullIntegrityCheck: true, allowLegacyVersion: true);
+        Execute(c, $"PRAGMA user_version={DatabaseStore.CurrentSchemaVersion + 1};");
+        Assert.Throws<InvalidDataException>(() =>
+            DatabaseBackup.ValidateConnection(c, fullIntegrityCheck: true, allowLegacyVersion: true));
+    }
+
+    [Theory]
     [InlineData("wrong-id")]
     [InlineData("wrong-flag")]
     [InlineData("changed-profile")]
