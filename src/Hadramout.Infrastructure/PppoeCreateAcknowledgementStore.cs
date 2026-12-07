@@ -45,7 +45,15 @@ internal sealed class PppoeCreateAcknowledgementStore(string databasePath)
     }
 
     internal PppoeDisabledQualification RecordObservation(PppoeDisabledQualification observation,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RecordObservationCore(observation, false, null, cancellationToken);
+
+    internal PppoeDisabledQualification RecordObservationIfUnchanged(PppoeDisabledQualification observation,
+        PppoeCreateEvidence? expectedEvidence, CancellationToken cancellationToken = default) =>
+        RecordObservationCore(observation, true, expectedEvidence, cancellationToken);
+
+    private PppoeDisabledQualification RecordObservationCore(PppoeDisabledQualification observation,
+        bool requireUnchanged, PppoeCreateEvidence? expectedEvidence, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(observation);
         ArgumentNullException.ThrowIfNull(observation.Claim);
@@ -57,6 +65,7 @@ internal sealed class PppoeCreateAcknowledgementStore(string databasePath)
         var claim = claims.SingleOrDefault(x => x.Intent.OperationId == operation) ?? throw Conflict();
         var current = ReadRows(c, tx, claims, includeObservations: true)
             .SingleOrDefault(x => x.Claim.Intent.OperationId == operation);
+        if (requireUnchanged && current != expectedEvidence) throw Conflict();
         var accepted = PppoeCreateEvidenceContract.RecordObservation(claim, current, observation);
         cancellationToken.ThrowIfCancellationRequested();
         if (current?.Observation is null)
@@ -86,6 +95,20 @@ internal sealed class PppoeCreateAcknowledgementStore(string databasePath)
         using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
         DatabaseBackup.RequireIdentity(c);
         return ReadSnapshot(c).Rows.SingleOrDefault(x => x.Claim.Intent.OperationId == operationId);
+    }
+
+    // Read claim and evidence under the same SQLite snapshot. Null evidence
+    // is distinct from a bare acknowledgement and from an absent claim.
+    internal PppoeCreateEvidence? ReadReviewState(PppoeCreateDispatchClaim expected)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(c);
+        var snapshot = ReadSnapshot(c);
+        var operation = expected.Intent.OperationId;
+        if (snapshot.Claims.SingleOrDefault(x => x.Intent.OperationId == operation) != expected)
+            throw Conflict();
+        return snapshot.Rows.SingleOrDefault(x => x.Claim.Intent.OperationId == operation);
     }
 
     internal static void ValidateRetainedRows(SqliteConnection c, bool includeObservations) =>
