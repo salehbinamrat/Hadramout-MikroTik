@@ -25,7 +25,7 @@ public sealed partial class DatabaseDurabilityTests
         {
             using (var c = DatabaseStore.OpenExisting(file.Path)) RecreateLegacyFixture(c, 40);
             using var upgraded = DatabaseStore.OpenExisting(file.Path);
-            Assert.Equal(41L, Scalar(upgraded, "PRAGMA user_version;"));
+            Assert.Equal((long)DatabaseStore.CurrentSchemaVersion, Scalar(upgraded, "PRAGMA user_version;"));
         }
         var store = new PppoeCreateAcknowledgementStore(file.Path);
         Assert.Null(store.Read(claim.Intent.OperationId));

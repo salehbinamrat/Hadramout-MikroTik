@@ -16,7 +16,7 @@ internal sealed class PppoeCreateAcknowledgementStore(string databasePath)
         var claims = ReadClaims(c, tx);
         var operation = receipt.Claim.Intent.OperationId;
         var claim = claims.SingleOrDefault(x => x.Intent.OperationId == operation) ?? throw Conflict();
-        var current = ReadRows(c, tx, claims).SingleOrDefault(x => x.Claim.Intent.OperationId == operation);
+        var current = ReadRows(c, tx, claims, includeObservations: true).SingleOrDefault(x => x.Claim.Intent.OperationId == operation);
         var accepted = PppoeCreateEvidenceContract.RecordAcknowledgement(claim, current, receipt);
         cancellationToken.ThrowIfCancellationRequested();
         if (current is null)
@@ -41,13 +41,55 @@ internal sealed class PppoeCreateAcknowledgementStore(string databasePath)
 
     internal PppoeCreateWireReceipt? Read(Guid operationId)
     {
+        return ReadEvidence(operationId)?.Acknowledgement;
+    }
+
+    internal PppoeDisabledQualification RecordObservation(PppoeDisabledQualification observation,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(observation);
+        ArgumentNullException.ThrowIfNull(observation.Claim);
+        cancellationToken.ThrowIfCancellationRequested();
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        var claims = ReadClaims(c, tx);
+        var operation = observation.Claim.Intent.OperationId;
+        var claim = claims.SingleOrDefault(x => x.Intent.OperationId == operation) ?? throw Conflict();
+        var current = ReadRows(c, tx, claims, includeObservations: true)
+            .SingleOrDefault(x => x.Claim.Intent.OperationId == operation);
+        var accepted = PppoeCreateEvidenceContract.RecordObservation(claim, current, observation);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (current?.Observation is null)
+        {
+            using var cmd = c.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO pppoe_create_observations(OperationId,ClaimId,RemoteId,ReturnedIdMatched)
+                VALUES($operation,$claim,$remote,$matched);
+                """;
+            cmd.Parameters.AddWithValue("$operation", operation);
+            cmd.Parameters.AddWithValue("$claim", claim.ClaimId);
+            cmd.Parameters.AddWithValue("$remote", observation.Account.RemoteId);
+            cmd.Parameters.AddWithValue("$matched", observation.Account.ReturnedIdMatched ? 1 : 0);
+            try { cmd.ExecuteNonQuery(); }
+            catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+            { throw new InvalidOperationException("Conflicting PPPoE observation.", ex); }
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        tx.Commit();
+        return accepted.Observation!;
+    }
+
+    internal PppoeCreateEvidence? ReadEvidence(Guid operationId)
+    {
         if (operationId == Guid.Empty) throw new ArgumentException("Operation identity required.");
         using var c = DatabaseBackup.OpenRaw(databasePath, SqliteOpenMode.ReadOnly);
         DatabaseBackup.RequireIdentity(c);
-        return ReadSnapshot(c).Rows.SingleOrDefault(x => x.Claim.Intent.OperationId == operationId)?.Acknowledgement;
+        return ReadSnapshot(c).Rows.SingleOrDefault(x => x.Claim.Intent.OperationId == operationId);
     }
 
-    internal static void ValidateRetainedRows(SqliteConnection c) => ReadSnapshot(c);
+    internal static void ValidateRetainedRows(SqliteConnection c, bool includeObservations) =>
+        ReadSnapshot(c, includeObservations);
 
     internal static void RequireEquivalentForRestore(string currentPath, string candidatePath)
     {
@@ -62,38 +104,67 @@ internal sealed class PppoeCreateAcknowledgementStore(string databasePath)
     }
 
     private static (List<PppoeCreateDispatchClaim> Claims, List<PppoeCreateEvidence> Rows)
-        ReadSnapshot(SqliteConnection c)
+        ReadSnapshot(SqliteConnection c, bool includeObservations = true)
     {
         using var tx = c.BeginTransaction(deferred: true);
         var claims = ReadClaims(c, tx);
-        return (claims, ReadRows(c, tx, claims));
+        return (claims, ReadRows(c, tx, claims, includeObservations));
     }
 
     private static List<PppoeCreateDispatchClaim> ReadClaims(SqliteConnection c, SqliteTransaction tx) =>
         PppoeCreateClaimStore.ReadAll(c, tx, PppoeCreateIntentStore.ReadValidated(c, tx));
 
     private static List<PppoeCreateEvidence> ReadRows(SqliteConnection c, SqliteTransaction tx,
-        List<PppoeCreateDispatchClaim> claims)
+        List<PppoeCreateDispatchClaim> claims, bool includeObservations)
     {
         var byOperation = claims.ToDictionary(x => x.Intent.OperationId);
+        var rows = new Dictionary<Guid, PppoeCreateEvidence>();
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = "SELECT OperationId,ClaimId,ReturnedId FROM pppoe_create_acknowledgements;";
-        using var reader = cmd.ExecuteReader();
-        var rows = new List<PppoeCreateEvidence>();
-        while (reader.Read())
+        using (var reader = cmd.ExecuteReader())
         {
-            var operation = reader.GetGuid(0);
-            if (!byOperation.TryGetValue(operation, out var claim) ||
-                reader.GetString(0) != operation.ToString("D").ToUpperInvariant() ||
-                reader.GetString(1) != claim.ClaimId.ToString("D").ToUpperInvariant())
-                throw Conflict();
-            var returnedId = reader.IsDBNull(2) ? null : reader.GetString(2);
-            rows.Add(PppoeCreateEvidenceContract.RecordAcknowledgement(claim, null,
-                new(claim, PppoeCreateWireOutcome.Acknowledged, returnedId)));
+            while (reader.Read())
+            {
+                var claim = ReadBoundClaim(reader, byOperation);
+                var returnedId = reader.IsDBNull(2) ? null : reader.GetString(2);
+                var evidence = PppoeCreateEvidenceContract.RecordAcknowledgement(claim, null,
+                    new(claim, PppoeCreateWireOutcome.Acknowledged, returnedId));
+                if (!rows.TryAdd(claim.Intent.OperationId, evidence)) throw Conflict();
+            }
         }
-        PppoeCreateEvidenceContract.RequireEquivalent(claims, rows, rows);
-        return rows;
+
+        if (includeObservations)
+        {
+            cmd.CommandText = "SELECT OperationId,ClaimId,RemoteId,ReturnedIdMatched FROM pppoe_create_observations;";
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var claim = ReadBoundClaim(reader, byOperation);
+                var flag = reader.GetValue(3);
+                if (flag is not long matched || matched is not (0 or 1)) throw Conflict();
+                var observation = new PppoeDisabledQualification(claim, new(reader.GetString(2), matched == 1),
+                    claim.Intent.ExpectedProfile);
+                var operation = claim.Intent.OperationId;
+                rows.TryGetValue(operation, out var current);
+                if (current?.Observation is not null) throw Conflict();
+                rows[operation] = PppoeCreateEvidenceContract.RecordObservation(claim, current, observation);
+            }
+        }
+        var result = rows.Values.ToList();
+        PppoeCreateEvidenceContract.RequireEquivalent(claims, result, result);
+        return result;
+    }
+
+    private static PppoeCreateDispatchClaim ReadBoundClaim(SqliteDataReader reader,
+        Dictionary<Guid, PppoeCreateDispatchClaim> byOperation)
+    {
+        var operation = reader.GetGuid(0);
+        if (!byOperation.TryGetValue(operation, out var claim) ||
+            reader.GetString(0) != operation.ToString("D").ToUpperInvariant() ||
+            reader.GetString(1) != claim.ClaimId.ToString("D").ToUpperInvariant())
+            throw Conflict();
+        return claim;
     }
 
     private static InvalidOperationException Conflict() =>
