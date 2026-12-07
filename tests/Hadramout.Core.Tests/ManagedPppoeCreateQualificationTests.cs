@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using System.Text;
 using Hadramout.Infrastructure;
 using Xunit;
@@ -22,7 +23,9 @@ public sealed partial class DatabaseDurabilityTests
     [InlineData("wrong-generation")]
     [InlineData("cancel-before")]
     [InlineData("cancel-preflight")]
-    [InlineData("bad-password")]
+    [InlineData("malformed-envelope")]
+    [InlineData("tampered-envelope")]
+    [InlineData("wrong-envelope-operation")]
     [InlineData("unsupported")]
     [InlineData("concurrent-claim")]
     [SupportedOSPlatform("windows")]
@@ -89,11 +92,15 @@ public sealed partial class DatabaseDurabilityTests
                 if (scenario == "cancel-after-add") cancel.Cancel();
             }
         });
-        byte[] password = scenario == "bad-password" ? [] : "synthetic=secret"u8.ToArray();
+        byte[] protectedCredential = scenario == "malformed-envelope" ? [0xff] :
+            PppoeSubscriberCredential.Protect(session.Generation,
+                scenario == "wrong-envelope-operation" ? CreatePppoeIntent(target) : intent, "synthetic=secret"u8);
+        if (scenario == "tampered-envelope") protectedCredential[^1] ^= 1;
+        var inputCopy = protectedCredential.ToArray();
         var service = new ManagedPppoeCreateQualification(session);
         Task<PppoeCreateWireReceipt> Create() => service.CreateAsync(
             scenario == "wrong-generation" ? Guid.NewGuid() : session.Generation,
-            intent, claimId, password, stream, TimeSpan.FromSeconds(15), cancel.Token);
+            intent, claimId, protectedCredential, stream, TimeSpan.FromSeconds(15), cancel.Token);
         bool acknowledged = scenario is "v6" or "v7" or "bare";
         bool uncertain = scenario is "trap" or "eof-after-add" or "cancel-after-add";
         PppoeCreateWireReceipt? result = null;
@@ -105,8 +112,9 @@ public sealed partial class DatabaseDurabilityTests
         }
         else if (scenario is "cancel-before" or "cancel-preflight")
             await Assert.ThrowsAnyAsync<OperationCanceledException>(Create);
-        else if (scenario is "bad-password" or "name-conflict")
-            await Assert.ThrowsAnyAsync<ArgumentException>(Create);
+        else if (scenario is "malformed-envelope" or "tampered-envelope" or "wrong-envelope-operation")
+            await Assert.ThrowsAsync<CryptographicException>(Create);
+        else if (scenario == "name-conflict") await Assert.ThrowsAnyAsync<ArgumentException>(Create);
         else if (scenario == "unsupported") await Assert.ThrowsAsync<NotSupportedException>(Create);
         else await Assert.ThrowsAsync<InvalidOperationException>(Create);
         Assert.True(stream.Closed);
@@ -117,12 +125,12 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Equal(addExpected ? claimId : competing?.ClaimId, retained?.ClaimId);
         Assert.Equal(acknowledged ? result : null, evidence.Read(intent.OperationId));
         Assert.Null(evidence.ReadEvidence(intent.OperationId)?.Observation);
-        if (scenario != "bad-password") Assert.True(password.AsSpan().SequenceEqual("synthetic=secret"u8));
+        Assert.True(protectedCredential.AsSpan().SequenceEqual(inputCopy));
         if (retained is not null)
         {
             var replay = new PppoeCreateQualificationStream([], _ => throw new InvalidOperationException("Unexpected wire access."));
             await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateAsync(session.Generation,
-                intent, Guid.NewGuid(), "synthetic"u8.ToArray(), replay, TimeSpan.FromSeconds(15)));
+                intent, Guid.NewGuid(), protectedCredential, replay, TimeSpan.FromSeconds(15)));
             Assert.True(replay.Closed);
             Assert.Equal(0, replay.Sentences);
             Assert.Equal(retained, claims.Read(intent.OperationId));

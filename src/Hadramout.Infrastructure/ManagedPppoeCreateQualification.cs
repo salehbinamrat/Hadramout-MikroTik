@@ -1,28 +1,26 @@
-using System.Security.Cryptography;
+using System.Runtime.Versioning;
 
 namespace Hadramout.Infrastructure;
 
 // Isolated qualification only. Caller supplies an exclusive authenticated lab
 // stream, independently verified against the intended endpoint. This entry
 // does not authenticate a stream, authorize production access or enable users.
+[SupportedOSPlatform("windows")]
 internal sealed class ManagedPppoeCreateQualification(ManagedDatabaseSession session)
 {
     internal async Task<PppoeCreateWireReceipt> CreateAsync(Guid generation,
-        PppoeCreateIntent expected, Guid claimId, ReadOnlyMemory<byte> subscriberPassword,
+        PppoeCreateIntent expected, Guid claimId, byte[] protectedSubscriberCredential,
         Stream ownedStream, TimeSpan timeout, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(ownedStream);
         IDisposable? lease = null;
-        byte[]? secret = null;
+        PppoeSubscriberCredentialLease? credential = null;
         try
         {
             ArgumentNullException.ThrowIfNull(expected);
             if (claimId == Guid.Empty) throw new ArgumentException("Claim identity required.", nameof(claimId));
             if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromMinutes(2))
                 throw new ArgumentOutOfRangeException(nameof(timeout));
-            if (subscriberPassword.IsEmpty)
-                throw new ArgumentException("Explicit nonempty subscriber password required.", nameof(subscriberPassword));
-            UserManager6CreateWire.ValidatePassword(subscriberPassword.Span);
             cancellationToken.ThrowIfCancellationRequested();
             if (!ownedStream.CanRead || !ownedStream.CanWrite)
                 throw new ArgumentException("A duplex RouterOS stream is required.");
@@ -34,8 +32,9 @@ internal sealed class ManagedPppoeCreateQualification(ManagedDatabaseSession ses
             var claims = new PppoeCreateClaimStore(session.DatabasePath);
             if (intents.Read(expected.OperationId) != expected || claims.Read(expected.OperationId) is not null)
                 throw Conflict();
-            secret = subscriberPassword.ToArray();
-            UserManager6CreateWire.ValidatePassword(secret);
+            // Unwrap only after establishing the exact managed generation and
+            // retained unclaimed intent, but before any remote I/O or claim.
+            credential = PppoeSubscriberCredential.Open(generation, expected, protectedSubscriberCredential);
             PppoeCreateDispatchClaim? committed = null;
             try
             {
@@ -53,7 +52,7 @@ internal sealed class ManagedPppoeCreateQualification(ManagedDatabaseSession ses
                 if (token.IsCancellationRequested)
                     return new(committed, PppoeCreateWireOutcome.Indeterminate, null);
                 var receipt = await new PppoeCreateWire(ownedStream)
-                    .CreateDisabledOnceAsync(committed, secret, token).ConfigureAwait(false);
+                    .CreateDisabledOnceAsync(committed, credential.Password, token).ConfigureAwait(false);
                 if (receipt.Outcome == PppoeCreateWireOutcome.Indeterminate)
                     return receipt;
                 return new PppoeCreateAcknowledgementStore(session.DatabasePath).Record(receipt, token);
@@ -74,7 +73,7 @@ internal sealed class ManagedPppoeCreateQualification(ManagedDatabaseSession ses
         {
             try
             {
-                if (secret is not null) CryptographicOperations.ZeroMemory(secret);
+                credential?.Dispose();
                 ownedStream.Dispose();
             }
             finally { lease?.Dispose(); }
