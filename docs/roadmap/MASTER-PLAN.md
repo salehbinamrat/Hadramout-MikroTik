@@ -395,3 +395,9 @@ Compare two byte-counter samples only for the exact router, backend, service and
 #176 main f1f75c6ae17e9d98a9f61594bcd237e68cf42987: Core 47825368701 and Release 47825368860 passed 2174 tests per path, zero failures or skips, 56 smoke checks and verified SHA-256 for all four packages.
 
 Build on P20a's local counter observations. Compare only samples belonging to the requested router/backend/service/subject with exact start and end instants. Check every adjacent pair in supplied order. Reject missing or conflicting measurements, duplicate/unordered timestamps, continuity changes and overflow without returning a partial total. Time offsets representing the same instant are equivalent. No interpolation or assumed continuity; no adapter integration, device I/O, database, UI, quotas or billing. Fifteen synthetic cases, expected 2189 tests per Windows path. Physical comparison against RouterOS remains required before accepting device-derived usage.
+
+### P20c — Counter evidence worksheet only
+
+#177 main 3a5bdc92cd03346b88b9dbbdae6a8fbe5efd04c0: Core 47836402142 and Release 47836402236 passed 2189 tests each, zero failures or skips, 56 smoke checks and independent SHA-256 verification for all four packages.
+
+Define [read-only P20 usage evidence](../testing/P20-USAGE-LAB-QUALIFICATION.md) for each backend and RouterOS build before integrating device-derived usage. Separate model tests from actual adapter evidence. All six cases are NOT RUN; no runtime, schema, device access or stage acceptance change. Existing Windows and physical gates remain mandatory.
