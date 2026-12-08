@@ -38,6 +38,8 @@ public partial class MainWindow : Window
         CaPathInput.TextChanged += ConnectionIdentityChanged;
         PasswordInput.PasswordChanged += DirectPasswordChanged;
         ServiceInput.SelectionChanged += SavedServiceChanged;
+        LocalRouteInput.Checked += RouteChanged;
+        VpnRouteInput.Checked += RouteChanged;
     }
 
     internal static string DescribeBuildIdentity()
@@ -65,6 +67,7 @@ public partial class MainWindow : Window
     private void ConnectionIdentityChanged(object sender, TextChangedEventArgs e)
     {
         LabConsent.IsChecked = false;
+        DiagnosticMetricsText.Text = string.Empty;
         if (!IsBusy)
             ResultText.Text = "تغيرت بيانات الاتصال. أكد صلاحية الفحص من جديد؛ لا يوجد اتصال نشط.";
     }
@@ -75,6 +78,7 @@ public partial class MainWindow : Window
     {
         if (IsBusy || clearingDirectPassword) return;
         LabConsent.IsChecked = false;
+        DiagnosticMetricsText.Text = string.Empty;
         ResultText.Text = "تغيرت بيانات الدخول. أكد صلاحية الفحص من جديد؛ لا يوجد اتصال نشط.";
     }
 
@@ -100,6 +104,44 @@ public partial class MainWindow : Window
     }
 
     private bool IsBusy => activeCheck is not null || localOperation;
+
+    private void RouteChanged(object sender, RoutedEventArgs e)
+    {
+        LabConsent.IsChecked = false;
+        ClearDirectPassword();
+        RouteHint.Text = VpnRouteInput.IsChecked == true
+            ? "استخدم عنوان الراوتر الخاص عبر VPN مشفر متصل مسبقاً؛ البرنامج لا ينشئ النفق."
+            : "استخدم عنوان الراوتر الخاص عبر الشبكة المحلية الموثوقة.";
+        DiagnosticMetricsText.Text = string.Empty;
+        ResultText.Text = "أدخل بيانات الاتصال وأكد صلاحية القراءة.";
+    }
+
+    internal void ShowLoginResult(string host, RouterConnectionResult result)
+    {
+        if (!result.SupportedFamily) return;
+        ConnectedRouterText.Text = "الراوتر: " + host;
+        ConnectedVersionText.Text = "RouterOS: " + result.Version;
+        LoginForm.Visibility = Visibility.Collapsed;
+        ConnectedView.Visibility = Visibility.Visible;
+        CheckButton.Visibility = SaveButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void ReturnLogin_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy) return;
+        ConnectedView.Visibility = Visibility.Collapsed;
+        ConnectedRouterText.Text = ConnectedVersionText.Text = string.Empty;
+        LoginForm.Visibility = CheckButton.Visibility = CancelButton.Visibility = Visibility.Visible;
+        SaveButton.Visibility = UseTlsInput.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        ClearDirectPassword();
+        LabConsent.IsChecked = false;
+        DiagnosticMetricsText.Text = string.Empty;
+        DiagnosticsExpander.IsExpanded = false;
+        ResultText.Text = "أدخل بيانات الراوتر ثم اضغط اتصال.";
+        SetBusy(false);
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
     private void SetBusy(bool busy, bool cancellable = false)
     {
@@ -345,8 +387,7 @@ public partial class MainWindow : Window
 
     private void AppendReadMetrics(RouterReadMetrics metrics)
     {
-        ResultText.Text += Environment.NewLine + Environment.NewLine +
-            $"زمن الفحص حتى النتيجة: {metrics.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)} ms" +
+        DiagnosticMetricsText.Text = $"زمن الفحص حتى النتيجة: {metrics.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)} ms" +
             Environment.NewLine +
             $"مراحل القراءة بعد المصادقة: {metrics.AuthenticatedReadingPhases.ToString(CultureInfo.InvariantCulture)}" +
             Environment.NewLine +
@@ -442,7 +483,7 @@ public partial class MainWindow : Window
             RouterLocalApiFailure.Cancelled => "أُلغي الفحص. لم يتم اعتماد نتيجة اتصال.",
             RouterLocalApiFailure.Timeout => "انتهت مهلة فحص API. تحقق من المسار والمنفذ واستجابة الراوتر.",
             RouterLocalApiFailure.InvalidInput => "أدخل عنوان IPv4 خاصاً صحيحاً ومنفذاً صالحاً وبيانات الدخول.",
-            RouterLocalApiFailure.AuthenticationRejected => "رفض الراوتر تسجيل الدخول عبر API. تحقق من بيانات الدخول وصلاحية الحساب.",
+            RouterLocalApiFailure.AuthenticationRejected => "رفض الراوتر تسجيل الدخول عبر API. تحقق من اسم المستخدم وكلمة المرور وصلاحية api لمجموعة الحساب. لا يلزم API-SSL للاتصال العادي.",
             RouterLocalApiFailure.ConnectionRefused => "رُفض الاتصال بالمنفذ. تحقق من تشغيل خدمة API والمنفذ المخصص لها وقواعد السماح.",
             RouterLocalApiFailure.Unreachable => "تعذر الوصول إلى الراوتر. تحقق من الشبكة المحلية أو اتصال VPN ومسار العنوان.",
             RouterLocalApiFailure.Interrupted => "انقطع الاتصال قبل اكتمال القراءة. لم يتم اعتماد بيانات جزئية؛ يمكنك الفحص مجدداً.",
@@ -465,6 +506,7 @@ public partial class MainWindow : Window
     private async void Check_Click(object sender, RoutedEventArgs e)
     {
         if (IsBusy) return;
+        DiagnosticMetricsText.Text = string.Empty;
         ResultText.Text = "لم يُنفذ فحص صالح بعد.";
         if (!TryReadEndpoint(forSave: false, out int port))
         {
@@ -504,6 +546,11 @@ public partial class MainWindow : Window
                 $"اكتمل فحص API العادي. RouterOS: {result.Version}. " +
                 (result.SupportedFamily ? "عائلة مدعومة. " : "عائلة غير مدعومة. ") +
                 "أُغلق اتصال القراءة؛ لم يتم التحقق من هوية الراوتر بشهادة.";
+            if (result.SupportedFamily)
+            {
+                ShowLoginResult(host, result);
+                ResultText.Text = tls ? "تم قبول الدخول والتحقق من الشهادة." : "تم قبول الدخول عبر API العادي؛ لا توجد جلسة نشطة الآن.";
+            }
         }
         catch (Exception ex)
         {
