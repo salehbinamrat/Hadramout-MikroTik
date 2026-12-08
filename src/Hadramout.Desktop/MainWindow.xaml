@@ -128,10 +128,12 @@
      <TextBlock x:Name="ResultText" Text="أدخل بيانات الراوتر ثم اضغط اتصال." Margin="0,5,0,0" TextWrapping="Wrap" Foreground="{StaticResource InkBrush}" AutomationProperties.LiveSetting="Polite"/>
     </ScrollViewer>
     <Expander x:Name="DiagnosticsExpander" Header="تفاصيل التشخيص والإصدار" IsExpanded="False" Margin="0,5,0,0">
-     <StackPanel Margin="6">
-      <TextBlock x:Name="DiagnosticMetricsText" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
-      <TextBlock x:Name="BuildIdentityText" FlowDirection="LeftToRight" TextWrapping="Wrap" FontSize="11" AutomationProperties.Name="هوية بناء البرنامج وبيئة التشغيل"/>
-     </StackPanel>
+     <ScrollViewer MaxHeight="86" VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="6">
+       <TextBlock x:Name="DiagnosticMetricsText" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
+       <TextBlock x:Name="BuildIdentityText" FlowDirection="LeftToRight" TextWrapping="Wrap" FontSize="11" AutomationProperties.Name="هوية بناء البرنامج وبيئة التشغيل"/>
+      </StackPanel>
+     </ScrollViewer>
     </Expander>
    </StackPanel>
   </Border>
