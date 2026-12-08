@@ -1,7 +1,8 @@
 <Window x:Class="Hadramout.Desktop.MainWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="حضرموت مايكروتيك — الاتصال" Height="680" Width="760" MinHeight="440" MinWidth="520"
+ Title="حضرموت مايكروتيك — تسجيل الدخول" Height="590" Width="760" MinHeight="440" MinWidth="520"
+ Language="en-US"
  FlowDirection="RightToLeft" WindowStartupLocation="CenterScreen" FontFamily="Arial" Background="{DynamicResource ShellBackgroundBrush}" Foreground="{DynamicResource InkBrush}"
  Closing="Window_Closing" Loaded="Window_Loaded">
  <Window.Resources>
@@ -18,14 +19,19 @@
   <Border x:Name="ThemeHeader" Grid.Row="0" Background="{StaticResource GlossyNavyBrush}" BorderBrush="#3978B6" BorderThickness="1,1,1,0" CornerRadius="10,10,0,0" Padding="16,12">
    <StackPanel>
     <TextBlock x:Name="HeaderTitle" Text="حضرموت مايكروتيك" FontSize="25" FontWeight="Bold" Foreground="{StaticResource LightTextBrush}"/>
-    <TextBlock Text="اتصال الراوتر • RouterOS v6 / v7" FontSize="13" Foreground="{StaticResource HeaderDetailBrush}" Margin="0,4,0,0"/>
-    <TextBlock x:Name="BuildIdentityText" FontSize="11" Foreground="{StaticResource HeaderDetailBrush}" Margin="0,5,0,0" FlowDirection="LeftToRight" TextWrapping="Wrap" AutomationProperties.Name="هوية بناء البرنامج وبيئة التشغيل"/>
+    <TextBlock Text="تسجيل الدخول إلى الراوتر • RouterOS v6 / v7" FontSize="13" Foreground="{StaticResource HeaderDetailBrush}" Margin="0,4,0,0"/>
+    <TextBlock x:Name="BuildIdentityText" Visibility="Collapsed" FontSize="11" Foreground="{StaticResource HeaderDetailBrush}" Margin="0,5,0,0" FlowDirection="LeftToRight" TextWrapping="Wrap" AutomationProperties.Name="هوية بناء البرنامج وبيئة التشغيل"/>
    </StackPanel>
   </Border>
   <ScrollViewer x:Name="ConnectionScroll" Grid.Row="1" Background="{StaticResource SurfaceBrush}" VerticalScrollBarVisibility="Auto">
    <StackPanel Margin="18,14">
+    <StackPanel x:Name="LoginForm">
     <StackPanel x:Name="InputPanel">
-     <TextBlock Text="بيانات الاتصال" FontWeight="Bold" FontSize="17" Foreground="{StaticResource InkBrush}" Margin="0,0,0,10"/>
+     <TextBlock Text="بيانات تسجيل الدخول" FontWeight="Bold" FontSize="17" Foreground="{StaticResource InkBrush}" Margin="0,0,0,10"/>
+     <WrapPanel Margin="0,0,0,10">
+      <RadioButton x:Name="LocalRouteInput" GroupName="ConnectionRoute" Content="محلي" IsChecked="True" Margin="0,0,18,0"/>
+      <RadioButton x:Name="VpnRouteInput" GroupName="ConnectionRoute" Content="عن بعد عبر VPN قائم" Margin="0,0,12,0"/>
+     </WrapPanel>
      <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions>
       <StackPanel Grid.Column="0" Margin="0,0,10,0">
@@ -37,18 +43,11 @@
        <TextBox x:Name="PortInput" Text="8728" MaxLength="5" FlowDirection="LeftToRight" Margin="0,4,0,10" AutomationProperties.Name="منفذ الاتصال"/>
       </StackPanel>
      </Grid>
-     <Grid>
-      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <StackPanel Grid.Column="0" Margin="0,0,10,0">
-       <TextBlock Text="اسم المستخدم"/>
-       <TextBox x:Name="UsernameInput" MaxLength="4096" FlowDirection="LeftToRight" Margin="0,4,0,10" AutomationProperties.Name="اسم المستخدم"/>
-      </StackPanel>
-      <StackPanel Grid.Column="1">
-       <TextBlock Text="كلمة المرور"/>
-       <PasswordBox x:Name="PasswordInput" MaxLength="4096" FlowDirection="LeftToRight" Margin="0,4,0,10" AutomationProperties.Name="كلمة المرور"/>
-      </StackPanel>
-     </Grid>
-     <TextBlock Text="API العادي (8728): شبكة محلية موثوقة أو VPN مشفر قائم مسبقاً. لا ترسل بيانات الدخول عبر الإنترنت مباشرة." Foreground="{StaticResource MutedInkBrush}" TextWrapping="Wrap" FontSize="12"/>
+     <TextBlock Text="اسم المستخدم"/>
+     <TextBox x:Name="UsernameInput" Text="admin" MaxLength="4096" FlowDirection="LeftToRight" Margin="0,4,0,10" AutomationProperties.Name="اسم المستخدم"/>
+     <TextBlock Text="كلمة المرور"/>
+     <PasswordBox x:Name="PasswordInput" MaxLength="4096" FlowDirection="LeftToRight" Margin="0,4,0,10" AutomationProperties.Name="كلمة المرور"/>
+     <TextBlock x:Name="RouteHint" Text="استخدم عنوان الراوتر الخاص عبر الشبكة المحلية الموثوقة." Foreground="{StaticResource MutedInkBrush}" TextWrapping="Wrap" FontSize="12"/>
      <CheckBox x:Name="UseTlsInput" Content="API-SSL (اختياري)" Margin="0,8,0,4" IsChecked="False" Click="TransportMode_Click"/>
      <Expander x:Name="SecurityExpander" Header="شهادة API-SSL (اختياري)" IsExpanded="False" Visibility="Collapsed" Margin="0,12,0,5" Background="{StaticResource SurfaceBrush}">
       <StackPanel Margin="12,8">
@@ -78,10 +77,10 @@
       </Grid>
      </Expander>
      <CheckBox x:Name="LabConsent" Margin="0,8,0,8">
-      <TextBlock Text="أؤكد أن هذا راوتر اختبار معزول ومصرح بفحصه للقراءة فقط." TextWrapping="Wrap"/>
+      <TextBlock Text="أؤكد أن الراوتر معزول ومصرح بالاتصال للقراءة فقط." TextWrapping="Wrap"/>
      </CheckBox>
     </StackPanel>
-    <Expander x:Name="SavedExpander" Header="الراوترات المحفوظة" IsExpanded="False" Margin="0,8,0,0" Background="{StaticResource SurfaceBrush}">
+    <Expander x:Name="SavedExpander" Header="محفوظات الاتصالات المشفرة" IsExpanded="False" Margin="0,8,0,0" Background="{StaticResource SurfaceBrush}">
      <StackPanel x:Name="SavedPanel" IsEnabled="False" Margin="12,8">
       <ComboBox x:Name="SavedRouterInput" MinHeight="32" Margin="0,4,0,8" DisplayMemberPath="DisplayName"
                 SelectionChanged="SavedRouter_SelectionChanged" AutomationProperties.Name="الراوتر المحفوظ"/>
@@ -107,18 +106,34 @@
       <TextBlock Text="الحفظ لا يعني وجود اتصال نشط؛ يتم الفحص عند الطلب فقط." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="0,6,0,0"/>
      </StackPanel>
     </Expander>
+    </StackPanel>
+    <StackPanel x:Name="ConnectedView" Visibility="Collapsed" Margin="0,8,0,0">
+     <TextBlock Text="تم قبول تسجيل الدخول" FontSize="22" FontWeight="Bold" Foreground="#14683D"/>
+     <TextBlock x:Name="ConnectedRouterText" Margin="0,12,0,6" FontSize="16" TextWrapping="Wrap"/>
+     <TextBlock x:Name="ConnectedVersionText" FlowDirection="LeftToRight" FontSize="18" FontWeight="Bold" Margin="0,4,0,12" TextWrapping="Wrap"/>
+     <TextBlock Text="نجحت المصادقة وقراءة إصدار الراوتر. أُغلقت جلسة القراءة بأمان؛ هذه النسخة لا تنفذ عمليات إدارة أو تعديل الراوتر." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
+     <Button x:Name="ReturnLoginButton" Content="العودة إلى تسجيل الدخول" Click="ReturnLogin_Click" HorizontalAlignment="Right" Margin="0,18,0,0"/>
+    </StackPanel>
    </StackPanel>
   </ScrollViewer>
   <Border x:Name="ActionFooter" Grid.Row="2" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="14,10" CornerRadius="0,0,10,10">
    <StackPanel>
-    <WrapPanel>
-     <Button x:Name="CheckButton" Content="فحص الاتصال" Style="{StaticResource PrimaryActionButtonStyle}" Padding="20,6" Click="Check_Click"/>
-     <Button x:Name="SaveButton" Content="حفظ الاتصال المشفر" IsEnabled="False" Visibility="Collapsed" Click="Save_Click"/>
-     <Button x:Name="CancelButton" Content="إلغاء" IsEnabled="False" Click="Cancel_Click"/>
-    </WrapPanel>
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Button x:Name="CheckButton" Grid.Column="0" Content="اتصال" Style="{StaticResource PrimaryActionButtonStyle}" Padding="20,8" MinHeight="40" IsDefault="True" Click="Check_Click"/>
+     <Button x:Name="CancelButton" Grid.Column="1" Content="إلغاء" IsEnabled="False" Click="Cancel_Click"/>
+     <Button x:Name="CloseButton" Grid.Column="2" Content="إغلاق" Click="Close_Click"/>
+    </Grid>
+    <Button x:Name="SaveButton" Content="حفظ الاتصال المشفر" IsEnabled="False" Visibility="Collapsed" Click="Save_Click" HorizontalAlignment="Right"/>
     <ScrollViewer MaxHeight="104" VerticalScrollBarVisibility="Auto">
-     <TextBlock x:Name="ResultText" Text="لم يُنفذ فحص بعد. هذه نسخة اختبار للقراءة فقط." Margin="0,5,0,0" TextWrapping="Wrap" Foreground="{StaticResource InkBrush}" AutomationProperties.LiveSetting="Polite"/>
+     <TextBlock x:Name="ResultText" Text="أدخل بيانات الراوتر ثم اضغط اتصال." Margin="0,5,0,0" TextWrapping="Wrap" Foreground="{StaticResource InkBrush}" AutomationProperties.LiveSetting="Polite"/>
     </ScrollViewer>
+    <Expander x:Name="DiagnosticsExpander" Header="تفاصيل التشخيص والإصدار" IsExpanded="False" Margin="0,5,0,0">
+     <StackPanel Margin="6">
+      <TextBlock x:Name="DiagnosticMetricsText" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
+      <TextBlock x:Name="DiagnosticBuildText" FlowDirection="LeftToRight" TextWrapping="Wrap" FontSize="11"/>
+     </StackPanel>
+    </Expander>
    </StackPanel>
   </Border>
  </Grid>
