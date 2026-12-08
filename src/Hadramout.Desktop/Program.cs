@@ -211,8 +211,38 @@ internal static class Program
         savedConsent.IsChecked = true;
         result.Text = "synthetic previous service result";
         service.SelectedIndex = 1;
-        return savedConsent.IsChecked == false && result.Text != "synthetic previous service result"
-            && !serviceButton.IsEnabled;
+        if (savedConsent.IsChecked != false || result.Text == "synthetic previous service result" ||
+            serviceButton.IsEnabled)
+            return false;
+
+        if (window.FindName("LoginForm") is not System.Windows.Controls.StackPanel login ||
+            window.FindName("ConnectedView") is not System.Windows.Controls.StackPanel summary ||
+            window.FindName("ConnectedVersionText") is not System.Windows.Controls.TextBlock version ||
+            window.FindName("ReturnLoginButton") is not System.Windows.Controls.Button back ||
+            window.FindName("VpnRouteInput") is not System.Windows.Controls.RadioButton vpn ||
+            window.FindName("RouteHint") is not System.Windows.Controls.TextBlock hint ||
+            window.FindName("DiagnosticsExpander") is not System.Windows.Controls.Expander diagnostics ||
+            diagnostics.IsExpanded || summary.Visibility != Visibility.Collapsed ||
+            !checkButton.IsDefault || !Equals(checkButton.Content, "اتصال"))
+            return false;
+
+        password.Password = "synthetic";
+        consent.IsChecked = true;
+        vpn.IsChecked = true;
+        if (consent.IsChecked != false || password.Password.Length != 0 ||
+            !hint.Text.Contains("VPN", StringComparison.Ordinal))
+            return false;
+
+        window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("unsupported", false));
+        if (summary.Visibility != Visibility.Collapsed) return false;
+        window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
+        if (login.Visibility != Visibility.Collapsed || summary.Visibility != Visibility.Visible ||
+            checkButton.Visibility != Visibility.Collapsed ||
+            version.Text != "RouterOS: 6.49.23 (stable)") return false;
+        back.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        return login.Visibility == Visibility.Visible && summary.Visibility == Visibility.Collapsed &&
+            checkButton.Visibility == Visibility.Visible && save.Visibility == Visibility.Collapsed &&
+            consent.IsChecked == false && password.Password.Length == 0 && version.Text.Length == 0;
     }
 
     // Fixed allowlist, synthetic fixtures only. Record progress durably enough for
