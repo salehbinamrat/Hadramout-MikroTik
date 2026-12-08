@@ -29,6 +29,7 @@ public sealed partial class DatabaseDurabilityTests
     [InlineData("password-mode")]
     [InlineData("disposed-candidate")]
     [InlineData("insert-failure")]
+    [InlineData("insert-suppressed")]
     [SupportedOSPlatform("windows")]
     public void GeneratedNameReservationIsScopedAtomicAndNeverOverwrites(string scenario)
     {
@@ -87,6 +88,13 @@ public sealed partial class DatabaseDurabilityTests
             case "cancelled": cancel.Cancel(); break;
             case "empty-id": requestedId = Guid.Empty; break;
             case "disposed-candidate": candidate.Dispose(); break;
+            case "insert-suppressed":
+                using (var c = DatabaseStore.OpenExisting(path))
+                    Execute(c, """
+                        CREATE TRIGGER synthetic_voucher_insert_ignore BEFORE INSERT ON voucher_reservations
+                        BEGIN SELECT RAISE(IGNORE); END;
+                        """);
+                break;
             case "insert-failure":
                 using (var c = DatabaseStore.OpenExisting(path))
                     Execute(c, """
@@ -106,7 +114,7 @@ public sealed partial class DatabaseDurabilityTests
                 Assert.Equal(VoucherNameReservationState.ReservationIdAlreadyUsed, Reserve()); break;
             case "wrong-router": case "wrong-backend": case "wrong-kind": case "wrong-plan": case "wrong-batch":
                 Assert.Equal(VoucherNameReservationState.ScopeMismatch, Reserve()); break;
-            case "wrong-generation":
+            case "wrong-generation": case "insert-suppressed":
                 Assert.Throws<InvalidOperationException>(() => { Reserve(); }); break;
             case "busy":
                 using (session.AcquireQualificationOperation(generation))
