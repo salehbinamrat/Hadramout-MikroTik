@@ -20,6 +20,9 @@ public sealed class ServiceAllowanceSummaryTests
         var result = Assess(Data, Time with { LimitSeconds = 25 }, Validity);
         Assert.Equal(Scope, result.Scope);
         Assert.Equal(Now, result.AsOf);
+        Assert.Equal(Data, result.DataAllowanceInput);
+        Assert.Equal(Time with { LimitSeconds = 25 }, result.TimeAllowanceInput);
+        Assert.Equal(Validity, result.ValidityAllowanceInput);
         Assert.Equal(ServiceAllowanceComponentState.Evaluated, result.Data.State);
         Assert.Equal(ServiceDataBalanceState.Remaining, result.Data.Value!.State);
         Assert.Equal(5UL, result.Data.Value.RemainingBytes);
@@ -41,6 +44,9 @@ public sealed class ServiceAllowanceSummaryTests
         Assert.Null(result.Data.Value);
         Assert.Null(result.Time.Value);
         Assert.Null(result.Validity.Value);
+        Assert.Null(result.DataAllowanceInput);
+        Assert.Null(result.TimeAllowanceInput);
+        Assert.Null(result.ValidityAllowanceInput);
     }
 
     [Theory]
@@ -64,11 +70,17 @@ public sealed class ServiceAllowanceSummaryTests
         Assert.Null(result.Data.Value);
         Assert.Null(result.Time.Value);
         Assert.Null(result.Validity.Value);
+        Assert.Null(result.DataAllowanceInput);
+        Assert.Null(result.TimeAllowanceInput);
+        Assert.Null(result.ValidityAllowanceInput);
 
         var mixed = Assess(Data, Time with { Scope = foreign }, Validity);
         Assert.Equal(5UL, mixed.Data.Value!.RemainingBytes);
         Assert.Equal(ServiceAllowanceComponentState.ScopeMismatch, mixed.Time.State);
         Assert.Equal(ServiceValidityState.WithinPeriod, mixed.Validity.Value!.State);
+        Assert.Equal(Data, mixed.DataAllowanceInput);
+        Assert.Null(mixed.TimeAllowanceInput);
+        Assert.Equal(Validity, mixed.ValidityAllowanceInput);
     }
 
     [Fact]
@@ -124,6 +136,49 @@ public sealed class ServiceAllowanceSummaryTests
     {
         Assert.Throws<ArgumentException>(() => ServiceAllowanceSummary.Assess(Scope with { SubjectId = Guid.Empty },
             Now, null, null, null, null, null, null));
+    }
+
+    [Fact]
+    public void RetainsIndependentConfiguredPeriodsWithoutCallingThemEffectivePolicy()
+    {
+        var data = Data with { PeriodEnd = Now };
+        var time = Time with { PeriodEnd = Now.AddDays(1) };
+        var validity = Validity with { StartsAt = Now.AddSeconds(1) };
+        var result = Assess(data, time, validity);
+        Assert.Equal(data, result.DataAllowanceInput);
+        Assert.Equal(time, result.TimeAllowanceInput);
+        Assert.Equal(validity, result.ValidityAllowanceInput);
+        Assert.Equal(ServiceValidityState.NotStarted, result.Validity.Value!.State);
+    }
+
+    [Fact]
+    public void RetainsConfiguredLimitButDoesNotInventBalanceWhenEvidenceIsMissing()
+    {
+        var result = ServiceAllowanceSummary.Assess(Scope, Now, Data, null, Time, null, null, Validity);
+        Assert.Equal(Data, result.DataAllowanceInput);
+        Assert.Equal(Time, result.TimeAllowanceInput);
+        Assert.Equal(ServiceAllowanceComponentState.MissingEvidence, result.Data.State);
+        Assert.Null(result.Data.Value);
+        Assert.Equal(SessionSetTimeBalanceState.UsageUnavailable, result.Time.Value!.State);
+        Assert.Null(result.Time.Value.RemainingSeconds);
+    }
+
+    [Fact]
+    public void InvalidSameScopeInputRemainsExplicitlyInvalid()
+    {
+        var badData = Data with { LimitBytes = null };
+        var badTime = Time with { PeriodEnd = Start };
+        var badValidity = Validity with { EndsAt = Start };
+        var result = Assess(badData, badTime, badValidity);
+        Assert.Equal(badData, result.DataAllowanceInput);
+        Assert.Equal(badTime, result.TimeAllowanceInput);
+        Assert.Equal(badValidity, result.ValidityAllowanceInput);
+        Assert.Equal(ServiceDataBalanceState.InvalidAllowance, result.Data.Value!.State);
+        Assert.Equal(SessionSetTimeBalanceState.InvalidAllowance, result.Time.Value!.State);
+        Assert.Equal(ServiceValidityState.InvalidAllowance, result.Validity.Value!.State);
+        Assert.Null(result.Data.Value.RemainingBytes);
+        Assert.Null(result.Time.Value.RemainingSeconds);
+        Assert.Null(result.Validity.Value.Remaining);
     }
 
     private static ServiceAllowanceSummary Assess(ServiceDataAllowance? data, ServiceSessionSetTimeAllowance? time,
