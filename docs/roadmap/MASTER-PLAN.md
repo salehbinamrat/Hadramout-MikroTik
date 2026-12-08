@@ -446,3 +446,9 @@ Compare the explicit interval observations with an independently supplied sessio
 P20i #184 Main 4f06b9dc0066038123478c5bd3e9841b8d38bfe2: Windows Core 47939424111 and Windows Release 47939424100 each passed 2332 tests without failures or skips, with all four packages and their independent SHA-256 verification.
 
 Classify relationships only after P20i establishes consistency for the exact supplied declaration. Distinguish incomplete evidence, an explicit empty set, one observed interval, pairwise disjoint intervals, and overlap. Sort a validated snapshot by absolute start instant; touching half-open endpoints do not overlap. Do not report either disjointness or overlap from a partial set. No aggregate, policy, adapter, schema, UI, device access or field acceptance. Thirteen synthetic cases (2345 expected per Windows path); hosted verification required.
+
+### P20k — Describe exact connected-time counter deltas for non-overlapping session evidence
+
+P20j #185 Main 440a53d4541acb2795d4c2676321d026fd1386c8: Windows Core 47949280003 and Windows Release 47949279981 each passed 2345 tests, zero failures or skips, with four packages and their independent SHA-256 verification.
+
+Reuse P20j and the P20g exact per-session counter window to sum only observed connected-time deltas from an independently declared, complete, non-overlapping session set for one scope. Refuse overlap, bad evidence and overflow without a partial total. Zero is explicit, not inferred from unavailable readings; no time is derived from interval length. No charging policy, entitlement, device adapter, UI, schema or field approval. Fourteen synthetic cases (2359 expected per Windows path); hosted verification required.
