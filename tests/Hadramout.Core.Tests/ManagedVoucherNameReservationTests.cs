@@ -139,14 +139,14 @@ public sealed partial class DatabaseDurabilityTests
             Assert.Equal(expectedCount, rows.Length);
             if (seeded)
             {
-                var original = Assert.Single(rows.Where(row => row.Id == id));
+                var original = Assert.Single(rows, row => row.Id == id);
                 Assert.Equal(batch.Id, original.BatchId);
                 Assert.Equal(backend.Id, original.BackendId);
                 Assert.Equal(candidate.Username, original.Username);
             }
             if (scenario is "reserve" or "other-backend" or "other-router")
             {
-                var inserted = Assert.Single(rows.Where(row => row.Id == requestedId));
+                var inserted = Assert.Single(rows, row => row.Id == requestedId);
                 Assert.Equal(scope.BackendId, inserted.BackendId);
                 Assert.Equal(scope.BatchId, inserted.BatchId);
                 Assert.Equal(candidate.Username, inserted.Username);
