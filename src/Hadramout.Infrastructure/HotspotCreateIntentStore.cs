@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Microsoft.Data.Sqlite;
 
 namespace Hadramout.Infrastructure;
@@ -30,6 +31,29 @@ internal sealed class HotspotCreateIntentStore(string databasePath)
         HotspotRecords.ValidateName(profileName, nameof(profileName));
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
+        var intent = Prepare(c, tx, reservationId, profileName);
+        tx.Commit();
+        return intent;
+    }
+
+    // Only local preparation for an existing reservation. No claim or dispatch.
+    [SupportedOSPlatform("windows")]
+    internal HotspotCreateIntent PrepareWithPassword(Guid reservationId, string profileName,
+        ReadOnlySpan<byte> password)
+    {
+        ValidateId(reservationId);
+        HotspotRecords.ValidateName(profileName, nameof(profileName));
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        var intent = Prepare(c, tx, reservationId, profileName);
+        HotspotVoucherCredentialStore.SavePassword(c, tx, reservationId, password);
+        tx.Commit();
+        return intent;
+    }
+
+    private static HotspotCreateIntent Prepare(SqliteConnection c, SqliteTransaction tx,
+        Guid reservationId, string profileName)
+    {
         var expected = ReadCurrent(c, tx, reservationId, profileName);
         var existing = Read(c, tx, reservationId);
         if (existing is not null)
@@ -53,8 +77,8 @@ internal sealed class HotspotCreateIntentStore(string databasePath)
         cmd.Parameters.AddWithValue("$planName", expected.PlanName);
         cmd.Parameters.AddWithValue("$pin", expected.LeafSha256);
         cmd.Parameters.AddWithValue("$profile", expected.ProfileName);
-        cmd.ExecuteNonQuery();
-        tx.Commit();
+        if (cmd.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("Hotspot intent was not stored.");
         return expected;
     }
 
