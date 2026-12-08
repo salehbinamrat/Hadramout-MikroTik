@@ -17,6 +17,10 @@ public static class ManagedStartupDiagnostic
         or InvalidDataException or InvalidOperationException or SqliteException or NotSupportedException
         or ArgumentException or System.Security.SecurityException;
 
+    public static bool IsSessionSharingViolation(ManagedStartupStage stage, Exception error) =>
+        stage == ManagedStartupStage.SessionLock && error is IOException &&
+        error.HResult == unchecked((int)0x80070020);
+
     public static string Describe(ManagedStartupStage stage, Exception error)
     {
         string advice = stage switch
@@ -25,6 +29,8 @@ public static class ManagedStartupDiagnostic
                 "تعذر الوصول إلى مجلد بيانات Windows المحلي على قرص ثابت. تحقق من حساب Windows ومسار LocalAppData.",
             ManagedStartupStage.PrivateDirectory or ManagedStartupStage.InitialWorkspace =>
                 "تعذر إنشاء مجلد البيانات الخاص أو التحقق من صلاحياته. لا تغيّر الصلاحيات أو تنقل البيانات عشوائياً.",
+            ManagedStartupStage.SessionLock when IsSessionSharingViolation(stage, error) =>
+                "ملف جلسة قاعدة البيانات قيد الاستخدام. أغلق النسخة الأخرى من حضرموت مايكروتيك، أو تحقق من إدارة المهام إذا بقيت عملية سابقة. لا تحذف ملف القفل أو قاعدة البيانات.",
             ManagedStartupStage.SessionLock =>
                 "تعذر حجز جلسة قاعدة البيانات. أغلق جميع نسخ البرنامج من حساب Windows نفسه وتحقق من صلاحيات المجلد.",
             ManagedStartupStage.ActivePointer or ManagedStartupStage.ExistingGeneration =>

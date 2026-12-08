@@ -86,6 +86,19 @@ public sealed class ManagedStartupDiagnosticTests
         Assert.True(ManagedStartupDiagnostic.IsExpected(error));
     }
 
+    [Theory]
+    [InlineData(ManagedStartupStage.SessionLock, unchecked((int)0x80070020), true)]
+    [InlineData(ManagedStartupStage.SessionLock, unchecked((int)0x80070005), false)]
+    [InlineData(ManagedStartupStage.OpenAndUpgrade, unchecked((int)0x80070020), false)]
+    public void OnlySessionSharingViolationGetsSpecificAdvice(ManagedStartupStage stage, int code, bool expected)
+    {
+        var error = new IOException("synthetic-private-path", code);
+        Assert.Equal(expected, ManagedStartupDiagnostic.IsSessionSharingViolation(stage, error));
+        string report = ManagedStartupDiagnostic.Describe(stage, error);
+        Assert.Equal(expected, report.Contains("إدارة المهام", StringComparison.Ordinal));
+        Assert.DoesNotContain("synthetic-private-path", report);
+    }
+
     private sealed class TempDirectory : IDisposable
     {
         public string Path { get; } = Directory.CreateTempSubdirectory("hmk-startup-").FullName;
