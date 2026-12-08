@@ -39,11 +39,50 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
         if (options.Mode != VoucherLoginMode.UsernameOnly)
             throw new ArgumentException("Only name-only generation can use this path.", nameof(options));
 
+        return GenerateAndAdmit(options, generate,
+            candidate => TryReserve(expectedGeneration, scope, reservationId, candidate, cancellationToken),
+            cancellationToken);
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal (VoucherNameReservationState State, string? Username) GenerateAndReserveHotspotWithPassword(
+        Guid expectedGeneration, VoucherNameScope scope, Guid reservationId, string profileName,
+        VoucherGenerationOptions options, CancellationToken cancellationToken = default) =>
+        GenerateAndReserveHotspotWithPassword(expectedGeneration, scope, reservationId, profileName,
+            options, SecureVoucherGenerator.Generate, cancellationToken);
+
+    [SupportedOSPlatform("windows")]
+    internal (VoucherNameReservationState State, string? Username) GenerateAndReserveHotspotWithPassword(
+        Guid expectedGeneration, VoucherNameScope scope, Guid reservationId, string profileName,
+        VoucherGenerationOptions options, Func<VoucherGenerationOptions, GeneratedVoucher> generate,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(generate);
+        ArgumentNullException.ThrowIfNull(scope);
+        if (scope.Kind != BackendKind.Hotspot)
+            throw new ArgumentException("Only Hotspot may use this reservation path.", nameof(scope));
+        if (options.Mode is not (VoucherLoginMode.Identical or VoucherLoginMode.Different))
+            throw new ArgumentException("A password-bearing mode is required.", nameof(options));
+        HotspotRecords.ValidateName(profileName, nameof(profileName));
+        return GenerateAndAdmit(options, generate, candidate =>
+        {
+            if (candidate.Mode != options.Mode)
+                throw new ArgumentException("Generated candidate mode does not match the request.", nameof(generate));
+            return TryReserveHotspotWithPassword(
+                expectedGeneration, scope, reservationId, profileName, candidate, cancellationToken);
+        }, cancellationToken);
+    }
+
+    private static (VoucherNameReservationState State, string? Username) GenerateAndAdmit(
+        VoucherGenerationOptions options, Func<VoucherGenerationOptions, GeneratedVoucher> generate,
+        Func<GeneratedVoucher, VoucherNameReservationState> admit, CancellationToken cancellationToken)
+    {
         for (int attempt = 0; attempt < MaximumNameAttempts; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var candidate = generate(options);
-            var state = TryReserve(expectedGeneration, scope, reservationId, candidate, cancellationToken);
+            var state = admit(candidate);
             if (state != VoucherNameReservationState.NameCollision)
                 return (state, state == VoucherNameReservationState.Reserved ? candidate.Username : null);
         }
