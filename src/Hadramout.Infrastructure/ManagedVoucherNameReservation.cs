@@ -17,6 +17,39 @@ internal enum VoucherNameReservationState
 // index is the authority for exact binary local names; no remote uniqueness claim.
 internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession session)
 {
+    internal const int MaximumNameAttempts = 4;
+
+    internal (VoucherNameReservationState State, string? Username) GenerateAndReserve(
+        Guid expectedGeneration, VoucherNameScope scope, Guid reservationId,
+        VoucherGenerationOptions options, CancellationToken cancellationToken = default) =>
+        GenerateAndReserve(expectedGeneration, scope, reservationId, options,
+            SecureVoucherGenerator.Generate, cancellationToken);
+
+    // The test seam owns each candidate returned by generate. Only an exact
+    // persisted-name collision can start another attempt. Scope, generation and
+    // reservation ID never change; exceptions propagate without a retry.
+    internal (VoucherNameReservationState State, string? Username) GenerateAndReserve(
+        Guid expectedGeneration, VoucherNameScope scope, Guid reservationId,
+        VoucherGenerationOptions options, Func<VoucherGenerationOptions, GeneratedVoucher> generate,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(generate);
+        if (options.Mode != VoucherLoginMode.UsernameOnly)
+            throw new ArgumentException("Only name-only generation can use this path.", nameof(options));
+
+        for (int attempt = 0; attempt < MaximumNameAttempts; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var candidate = generate(options);
+            var state = TryReserve(expectedGeneration, scope, reservationId, candidate, cancellationToken);
+            if (state != VoucherNameReservationState.NameCollision)
+                return (state, state == VoucherNameReservationState.Reserved ? candidate.Username : null);
+        }
+
+        return (VoucherNameReservationState.NameCollision, null);
+    }
+
     internal VoucherNameReservationState TryReserve(Guid expectedGeneration,
         VoucherNameScope scope, Guid reservationId, GeneratedVoucher candidate,
         CancellationToken cancellationToken = default)
