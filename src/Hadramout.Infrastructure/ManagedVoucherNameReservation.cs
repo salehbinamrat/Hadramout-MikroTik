@@ -77,7 +77,18 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
         insert.Parameters.AddWithValue("$name", candidate.Username);
         int changed = insert.ExecuteNonQuery();
         if (changed == 0)
+        {
+            // A suppressed insert must not be treated as a retryable collision
+            // unless the exact competing name really exists in this transaction.
+            using var collision = c.CreateCommand();
+            collision.Transaction = tx;
+            collision.CommandText = "SELECT 1 FROM voucher_reservations WHERE BackendId=$backend AND Username=$name;";
+            collision.Parameters.AddWithValue("$backend", scope.BackendId);
+            collision.Parameters.AddWithValue("$name", candidate.Username);
+            if (collision.ExecuteScalar() is null)
+                throw new InvalidOperationException("Local reservation insert was suppressed without a name collision.");
             return VoucherNameReservationState.NameCollision;
+        }
         if (changed != 1)
             throw new InvalidOperationException("Unexpected local reservation result.");
         cancellationToken.ThrowIfCancellationRequested();
