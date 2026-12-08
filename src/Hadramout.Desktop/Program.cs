@@ -24,16 +24,28 @@ internal static class Program
         // A normal launch holds the managed session for the full WPF lifetime.
         // Smoke tests above use isolated fixtures and never touch the user's database.
         ManagedDatabaseSession session;
-        ManagedStartupStage startupStage = ManagedStartupStage.KnownFolder;
-        try
+        while (true)
         {
-            session = ManagedDatabase.OpenApplicationSession(value => startupStage = value);
-        }
-        catch (Exception ex) when (ManagedStartupDiagnostic.IsExpected(ex))
-        {
-            MessageBox.Show(ManagedStartupDiagnostic.Describe(startupStage, ex),
-                "حضرموت مايكروتيك", MessageBoxButton.OK, MessageBoxImage.Error);
-            return 3;
+            ManagedStartupStage startupStage = ManagedStartupStage.KnownFolder;
+            try
+            {
+                session = ManagedDatabase.OpenApplicationSession(value => startupStage = value);
+                break;
+            }
+            catch (Exception ex) when (ManagedStartupDiagnostic.IsExpected(ex))
+            {
+                string report = ManagedStartupDiagnostic.Describe(startupStage, ex);
+                if (ManagedStartupDiagnostic.IsSessionSharingViolation(startupStage, ex))
+                {
+                    if (MessageBox.Show(report + Environment.NewLine +
+                        "بعد إغلاق النسخة الأخرى اضغط موافق لإعادة المحاولة، أو إلغاء للخروج.",
+                        "حضرموت مايكروتيك", MessageBoxButton.OKCancel, MessageBoxImage.Warning,
+                        MessageBoxResult.Cancel) == MessageBoxResult.OK)
+                        continue;
+                }
+                else MessageBox.Show(report, "حضرموت مايكروتيك", MessageBoxButton.OK, MessageBoxImage.Error);
+                return 3;
+            }
         }
         using (session)
             return app.Run(new MainWindow(session));
