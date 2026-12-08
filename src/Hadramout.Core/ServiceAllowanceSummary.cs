@@ -21,13 +21,18 @@ public sealed class ServiceAllowanceSummary
 {
     private ServiceAllowanceSummary(ServiceUsageScope scope, DateTimeOffset asOf,
         ServiceAllowanceComponent<ServiceDataBalance> data, ServiceAllowanceComponent<ServiceSessionSetTimeBalance> time,
-        ServiceAllowanceComponent<ServiceValidityProjection> validity)
+        ServiceAllowanceComponent<ServiceValidityProjection> validity,
+        ServiceDataAllowance? dataAllowanceInput, ServiceSessionSetTimeAllowance? timeAllowanceInput,
+        ServiceValidityAllowance? validityAllowanceInput)
     {
         Scope = scope;
         AsOf = asOf;
         Data = data;
         Time = time;
         Validity = validity;
+        DataAllowanceInput = dataAllowanceInput;
+        TimeAllowanceInput = timeAllowanceInput;
+        ValidityAllowanceInput = validityAllowanceInput;
     }
 
     public ServiceUsageScope Scope { get; }
@@ -35,6 +40,13 @@ public sealed class ServiceAllowanceSummary
     public ServiceAllowanceComponent<ServiceDataBalance> Data { get; }
     public ServiceAllowanceComponent<ServiceSessionSetTimeBalance> Time { get; }
     public ServiceAllowanceComponent<ServiceValidityProjection> Validity { get; }
+
+    // Preserve only same-scope immutable inputs so consumers can label the exact
+    // periods and configured limits. Inputs are not validated or effective policy;
+    // always interpret them together with the corresponding component result.
+    public ServiceDataAllowance? DataAllowanceInput { get; }
+    public ServiceSessionSetTimeAllowance? TimeAllowanceInput { get; }
+    public ServiceValidityAllowance? ValidityAllowanceInput { get; }
 
     public static ServiceAllowanceSummary Assess(ServiceUsageScope scope, DateTimeOffset asOf,
         ServiceDataAllowance? dataAllowance, IReadOnlyList<ServiceUsageSample?>? dataSamples,
@@ -67,6 +79,9 @@ public sealed class ServiceAllowanceSummary
             _ => new(ServiceAllowanceComponentState.Evaluated, ServiceValidityProjection.Assess(validityAllowance, scope, asOf))
         };
 
-        return new(scope, asOf, data, time, validity);
+        return new(scope, asOf, data, time, validity,
+            dataAllowance?.Scope == scope ? dataAllowance : null,
+            timeAllowance?.Scope == scope ? timeAllowance : null,
+            validityAllowance?.Scope == scope ? validityAllowance : null);
     }
 }
