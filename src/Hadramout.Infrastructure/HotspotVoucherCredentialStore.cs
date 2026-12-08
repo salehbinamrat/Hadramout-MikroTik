@@ -35,9 +35,21 @@ internal sealed class HotspotVoucherCredentialStore(string databasePath)
 
     internal void SavePassword(Guid reservationId, ReadOnlySpan<byte> password)
     {
+        ValidatePassword(password);
+        Save(reservationId, 2, password);
+    }
+
+    internal static void SavePassword(SqliteConnection c, SqliteTransaction tx,
+        Guid reservationId, ReadOnlySpan<byte> password)
+    {
+        ValidatePassword(password);
+        Save(c, tx, reservationId, 2, password);
+    }
+
+    private static void ValidatePassword(ReadOnlySpan<byte> password)
+    {
         if (password.IsEmpty) throw new ArgumentException("Explicit username-only mode required.", nameof(password));
         UserManager6CreateWire.ValidatePassword(password);
-        Save(reservationId, 2, password);
     }
 
     private void Save(Guid reservationId, int mode, ReadOnlySpan<byte> clear)
@@ -45,6 +57,14 @@ internal sealed class HotspotVoucherCredentialStore(string databasePath)
         ValidateId(reservationId);
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
+        Save(c, tx, reservationId, mode, clear);
+        tx.Commit();
+    }
+
+    private static void Save(SqliteConnection c, SqliteTransaction tx, Guid reservationId,
+        int mode, ReadOnlySpan<byte> clear)
+    {
+        ValidateId(reservationId);
         if (HotspotCreateIntentStore.Read(c, tx, reservationId) is null)
             throw new InvalidOperationException("Prepared Hotspot intent required.");
         byte[] envelope = RouterCredentialProtector.Protect(reservationId, Purpose(mode), clear);
@@ -54,8 +74,8 @@ internal sealed class HotspotVoucherCredentialStore(string databasePath)
         cmd.Parameters.AddWithValue("$id", reservationId);
         cmd.Parameters.AddWithValue("$mode", mode);
         cmd.Parameters.Add("$envelope", SqliteType.Blob).Value = envelope;
-        cmd.ExecuteNonQuery();
-        tx.Commit();
+        if (cmd.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("Hotspot credential was not stored.");
     }
 
     internal HotspotVoucherCredentialLease? Load(Guid reservationId)
