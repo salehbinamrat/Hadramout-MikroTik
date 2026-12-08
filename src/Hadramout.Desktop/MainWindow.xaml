@@ -20,7 +20,6 @@
    <StackPanel>
     <TextBlock x:Name="HeaderTitle" Text="حضرموت مايكروتيك" FontSize="25" FontWeight="Bold" Foreground="{StaticResource LightTextBrush}"/>
     <TextBlock Text="تسجيل الدخول إلى الراوتر • RouterOS v6 / v7" FontSize="13" Foreground="{StaticResource HeaderDetailBrush}" Margin="0,4,0,0"/>
-    <TextBlock x:Name="BuildIdentityText" Visibility="Collapsed" FontSize="11" Foreground="{StaticResource HeaderDetailBrush}" Margin="0,5,0,0" FlowDirection="LeftToRight" TextWrapping="Wrap" AutomationProperties.Name="هوية بناء البرنامج وبيئة التشغيل"/>
    </StackPanel>
   </Border>
   <ScrollViewer x:Name="ConnectionScroll" Grid.Row="1" Background="{StaticResource SurfaceBrush}" VerticalScrollBarVisibility="Auto">
@@ -131,7 +130,7 @@
     <Expander x:Name="DiagnosticsExpander" Header="تفاصيل التشخيص والإصدار" IsExpanded="False" Margin="0,5,0,0">
      <StackPanel Margin="6">
       <TextBlock x:Name="DiagnosticMetricsText" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
-      <TextBlock x:Name="DiagnosticBuildText" FlowDirection="LeftToRight" TextWrapping="Wrap" FontSize="11"/>
+      <TextBlock x:Name="BuildIdentityText" FlowDirection="LeftToRight" TextWrapping="Wrap" FontSize="11" AutomationProperties.Name="هوية بناء البرنامج وبيئة التشغيل"/>
      </StackPanel>
     </Expander>
    </StackPanel>
