@@ -41,13 +41,21 @@ internal sealed class HotspotCreateIntentStore(string databasePath)
     internal HotspotCreateIntent PrepareWithPassword(Guid reservationId, string profileName,
         ReadOnlySpan<byte> password)
     {
-        ValidateId(reservationId);
-        HotspotRecords.ValidateName(profileName, nameof(profileName));
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
+        var intent = PrepareWithPassword(c, tx, reservationId, profileName, password);
+        tx.Commit();
+        return intent;
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static HotspotCreateIntent PrepareWithPassword(SqliteConnection c, SqliteTransaction tx,
+        Guid reservationId, string profileName, ReadOnlySpan<byte> password)
+    {
+        ValidateId(reservationId);
+        HotspotRecords.ValidateName(profileName, nameof(profileName));
         var intent = Prepare(c, tx, reservationId, profileName);
         HotspotVoucherCredentialStore.SavePassword(c, tx, reservationId, password);
-        tx.Commit();
         return intent;
     }
 

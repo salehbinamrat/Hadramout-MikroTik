@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Hadramout.Core;
 using Microsoft.Data.Sqlite;
 
@@ -11,7 +12,7 @@ internal enum VoucherNameReservationState
     Reserved, NameCollision, ReservationIdAlreadyUsed, ScopeMismatch
 }
 
-// Local name admission only. No credential mode is stored or qualified here.
+// Local admission only. The Hotspot password path prepares local evidence, not a dispatch.
 // Never discard a generated password by using this name-only path. Never retry
 // an ambiguous commit with a new reservation ID. The existing database unique
 // index is the authority for exact binary local names; no remote uniqueness claim.
@@ -54,15 +55,41 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
         VoucherNameScope scope, Guid reservationId, GeneratedVoucher candidate,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (candidate.Mode != VoucherLoginMode.UsernameOnly || !candidate.Password.IsEmpty)
+            throw new ArgumentException("Only a name-only candidate may use this reservation path.", nameof(candidate));
+        return Reserve(expectedGeneration, scope, reservationId, candidate.Username, null, cancellationToken);
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal VoucherNameReservationState TryReserveHotspotWithPassword(Guid expectedGeneration,
+        VoucherNameScope scope, Guid reservationId, string profileName, GeneratedVoucher candidate,
+        CancellationToken cancellationToken = default)
+    {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(candidate);
+        if (scope.Kind != BackendKind.Hotspot)
+            throw new ArgumentException("Only Hotspot may use this reservation path.", nameof(scope));
+        if (candidate.Mode is not (VoucherLoginMode.Identical or VoucherLoginMode.Different) ||
+            candidate.Password.IsEmpty)
+            throw new ArgumentException("A password-bearing candidate is required.", nameof(candidate));
+        HotspotRecords.ValidateName(profileName, nameof(profileName));
+        return Reserve(expectedGeneration, scope, reservationId, candidate.Username,
+            (c, tx) => HotspotCreateIntentStore.PrepareWithPassword(
+                c, tx, reservationId, profileName, candidate.Password.Span),
+            cancellationToken);
+    }
+
+    private VoucherNameReservationState Reserve(Guid expectedGeneration, VoucherNameScope scope,
+        Guid reservationId, string username, Action<SqliteConnection, SqliteTransaction>? prepare,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(scope);
         if (scope.RouterId == Guid.Empty || scope.BackendId == Guid.Empty ||
             scope.PlanId == Guid.Empty || scope.BatchId == Guid.Empty ||
             reservationId == Guid.Empty || !Enum.IsDefined(scope.Kind))
             throw new ArgumentException("Complete local reservation identity required.", nameof(scope));
-        if (candidate.Mode != VoucherLoginMode.UsernameOnly || !candidate.Password.IsEmpty)
-            throw new ArgumentException("Only a name-only candidate may use this reservation path.", nameof(candidate));
 
         cancellationToken.ThrowIfCancellationRequested();
         using var lease = session.AcquireQualificationOperation(expectedGeneration);
@@ -107,7 +134,7 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
         insert.Parameters.AddWithValue("$id", reservationId);
         insert.Parameters.AddWithValue("$backend", scope.BackendId);
         insert.Parameters.AddWithValue("$batch", scope.BatchId);
-        insert.Parameters.AddWithValue("$name", candidate.Username);
+        insert.Parameters.AddWithValue("$name", username);
         int changed = insert.ExecuteNonQuery();
         if (changed == 0)
         {
@@ -117,7 +144,7 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
             collision.Transaction = tx;
             collision.CommandText = "SELECT 1 FROM voucher_reservations WHERE BackendId=$backend AND Username=$name;";
             collision.Parameters.AddWithValue("$backend", scope.BackendId);
-            collision.Parameters.AddWithValue("$name", candidate.Username);
+            collision.Parameters.AddWithValue("$name", username);
             if (collision.ExecuteScalar() is null)
                 throw new InvalidOperationException("Local reservation insert was suppressed without a name collision.");
             return VoucherNameReservationState.NameCollision;
@@ -125,6 +152,9 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
         if (changed != 1)
             throw new InvalidOperationException("Unexpected local reservation result.");
         cancellationToken.ThrowIfCancellationRequested();
+        prepare?.Invoke(c, tx);
+        if (prepare is not null)
+            cancellationToken.ThrowIfCancellationRequested();
         tx.Commit();
         // Do not cancel or regenerate after a successful commit.
         return VoucherNameReservationState.Reserved;
