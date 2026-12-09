@@ -121,6 +121,7 @@ public partial class MainWindow : Window
     internal void ShowLoginResult(string host, RouterConnectionResult result, bool tls = false)
     {
         if (!result.SupportedFamily) return;
+        ResetWorkspaceCatalogs();
         ResetLocalInventory("لم تُقرأ البيانات المحلية بعد.");
         ConnectedRouterText.Text = "الراوتر: " + host;
         ConnectedVersionText.Text = "RouterOS: " + result.Version;
@@ -143,6 +144,7 @@ public partial class MainWindow : Window
         LoginForm.Visibility = Visibility.Collapsed;
         ConnectedView.Visibility = Visibility.Visible;
         LocalInventoryButton.IsEnabled = !IsBusy && database is not null;
+        PlansCatalogRefresh.IsEnabled = BatchesCatalogRefresh.IsEnabled = LocalInventoryButton.IsEnabled;
         CheckButton.Visibility = SaveButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
     }
 
@@ -184,6 +186,7 @@ public partial class MainWindow : Window
     {
         if (IsBusy) return;
         ConnectedView.Visibility = Visibility.Collapsed;
+        ResetWorkspaceCatalogs();
         ResetLocalInventory("لم تُقرأ البيانات المحلية بعد.");
         ShellRoot.MaxWidth = 680;
         if (loginSize is { } size)
@@ -249,12 +252,51 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ResetWorkspaceCatalogs()
+    {
+        PlansCatalogGrid.ItemsSource = BatchesCatalogGrid.ItemsSource = null;
+        PlansCatalogStatus.Text = BatchesCatalogStatus.Text = "لم تُقرأ البيانات بعد.";
+    }
+
+    private async void WorkspaceCatalog_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            database is not ManagedDatabaseSession session || sender is not Button { Tag: string tag }) return;
+        if (tag is not ("plans" or "batches")) return;
+        bool batches = tag == "batches";
+        var grid = batches ? BatchesCatalogGrid : PlansCatalogGrid;
+        var status = batches ? BatchesCatalogStatus : PlansCatalogStatus;
+        localOperation = true;
+        SetBusy(true);
+        grid.ItemsSource = null;
+        status.Text = "جارٍ القراءة المحلية...";
+        try
+        {
+            var rows = await Task.Run(() => LocalWorkspaceCatalog.Read(session, session.Generation, batches));
+            grid.ItemsSource = rows;
+            status.Text = rows.Count == 0 ? "لا توجد سجلات محلية." :
+                "السجلات المحلية: " + rows.Count.ToString(CultureInfo.InvariantCulture);
+        }
+        catch (Exception)
+        {
+            grid.ItemsSource = null;
+            status.Text = "تعذرت القراءة المحلية أو تجاوزت حد العرض (500 سجل). لا يمكن تحديد العدد.";
+        }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+    }
+
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
     private void SetBusy(bool busy, bool cancellable = false)
     {
         InputPanel.IsEnabled = !busy;
         LocalInventoryButton.IsEnabled = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
+        PlansCatalogRefresh.IsEnabled = BatchesCatalogRefresh.IsEnabled = LocalInventoryButton.IsEnabled;
         ReturnLoginButton.IsEnabled = !busy;
         SavedPanel.IsEnabled = !busy && database is not null;
         CheckButton.IsEnabled = !busy;
