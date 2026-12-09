@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using Hadramout.Core;
 using Hadramout.Infrastructure;
 using Xunit;
@@ -9,6 +10,7 @@ public sealed partial class DatabaseDurabilityTests
 {
     [Theory]
     [InlineData("retry")]
+    [InlineData("retry-different")]
     [InlineData("exhausted")]
     [InlineData("used-id")]
     [InlineData("cancel")]
@@ -28,10 +30,17 @@ public sealed partial class DatabaseDurabilityTests
         var batch = new VoucherBatch { BackendId = backend.Id, PlanId = plan.Id };
         var scope = new VoucherNameScope(router.Id, backend.Id, backend.Kind, plan.Id, batch.Id);
         var options = new VoucherGenerationOptions(VoucherLoginMode.Identical, VoucherAlphabet.Digits, 8);
+        if (scenario == "retry-different")
+            options = options with
+            {
+                Mode = VoucherLoginMode.Different, PasswordAlphabet = VoucherAlphabet.Digits, PasswordLength = 20
+            };
         var candidates = Enumerable.Range(0, ManagedVoucherNameReservation.MaximumNameAttempts)
             .Select(i => SecureVoucherGenerator.Generate(scenario == "wrong-candidate-mode"
                 ? options with { Mode = VoucherLoginMode.Different, PasswordAlphabet = VoucherAlphabet.Digits, PasswordLength = 20 }
-                : options with { UsernameLength = 8 + i }))
+                : scenario == "retry-different"
+                    ? options with { UsernameLength = 8 + i, PasswordLength = 20 + i }
+                    : options with { UsernameLength = 8 + i }))
             .ToArray();
         try
         {
@@ -39,7 +48,7 @@ public sealed partial class DatabaseDurabilityTests
             var seeds = scenario switch
             {
                 "exhausted" => candidates.Length,
-                "retry" or "cancel" or "used-id" => 1,
+                "retry" or "retry-different" or "cancel" or "used-id" => 1,
                 _ => 0
             };
             using (var c = DatabaseStore.OpenExisting(path))
@@ -60,6 +69,9 @@ public sealed partial class DatabaseDurabilityTests
                         """);
             }
             EnrollIntentTarget(path, router.Id);
+            var expectedRetryPasswordDigest = scenario == "retry-different"
+                ? SHA256.HashData(candidates[1].Password.Span)
+                : null;
             if (scenario == "wrong-request-mode")
                 options = options with { Mode = VoucherLoginMode.UsernameOnly };
             var service = new ManagedVoucherNameReservation(session);
@@ -85,7 +97,7 @@ public sealed partial class DatabaseDurabilityTests
             {
                 (VoucherNameReservationState State, string? Username) expected = scenario switch
                 {
-                    "retry" => (VoucherNameReservationState.Reserved, candidates[1].Username),
+                    "retry" or "retry-different" => (VoucherNameReservationState.Reserved, candidates[1].Username),
                     "used-id" => (VoucherNameReservationState.ReservationIdAlreadyUsed, null),
                     _ => (VoucherNameReservationState.NameCollision, null)
                 };
@@ -95,14 +107,14 @@ public sealed partial class DatabaseDurabilityTests
             Assert.Equal(scenario switch
             {
                 "exhausted" => candidates.Length,
-                "retry" or "cancel" => 2,
+                "retry" or "retry-different" or "cancel" => 2,
                 "wrong-request-mode" => 0,
                 _ => 1
             }, generated);
             foreach (var candidate in candidates.Take(generated))
                 Assert.Throws<ObjectDisposedException>(() => { _ = candidate.Password; });
             using var connection = DatabaseStore.OpenExisting(path);
-            bool succeeded = scenario == "retry";
+            bool succeeded = scenario is "retry" or "retry-different";
             Assert.Equal((long)seeds + (succeeded ? 1L : 0L),
                 Scalar(connection, "SELECT count(*) FROM voucher_reservations;"));
             Assert.Equal(succeeded ? 1L : 0L, Scalar(connection, "SELECT count(*) FROM hotspot_create_intents;"));
@@ -116,7 +128,15 @@ public sealed partial class DatabaseDurabilityTests
                 using var secret = new HotspotVoucherCredentialStore(path).Load(id);
                 Assert.NotNull(secret);
                 Assert.False(secret.UsernameOnly);
-                Assert.True(secret.Password.Span.SequenceEqual(System.Text.Encoding.ASCII.GetBytes(candidates[1].Username)));
+                if (expectedRetryPasswordDigest is not null)
+                {
+                    Assert.Equal(21, secret.Password.Length);
+                    Assert.True(SHA256.HashData(secret.Password.Span).AsSpan().SequenceEqual(expectedRetryPasswordDigest));
+                }
+                else
+                {
+                    Assert.True(secret.Password.Span.SequenceEqual(System.Text.Encoding.ASCII.GetBytes(candidates[1].Username)));
+                }
             }
         }
         finally
