@@ -143,7 +143,9 @@
        <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" FlowDirection="RightToLeft" SnapsToDevicePixels="True"/>
       </Border>
       <Border Grid.Column="1" Background="{StaticResource GlossyNavyBrush}" Padding="6,10">
-       <TabPanel x:Name="WorkspaceRail" IsItemsHost="True" KeyboardNavigation.TabIndex="1" KeyboardNavigation.TabNavigation="Once"/>
+       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="460" CanContentScroll="False">
+        <TabPanel x:Name="WorkspaceRail" IsItemsHost="True" KeyboardNavigation.TabIndex="1" KeyboardNavigation.TabNavigation="Once"/>
+       </ScrollViewer>
       </Border>
      </Grid>
     </ControlTemplate>
