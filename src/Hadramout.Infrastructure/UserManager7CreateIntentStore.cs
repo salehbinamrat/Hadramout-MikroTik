@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Microsoft.Data.Sqlite;
 
 namespace Hadramout.Infrastructure;
@@ -6,16 +7,37 @@ internal sealed record UserManager7CreateIntent(Guid ReservationId, Guid Backend
     Guid BatchId, Guid PlanId, string Username, string PlanName, string LeafSha256,
     string ProfileName, string GroupName);
 
-// Local preparation only. Does not grant a dispatch claim or store credentials.
+// Local preparation only. Neither path grants a dispatch claim.
 internal sealed class UserManager7CreateIntentStore(string databasePath)
 {
     internal UserManager7CreateIntent Prepare(Guid reservationId, string profileName, string groupName)
     {
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        var intent = Prepare(c, tx, reservationId, profileName, groupName);
+        tx.Commit();
+        return intent;
+    }
+
+    // The existing reservation is not created or replaced here.
+    [SupportedOSPlatform("windows")]
+    internal UserManager7CreateIntent PrepareWithPassword(Guid reservationId, string profileName,
+        string groupName, ReadOnlySpan<byte> password)
+    {
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        var intent = Prepare(c, tx, reservationId, profileName, groupName);
+        UserManager7VoucherSecretStore.Save(c, tx, reservationId, password);
+        tx.Commit();
+        return intent;
+    }
+
+    private static UserManager7CreateIntent Prepare(SqliteConnection c, SqliteTransaction tx,
+        Guid reservationId, string profileName, string groupName)
+    {
         ValidateId(reservationId);
         UserManager6Records.ValidateKey(profileName, nameof(profileName));
         UserManager6Records.ValidateKey(groupName, nameof(groupName));
-        using var c = DatabaseStore.OpenExisting(databasePath);
-        using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -49,8 +71,8 @@ internal sealed class UserManager7CreateIntentStore(string databasePath)
         cmd.Parameters.AddWithValue("$pin", intent.LeafSha256);
         cmd.Parameters.AddWithValue("$profile", profileName);
         cmd.Parameters.AddWithValue("$group", groupName);
-        cmd.ExecuteNonQuery();
-        tx.Commit();
+        if (cmd.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("UM7 creation intent was not stored.");
         return intent;
     }
 
