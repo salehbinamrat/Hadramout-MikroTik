@@ -47,6 +47,9 @@ public partial class MainWindow : Window
         VpnRouteInput.Checked += RouteChanged;
         PlanRouterInput.SelectionChanged += (_, _) => UpdateLocalAdminActions();
         PlanNameInput.TextChanged += (_, _) => UpdateLocalAdminActions();
+        VoucherCountInput.TextChanged += (_, _) => UpdateLocalAdminActions();
+        VoucherLengthInput.TextChanged += (_, _) => UpdateLocalAdminActions();
+        VoucherAlphabetInput.SelectionChanged += (_, _) => UpdateLocalAdminActions();
     }
 
     internal static string DescribeBuildIdentity()
@@ -270,6 +273,10 @@ public partial class MainWindow : Window
         PlanNameInput.Clear();
         PlanRouterInput.SelectedIndex = -1;
         PlanWriteStatus.Text = "لم تُنفذ عملية حفظ.";
+        VoucherPreparationStatus.Text = "لم تُجهز أسماء بعد.";
+        VoucherCountInput.Text = "10";
+        VoucherLengthInput.Text = "8";
+        VoucherAlphabetInput.SelectedIndex = 0;
         UpdateLocalAdminActions();
     }
 
@@ -289,9 +296,64 @@ public partial class MainWindow : Window
         BatchesPrevious.IsEnabled = ready && batchesPage > 0;
         PlansNext.IsEnabled = ready && plansHasNext;
         BatchesNext.IsEnabled = ready && batchesHasNext;
+        if (PrepareVoucherNamesButton is not null)
+            PrepareVoucherNamesButton.IsEnabled = ready && TryReadVoucherPreparation(out _, out _, out _, out _, out _, out _);
     }
 
     private void PlanSelection_Changed(object sender, SelectionChangedEventArgs e) => UpdateLocalAdminActions();
+    private void BatchSelection_Changed(object sender, SelectionChangedEventArgs e) => UpdateLocalAdminActions();
+
+    private bool TryReadVoucherPreparation(out LocalWorkspaceCatalogRow? row, out BackendKind kind,
+        out Guid batchId, out int count, out VoucherAlphabet alphabet, out int length)
+    {
+        row = BatchesCatalogGrid?.SelectedItem as LocalWorkspaceCatalogRow;
+        kind = default; batchId = default; count = 0; alphabet = default; length = 0;
+        return row is not null && Enum.TryParse(row.Backend, out kind) &&
+            kind is BackendKind.Hotspot or BackendKind.UserManager6 or BackendKind.UserManager7 &&
+            Guid.TryParse(row.Batch, out batchId) && batchId != Guid.Empty &&
+            int.TryParse(VoucherCountInput?.Text, NumberStyles.None, CultureInfo.InvariantCulture, out count) &&
+            count is >= 1 and <= LocalVoucherBatchPreparation.MaximumNamesPerOperation &&
+            VoucherAlphabetInput?.SelectedItem is ComboBoxItem { Tag: string tag } &&
+            Enum.TryParse(tag, out alphabet) && Enum.IsDefined(alphabet) &&
+            int.TryParse(VoucherLengthInput?.Text, NumberStyles.None, CultureInfo.InvariantCulture, out length) &&
+            length is >= SecureVoucherGenerator.MinimumLength and <= SecureVoucherGenerator.MaximumLength;
+    }
+
+    private async void PrepareVoucherNames_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            database is not ManagedDatabaseSession session ||
+            !TryReadVoucherPreparation(out var row, out var kind, out var batchId,
+                out var count, out var alphabet, out var length) || row is null) return;
+        if (MessageBox.Show("حجز " + count.ToString(CultureInfo.InvariantCulture) +
+            " أسماء محلياً للباقة " + row.Plan + " في الراوتر " + row.Router +
+            " والدفعة " + row.Batch + "؟ لن تُنشأ حسابات على الراوتر.",
+            "تجهيز أسماء محلية", MessageBoxButton.YesNo, MessageBoxImage.Question,
+            MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        localOperation = true;
+        SetBusy(true);
+        VoucherPreparationStatus.Text = "جارٍ تجهيز الأسماء محلياً...";
+        try
+        {
+            int reserved = await Task.Run(() => LocalVoucherBatchPreparation.PrepareNames(
+                session, session.Generation, row.RouterId, row.BackendId, kind, row.PlanId,
+                batchId, count, alphabet, length));
+            InvalidateLocalCatalogs();
+            VoucherPreparationStatus.Text = "تم حجز " + reserved.ToString(CultureInfo.InvariantCulture) +
+                " أسماء محلياً. حدّث الدفعات لعرض العدد. لم تُنشأ حسابات على الراوتر.";
+        }
+        catch (Exception)
+        {
+            InvalidateLocalCatalogs();
+            VoucherPreparationStatus.Text = "تعذر تأكيد اكتمال الحجز. حدّث الدفعات وتحقق من الأعداد قبل إعادة العملية.";
+        }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+    }
 
     private void OpenPlans_Click(object sender, RoutedEventArgs e)
     {

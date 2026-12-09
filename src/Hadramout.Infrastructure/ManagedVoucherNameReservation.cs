@@ -241,6 +241,50 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
         cancellationToken.ThrowIfCancellationRequested();
         using var c = DatabaseStore.OpenExisting(session.DatabasePath);
         using var tx = c.BeginTransaction(deferred: false);
+        var state = ReserveWithinTransaction(c, tx, scope, reservationId, username, prepare, cancellationToken);
+        if (state == VoucherNameReservationState.Reserved) tx.Commit();
+        // Do not cancel or regenerate after a successful commit.
+        return state;
+    }
+
+    // One bounded, atomic local batch. Reuse the exact same name collision and
+    // scope checks as the single-reservation path; a failure rolls back every
+    // reservation in this invocation. No remote operations or password mode.
+    internal int PrepareNameOnlyBatch(Guid expectedGeneration, VoucherNameScope scope,
+        int count, VoucherGenerationOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(options);
+        if (scope.RouterId == Guid.Empty || scope.BackendId == Guid.Empty ||
+            scope.PlanId == Guid.Empty || scope.BatchId == Guid.Empty ||
+            scope.Kind is not (BackendKind.Hotspot or BackendKind.UserManager6 or BackendKind.UserManager7))
+            throw new ArgumentException("An exact local voucher batch scope is required.", nameof(scope));
+        if (count is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(count));
+        if (options.Mode != VoucherLoginMode.UsernameOnly)
+            throw new ArgumentException("Only name-only preparation is enabled.", nameof(options));
+        cancellationToken.ThrowIfCancellationRequested();
+        using var lease = session.AcquireQualificationOperation(expectedGeneration);
+        using var c = DatabaseStore.OpenExisting(session.DatabasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        for (int i = 0; i < count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Guid id = Guid.NewGuid();
+            var result = GenerateAndAdmit(options, SecureVoucherGenerator.Generate,
+                candidate => ReserveWithinTransaction(c, tx, scope, id, candidate.Username, null, cancellationToken),
+                cancellationToken);
+            if (result.State != VoucherNameReservationState.Reserved)
+                throw new InvalidOperationException("Local batch preparation could not reserve every name.");
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        tx.Commit();
+        return count;
+    }
+
+    private static VoucherNameReservationState ReserveWithinTransaction(SqliteConnection c, SqliteTransaction tx,
+        VoucherNameScope scope, Guid reservationId, string username,
+        Action<SqliteConnection, SqliteTransaction>? prepare, CancellationToken cancellationToken)
+    {
         using (var check = c.CreateCommand())
         {
             check.Transaction = tx;
@@ -300,8 +344,6 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
         prepare?.Invoke(c, tx);
         if (prepare is not null)
             cancellationToken.ThrowIfCancellationRequested();
-        tx.Commit();
-        // Do not cancel or regenerate after a successful commit.
         return VoucherNameReservationState.Reserved;
     }
 }
