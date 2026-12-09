@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private bool closeRequested;
     private bool localOperation;
     private bool clearingDirectPassword;
+    private (double Width, double Height)? loginSize;
     private readonly ManagedDatabaseSession? database;
 
     public MainWindow()
@@ -126,6 +127,18 @@ public partial class MainWindow : Window
             ? "API-SSL: تم التحقق من الشهادة في الفحص الأخير."
             : "API العادي: لم يتم التحقق من هوية الراوتر بشهادة.";
         WorkspaceTabs.SelectedIndex = 0;
+        if (ConnectedView.Visibility != Visibility.Visible)
+        {
+            loginSize = (Width, Height);
+            ShellRoot.MaxWidth = double.PositiveInfinity;
+            if (WindowState == WindowState.Normal)
+            {
+                Width = Math.Max(Width, Math.Min(1100, SystemParameters.WorkArea.Width));
+                Height = Math.Max(Height, Math.Min(720, SystemParameters.WorkArea.Height));
+            }
+        }
+        Title = "حضرموت مايكروتيك — لوحة العمل";
+        HeaderSubtitle.Text = "لوحة العمل • RouterOS v6 / v7";
         LoginForm.Visibility = Visibility.Collapsed;
         ConnectedView.Visibility = Visibility.Visible;
         CheckButton.Visibility = SaveButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
@@ -136,6 +149,20 @@ public partial class MainWindow : Window
     private void WorkspaceSaved_Click(object sender, RoutedEventArgs e) => OpenSavedTools(services: false);
 
     private void WorkspaceService_Click(object sender, RoutedEventArgs e) => OpenSavedTools(services: true);
+
+    private void WorkspaceServiceChoice_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            sender is not Button { Tag: string tag } ||
+            !int.TryParse(tag, NumberStyles.None, CultureInfo.InvariantCulture, out int index) ||
+            index < 0 || index >= ServiceInput.Items.Count)
+            return;
+
+        // Select the existing service only. Existing saved TLS selection and
+        // explicit isolated-lab consent still gate the read button.
+        ServiceInput.SelectedIndex = index;
+        OpenSavedTools(services: true);
+    }
 
     private void OpenSavedTools(bool services)
     {
@@ -155,6 +182,15 @@ public partial class MainWindow : Window
     {
         if (IsBusy) return;
         ConnectedView.Visibility = Visibility.Collapsed;
+        ShellRoot.MaxWidth = 680;
+        if (loginSize is { } size)
+        {
+            Width = size.Width;
+            Height = size.Height;
+            loginSize = null;
+        }
+        Title = "حضرموت مايكروتيك — تسجيل الدخول";
+        HeaderSubtitle.Text = "تسجيل الدخول إلى الراوتر • RouterOS v6 / v7";
         ConnectedRouterText.Text = ConnectedVersionText.Text = WorkspaceTransportText.Text = string.Empty;
         LoginForm.Visibility = CheckButton.Visibility = CancelButton.Visibility = Visibility.Visible;
         SaveButton.Visibility = Visibility.Visible;
