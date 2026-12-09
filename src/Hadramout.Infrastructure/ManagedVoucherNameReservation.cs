@@ -99,6 +99,36 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
             cancellationToken);
     }
 
+    [SupportedOSPlatform("windows")]
+    internal (VoucherNameReservationState State, string? Username) GenerateAndReserveUm6WithPassword(
+        Guid expectedGeneration, VoucherNameScope scope, Guid reservationId,
+        string customer, string profileOwner, string profileName, VoucherGenerationOptions options,
+        CancellationToken cancellationToken = default) =>
+        GenerateAndReserveUm6WithPassword(expectedGeneration, scope, reservationId,
+            customer, profileOwner, profileName, options, SecureVoucherGenerator.Generate, cancellationToken);
+
+    [SupportedOSPlatform("windows")]
+    internal (VoucherNameReservationState State, string? Username) GenerateAndReserveUm6WithPassword(
+        Guid expectedGeneration, VoucherNameScope scope, Guid reservationId,
+        string customer, string profileOwner, string profileName, VoucherGenerationOptions options,
+        Func<VoucherGenerationOptions, GeneratedVoucher> generate, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(generate);
+        ArgumentNullException.ThrowIfNull(scope);
+        if (scope.Kind != BackendKind.UserManager6)
+            throw new ArgumentException("Only User Manager 6 may use this reservation path.", nameof(scope));
+        if (options.Mode is not (VoucherLoginMode.Identical or VoucherLoginMode.Different))
+            throw new ArgumentException("A password-bearing mode is required.", nameof(options));
+        UserManager6Records.ValidateKey(customer, nameof(customer));
+        UserManager6Records.ValidateKey(profileOwner, nameof(profileOwner));
+        UserManager6Records.ValidateKey(profileName, nameof(profileName));
+        return GenerateProtectedAndAdmit(options, generate,
+            candidate => TryReserveUm6WithPassword(
+                expectedGeneration, scope, reservationId, customer, profileOwner, profileName,
+                candidate, cancellationToken), cancellationToken);
+    }
+
     private static (VoucherNameReservationState State, string? Username) GenerateProtectedAndAdmit(
         VoucherGenerationOptions options, Func<VoucherGenerationOptions, GeneratedVoucher> generate,
         Func<GeneratedVoucher, VoucherNameReservationState> admit, CancellationToken cancellationToken) =>
