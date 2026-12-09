@@ -18,4 +18,15 @@ public static class LocalVoucherBatchPreparation
             new VoucherNameScope(routerId, backendId, kind, planId, batchId), count,
             new VoucherGenerationOptions(VoucherLoginMode.UsernameOnly, alphabet, length), cancellationToken);
     }
+
+    public static int PrepareProtected(ManagedDatabaseSession session, Guid expectedGeneration,
+        Guid routerId, Guid backendId, BackendKind kind, Guid planId, Guid batchId, int count,
+        VoucherGenerationOptions options, string profile, string? group = null, string? customer = null,
+        string? owner = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return new ManagedVoucherNameReservation(session).PrepareProtectedBatch(expectedGeneration,
+            new VoucherNameScope(routerId, backendId, kind, planId, batchId), count, options,
+            profile, group, customer, owner, cancellationToken);
+    }
 }

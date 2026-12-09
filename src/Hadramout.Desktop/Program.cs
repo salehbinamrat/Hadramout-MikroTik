@@ -341,7 +341,18 @@ internal static class Program
             window.FindName("PrepareVoucherNamesButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("VoucherCountInput") is not System.Windows.Controls.TextBox { Text: "10" } ||
             window.FindName("VoucherLengthInput") is not System.Windows.Controls.TextBox { Text: "8" } ||
-            window.FindName("VoucherAlphabetInput") is not System.Windows.Controls.ComboBox { SelectedIndex: 0 }) return false;
+            window.FindName("VoucherAlphabetInput") is not System.Windows.Controls.ComboBox { SelectedIndex: 0 } ||
+            window.FindName("VoucherModeInput") is not System.Windows.Controls.ComboBox { SelectedIndex: 0 } mode ||
+            mode.Items.Count != 3 ||
+            window.FindName("VoucherProtectedFields") is not System.Windows.Controls.StackPanel protectedFields ||
+            window.FindName("VoucherDifferentFields") is not System.Windows.Controls.StackPanel differentFields ||
+            window.FindName("PrepareVoucherNamesButton") is not System.Windows.Controls.Button prepareButton) return false;
+        mode.SelectedIndex = 2;
+        if (protectedFields.Visibility != Visibility.Visible || differentFields.Visibility != Visibility.Visible || prepareButton.IsEnabled) return false;
+        mode.SelectedIndex = 1;
+        if (protectedFields.Visibility != Visibility.Visible || differentFields.Visibility != Visibility.Collapsed || prepareButton.IsEnabled) return false;
+        mode.SelectedIndex = 0;
+        if (protectedFields.Visibility != Visibility.Collapsed || prepareButton.IsEnabled) return false;
         workspace.SelectedItem = connections;
         if (!ReferenceEquals(workspace.SelectedItem, connections)) return false;
         savedShortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));

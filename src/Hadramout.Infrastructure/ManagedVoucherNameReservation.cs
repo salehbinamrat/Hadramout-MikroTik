@@ -262,6 +262,57 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
         if (count is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(count));
         if (options.Mode != VoucherLoginMode.UsernameOnly)
             throw new ArgumentException("Only name-only preparation is enabled.", nameof(options));
+        return PrepareBatch(expectedGeneration, scope, count, options, null, cancellationToken);
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal int PrepareProtectedBatch(Guid expectedGeneration, VoucherNameScope scope, int count,
+        VoucherGenerationOptions options, string profile, string? group, string? customer,
+        string? owner, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.Mode is not (VoucherLoginMode.Identical or VoucherLoginMode.Different))
+            throw new ArgumentException("Password-bearing mode required.", nameof(options));
+        Action<SqliteConnection, SqliteTransaction, Guid, GeneratedVoucher> prepare;
+        switch (scope.Kind)
+        {
+            case BackendKind.Hotspot:
+                if (group is not null || customer is not null || owner is not null)
+                    throw new ArgumentException("Unexpected Hotspot fields.");
+                HotspotRecords.ValidateName(profile, nameof(profile));
+                prepare = (c, tx, id, candidate) => HotspotCreateIntentStore.PrepareWithPassword(c, tx, id, profile, candidate.Password.Span);
+                break;
+            case BackendKind.UserManager6:
+                if (group is not null || customer is null || owner is null)
+                    throw new ArgumentException("UM6 customer and profile owner required.");
+                UserManager6Records.ValidateKey(profile, nameof(profile));
+                UserManager6Records.ValidateKey(customer, nameof(customer));
+                UserManager6Records.ValidateKey(owner, nameof(owner));
+                prepare = (c, tx, id, candidate) => UserManager6CreateJournal.PrepareWithPassword(c, tx, id, customer, owner, profile, candidate.Password.Span);
+                break;
+            case BackendKind.UserManager7:
+                if (group is null || customer is not null || owner is not null)
+                    throw new ArgumentException("UM7 group required.");
+                UserManager6Records.ValidateKey(profile, nameof(profile));
+                UserManager6Records.ValidateKey(group, nameof(group));
+                prepare = (c, tx, id, candidate) => UserManager7CreateIntentStore.PrepareWithPassword(c, tx, id, profile, group, candidate.Password.Span);
+                break;
+            default: throw new ArgumentException("Unsupported voucher service.");
+        }
+        return PrepareBatch(expectedGeneration, scope, count, options, prepare, cancellationToken);
+    }
+
+    private int PrepareBatch(Guid expectedGeneration, VoucherNameScope scope, int count,
+        VoucherGenerationOptions options,
+        Action<SqliteConnection, SqliteTransaction, Guid, GeneratedVoucher>? prepare,
+        CancellationToken cancellationToken)
+    {
+        if (scope.RouterId == Guid.Empty || scope.BackendId == Guid.Empty ||
+            scope.PlanId == Guid.Empty || scope.BatchId == Guid.Empty ||
+            scope.Kind is not (BackendKind.Hotspot or BackendKind.UserManager6 or BackendKind.UserManager7))
+            throw new ArgumentException("Exact batch scope required.", nameof(scope));
+        if (count is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(count));
         cancellationToken.ThrowIfCancellationRequested();
         using var lease = session.AcquireQualificationOperation(expectedGeneration);
         using var c = DatabaseStore.OpenExisting(session.DatabasePath);
@@ -271,7 +322,9 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
             cancellationToken.ThrowIfCancellationRequested();
             Guid id = Guid.NewGuid();
             var result = GenerateAndAdmit(options, SecureVoucherGenerator.Generate,
-                candidate => ReserveWithinTransaction(c, tx, scope, id, candidate.Username, null, cancellationToken),
+                candidate => ReserveWithinTransaction(c, tx, scope, id, candidate.Username,
+                    prepare is null ? null : (connection, transaction) => prepare(connection, transaction, id, candidate),
+                    cancellationToken),
                 cancellationToken);
             if (result.State != VoucherNameReservationState.Reserved)
                 throw new InvalidOperationException("Local batch preparation could not reserve every name.");
