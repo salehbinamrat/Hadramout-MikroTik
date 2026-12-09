@@ -50,6 +50,13 @@ public partial class MainWindow : Window
         VoucherCountInput.TextChanged += (_, _) => UpdateLocalAdminActions();
         VoucherLengthInput.TextChanged += (_, _) => UpdateLocalAdminActions();
         VoucherAlphabetInput.SelectionChanged += (_, _) => UpdateLocalAdminActions();
+        VoucherModeInput.SelectionChanged += (_, _) => UpdateLocalAdminActions();
+        VoucherProfileInput.TextChanged += (_, _) => UpdateLocalAdminActions();
+        VoucherGroupInput.TextChanged += (_, _) => UpdateLocalAdminActions();
+        VoucherCustomerInput.TextChanged += (_, _) => UpdateLocalAdminActions();
+        VoucherOwnerInput.TextChanged += (_, _) => UpdateLocalAdminActions();
+        VoucherPasswordLengthInput.TextChanged += (_, _) => UpdateLocalAdminActions();
+        VoucherPasswordAlphabetInput.SelectionChanged += (_, _) => UpdateLocalAdminActions();
     }
 
     internal static string DescribeBuildIdentity()
@@ -277,6 +284,10 @@ public partial class MainWindow : Window
         VoucherCountInput.Text = "10";
         VoucherLengthInput.Text = "8";
         VoucherAlphabetInput.SelectedIndex = 0;
+        VoucherModeInput.SelectedIndex = 0;
+        VoucherPasswordLengthInput.Text = "12";
+        VoucherPasswordAlphabetInput.SelectedIndex = 1;
+        ClearVoucherProfileFields();
         UpdateLocalAdminActions();
     }
 
@@ -296,12 +307,75 @@ public partial class MainWindow : Window
         BatchesPrevious.IsEnabled = ready && batchesPage > 0;
         PlansNext.IsEnabled = ready && plansHasNext;
         BatchesNext.IsEnabled = ready && batchesHasNext;
-        if (PrepareVoucherNamesButton is not null)
-            PrepareVoucherNamesButton.IsEnabled = ready && TryReadVoucherPreparation(out _, out _, out _, out _, out _, out _);
+        if (PrepareVoucherNamesButton is not null && VoucherModeInput is not null)
+        {
+            var mode = (VoucherModeInput.SelectedItem as ComboBoxItem)?.Tag as string;
+            var backend = (BatchesCatalogGrid?.SelectedItem as LocalWorkspaceCatalogRow)?.Backend;
+            bool protectedMode = mode is "Identical" or "Different";
+            VoucherProtectedFields.Visibility = protectedMode ? Visibility.Visible : Visibility.Collapsed;
+            VoucherUm6Fields.Visibility = protectedMode && backend == nameof(BackendKind.UserManager6) ? Visibility.Visible : Visibility.Collapsed;
+            VoucherUm7Fields.Visibility = protectedMode && backend == nameof(BackendKind.UserManager7) ? Visibility.Visible : Visibility.Collapsed;
+            VoucherDifferentFields.Visibility = mode == "Different" ? Visibility.Visible : Visibility.Collapsed;
+            PrepareVoucherNamesButton.IsEnabled = ready &&
+                TryReadVoucherPreparation(out var row, out var kind, out _, out _, out var alphabet, out var length) &&
+                row is not null && TryReadVoucherOptions(row, kind, alphabet, length, out _, out _, out _, out _, out _);
+        }
     }
 
     private void PlanSelection_Changed(object sender, SelectionChangedEventArgs e) => UpdateLocalAdminActions();
-    private void BatchSelection_Changed(object sender, SelectionChangedEventArgs e) => UpdateLocalAdminActions();
+    private void BatchSelection_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (VoucherProfileInput is not null && VoucherOwnerInput is not null)
+            ClearVoucherProfileFields();
+        UpdateLocalAdminActions();
+    }
+
+    private void ClearVoucherProfileFields()
+    {
+        VoucherProfileInput.Clear();
+        VoucherGroupInput.Clear();
+        VoucherCustomerInput.Clear();
+        VoucherOwnerInput.Clear();
+    }
+
+    private bool TryReadVoucherOptions(LocalWorkspaceCatalogRow row, BackendKind kind,
+        VoucherAlphabet alphabet, int length, out VoucherGenerationOptions? options,
+        out string profile, out string? group, out string? customer, out string? owner)
+    {
+        options = null; profile = ""; group = customer = owner = null;
+        if (VoucherModeInput?.SelectedItem is not ComboBoxItem { Tag: string modeTag } ||
+            !Enum.TryParse<VoucherLoginMode>(modeTag, out var mode) || !Enum.IsDefined(mode)) return false;
+        if (mode == VoucherLoginMode.UsernameOnly)
+        {
+            options = new(mode, alphabet, length);
+            return true;
+        }
+        if (SavedRouterInput.ItemsSource?.OfType<SavedRouterProfile>().Any(x => x.RouterId == row.RouterId) != true)
+            return false;
+        profile = VoucherProfileInput.Text.Trim();
+        if (profile.Length == 0) return false;
+        if (kind == BackendKind.UserManager6)
+        {
+            customer = VoucherCustomerInput.Text.Trim();
+            owner = VoucherOwnerInput.Text.Trim();
+            if (customer.Length == 0 || owner.Length == 0) return false;
+        }
+        else if (kind == BackendKind.UserManager7)
+        {
+            group = VoucherGroupInput.Text.Trim();
+            if (group.Length == 0) return false;
+        }
+        if (mode == VoucherLoginMode.Different)
+        {
+            if (!int.TryParse(VoucherPasswordLengthInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int pwLength) ||
+                pwLength is < SecureVoucherGenerator.MinimumLength or > SecureVoucherGenerator.MaximumLength ||
+                VoucherPasswordAlphabetInput.SelectedItem is not ComboBoxItem { Tag: string tag } ||
+                !Enum.TryParse<VoucherAlphabet>(tag, out var pwAlphabet) || !Enum.IsDefined(pwAlphabet)) return false;
+            options = new(mode, alphabet, length, pwAlphabet, pwLength);
+        }
+        else options = new(mode, alphabet, length);
+        return true;
+    }
 
     private bool TryReadVoucherPreparation(out LocalWorkspaceCatalogRow? row, out BackendKind kind,
         out Guid batchId, out int count, out VoucherAlphabet alphabet, out int length)
@@ -324,10 +398,15 @@ public partial class MainWindow : Window
         if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
             database is not ManagedDatabaseSession session ||
             !TryReadVoucherPreparation(out var row, out var kind, out var batchId,
-                out var count, out var alphabet, out var length) || row is null) return;
+                out var count, out var alphabet, out var length) || row is null ||
+            !TryReadVoucherOptions(row, kind, alphabet, length, out var options,
+                out var profile, out var group, out var customer, out var owner) || options is null) return;
         if (MessageBox.Show("حجز " + count.ToString(CultureInfo.InvariantCulture) +
             " أسماء محلياً للباقة " + row.Plan + " في الراوتر " + row.Router +
-            " والدفعة " + row.Batch + "؟ لن تُنشأ حسابات على الراوتر.",
+            " والدفعة " + row.Batch + "\nالنمط: " + ((ComboBoxItem)VoucherModeInput.SelectedItem).Content +
+            (options.Mode == VoucherLoginMode.UsernameOnly ? "" : "\nالبروفايل: " + profile +
+                (group is null ? "" : "\nالمجموعة: " + group) + (customer is null ? "" : "\nالعميل: " + customer + "\nالمالك: " + owner)) +
+            "\nلن تُنشأ حسابات على الراوتر.",
             "تجهيز أسماء محلية", MessageBoxButton.YesNo, MessageBoxImage.Question,
             MessageBoxResult.No) != MessageBoxResult.Yes) return;
         localOperation = true;
@@ -335,9 +414,11 @@ public partial class MainWindow : Window
         VoucherPreparationStatus.Text = "جارٍ تجهيز الأسماء محلياً...";
         try
         {
-            int reserved = await Task.Run(() => LocalVoucherBatchPreparation.PrepareNames(
-                session, session.Generation, row.RouterId, row.BackendId, kind, row.PlanId,
-                batchId, count, alphabet, length));
+            int reserved = await Task.Run(() => options.Mode == VoucherLoginMode.UsernameOnly
+                ? LocalVoucherBatchPreparation.PrepareNames(session, session.Generation, row.RouterId,
+                    row.BackendId, kind, row.PlanId, batchId, count, alphabet, length)
+                : LocalVoucherBatchPreparation.PrepareProtected(session, session.Generation, row.RouterId,
+                    row.BackendId, kind, row.PlanId, batchId, count, options, profile, group, customer, owner));
             InvalidateLocalCatalogs();
             VoucherPreparationStatus.Text = "تم حجز " + reserved.ToString(CultureInfo.InvariantCulture) +
                 " أسماء محلياً. حدّث الدفعات لعرض العدد. لم تُنشأ حسابات على الراوتر.";
