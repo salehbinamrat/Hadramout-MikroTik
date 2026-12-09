@@ -9,14 +9,17 @@ namespace Hadramout.Core.Tests;
 public sealed partial class DatabaseDurabilityTests
 {
     [Theory]
-    [InlineData(BackendKind.Hotspot, VoucherLoginMode.Identical)]
-    [InlineData(BackendKind.Hotspot, VoucherLoginMode.Different)]
-    [InlineData(BackendKind.UserManager6, VoucherLoginMode.Identical)]
-    [InlineData(BackendKind.UserManager6, VoucherLoginMode.Different)]
-    [InlineData(BackendKind.UserManager7, VoucherLoginMode.Identical)]
-    [InlineData(BackendKind.UserManager7, VoucherLoginMode.Different)]
+    [InlineData(BackendKind.Hotspot, VoucherLoginMode.Identical, 3)]
+    [InlineData(BackendKind.Hotspot, VoucherLoginMode.Different, 3)]
+    [InlineData(BackendKind.Hotspot, VoucherLoginMode.Different, 100)]
+    [InlineData(BackendKind.UserManager6, VoucherLoginMode.Identical, 3)]
+    [InlineData(BackendKind.UserManager6, VoucherLoginMode.Different, 3)]
+    [InlineData(BackendKind.UserManager6, VoucherLoginMode.Different, 100)]
+    [InlineData(BackendKind.UserManager7, VoucherLoginMode.Identical, 3)]
+    [InlineData(BackendKind.UserManager7, VoucherLoginMode.Different, 3)]
+    [InlineData(BackendKind.UserManager7, VoucherLoginMode.Different, 100)]
     [SupportedOSPlatform("windows")]
-    public void ProtectedLocalBatchPreparesAllCredentialsAndNoClaims(BackendKind kind, VoucherLoginMode mode)
+    public void ProtectedLocalBatchPreparesAllCredentialsAndNoClaims(BackendKind kind, VoucherLoginMode mode, int count)
     {
         using var file = new TestFile();
         using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
@@ -30,12 +33,12 @@ public sealed partial class DatabaseDurabilityTests
         var options = mode == VoucherLoginMode.Identical
             ? new VoucherGenerationOptions(mode, VoucherAlphabet.Digits, 12)
             : new VoucherGenerationOptions(mode, VoucherAlphabet.Digits, 12, VoucherAlphabet.UppercaseAlphanumeric, 14);
-        Assert.Equal(3, PrepareProtectedTestBatch(session, row, kind, batch, options));
+        Assert.Equal(count, PrepareProtectedTestBatch(session, row, kind, batch, options, count));
         using var c = DatabaseStore.OpenExisting(path);
         using var db = Context(c);
         var reservations = db.Reservations.ToArray();
-        Assert.Equal(3, reservations.Length);
-        Assert.Equal(3, reservations.Select(x => x.Username).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(count, reservations.Length);
+        Assert.Equal(count, reservations.Select(x => x.Username).Distinct(StringComparer.Ordinal).Count());
         foreach (var reservation in reservations)
         {
             Assert.Equal(batch, reservation.BatchId);
@@ -84,14 +87,17 @@ public sealed partial class DatabaseDurabilityTests
     }
 
     [Theory]
-    [InlineData(BackendKind.Hotspot, true)]
-    [InlineData(BackendKind.UserManager6, true)]
-    [InlineData(BackendKind.UserManager7, true)]
-    [InlineData(BackendKind.Hotspot, false)]
-    [InlineData(BackendKind.UserManager6, false)]
-    [InlineData(BackendKind.UserManager7, false)]
+    [InlineData(BackendKind.Hotspot, true, 3)]
+    [InlineData(BackendKind.Hotspot, false, 3)]
+    [InlineData(BackendKind.Hotspot, true, 100)]
+    [InlineData(BackendKind.UserManager6, true, 3)]
+    [InlineData(BackendKind.UserManager6, false, 3)]
+    [InlineData(BackendKind.UserManager6, true, 100)]
+    [InlineData(BackendKind.UserManager7, true, 3)]
+    [InlineData(BackendKind.UserManager7, false, 3)]
+    [InlineData(BackendKind.UserManager7, true, 100)]
     [SupportedOSPlatform("windows")]
-    public void ProtectedLocalBatchRollsBackOnMissingTargetOrLaterSecretFailure(BackendKind kind, bool enroll)
+    public void ProtectedLocalBatchRollsBackOnMissingTargetOrLaterSecretFailure(BackendKind kind, bool enroll, int count)
     {
         using var file = new TestFile();
         using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
@@ -110,10 +116,10 @@ public sealed partial class DatabaseDurabilityTests
                 _ => "um7_voucher_secrets"
             };
             using var setup = DatabaseStore.OpenExisting(path);
-            Execute(setup, $"CREATE TRIGGER synthetic_second_secret_ignore BEFORE INSERT ON {table} WHEN (SELECT COUNT(*) FROM {table}) >= 1 BEGIN SELECT RAISE(IGNORE); END;");
+            Execute(setup, $"CREATE TRIGGER synthetic_late_secret_ignore BEFORE INSERT ON {table} WHEN (SELECT COUNT(*) FROM {table}) >= {(count == 3 ? 1 : count - 1)} BEGIN SELECT RAISE(IGNORE); END;");
         }
         Assert.Throws<InvalidOperationException>(() => { PrepareProtectedTestBatch(session, row, kind, batch,
-            new(VoucherLoginMode.Identical, VoucherAlphabet.Digits, 12)); });
+            new(VoucherLoginMode.Identical, VoucherAlphabet.Digits, 12), count); });
         using var c = DatabaseStore.OpenExisting(path);
         Assert.Equal(0L, Scalar(c, "SELECT count(*) FROM voucher_reservations;"));
         Assert.Equal(0L, Scalar(c, "SELECT count(*) FROM hotspot_create_intents;"));
@@ -127,9 +133,9 @@ public sealed partial class DatabaseDurabilityTests
 
     [SupportedOSPlatform("windows")]
     private static int PrepareProtectedTestBatch(ManagedDatabaseSession session, LocalWorkspaceCatalogRow row,
-        BackendKind kind, Guid batch, VoucherGenerationOptions options) =>
+        BackendKind kind, Guid batch, VoucherGenerationOptions options, int count) =>
         LocalVoucherBatchPreparation.PrepareProtected(session, session.Generation, row.RouterId,
-            row.BackendId, kind, row.PlanId, batch, 3, options, "day",
+            row.BackendId, kind, row.PlanId, batch, count, options, "day",
             kind == BackendKind.UserManager7 ? "lab" : null,
             kind == BackendKind.UserManager6 ? "customer" : null,
             kind == BackendKind.UserManager6 ? "owner" : null);
