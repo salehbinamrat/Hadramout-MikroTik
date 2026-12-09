@@ -112,7 +112,10 @@ internal static class Program
             && window.FindName("UseTlsInput") is System.Windows.Controls.CheckBox { IsChecked: false }
             && window.FindName("SecurityExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Collapsed }
             && window.FindName("SaveDetailsExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Visible }
-            && window.FindName("OrdinarySavedList") is System.Windows.Controls.ItemsControl
+            && window.FindName("OrdinarySavedList") is System.Windows.Controls.ComboBox { SelectedIndex: -1 } ordinary
+            && window.FindName("SavedRouterInput") is System.Windows.Controls.ComboBox pinned
+            && !ReferenceEquals(ordinary, pinned)
+            && window.FindName("OrdinarySavedCheckButton") is System.Windows.Controls.Button { IsEnabled: false }
             && window.FindName("BuildIdentityText") is System.Windows.Controls.TextBlock identity
             && identity.Text == MainWindow.DescribeBuildIdentity()
             && identity.Text.Contains($" | {RuntimeInformation.ProcessArchitecture} | Windows ", StringComparison.Ordinal)
