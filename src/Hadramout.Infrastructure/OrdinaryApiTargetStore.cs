@@ -11,6 +11,15 @@ internal sealed class OrdinaryApiTargetStore(string databasePath)
         ArgumentNullException.ThrowIfNull(target);
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
+        if (!Enroll(c, tx, target))
+            return false;
+        tx.Commit();
+        return true;
+    }
+
+    internal static bool Enroll(SqliteConnection c, SqliteTransaction tx, OrdinaryApiTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
         var retained = ReadAll(c, tx);
         using var tls = c.CreateCommand();
         tls.Transaction = tx;
@@ -27,10 +36,13 @@ internal sealed class OrdinaryApiTargetStore(string databasePath)
         cmd.Parameters.AddWithValue("$router", target.RouterId);
         cmd.Parameters.AddWithValue("$host", target.Host);
         cmd.Parameters.AddWithValue("$port", target.Port);
-        try { cmd.ExecuteNonQuery(); }
+        try
+        {
+            if (cmd.ExecuteNonQuery() != 1)
+                throw new InvalidOperationException("Ordinary API target was not saved.");
+        }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
         { throw new InvalidOperationException("Conflicting local ordinary API enrollment.", ex); }
-        tx.Commit();
         return true;
     }
 

@@ -35,6 +35,43 @@ public static class RouterConnectionProfiles
         using var gate = session.AcquireQualificationOperation(expectedGeneration);
         using var connection = DatabaseStore.OpenExisting(session.DatabasePath);
         using var tx = connection.BeginTransaction(deferred: false);
+        InsertNewRouter(connection, tx, siteName, routerName, routerId);
+        RouterTargetStore.Insert(connection, tx, target);
+        RouterCredentialStore.WriteCredentials(connection, tx, routerId, username, password);
+        tx.Commit();
+        return routerId;
+    }
+
+    // Local-only enrollment. Ordinary API transport is not TLS; encryption
+    // here protects the saved credential on disk, not its later transmission.
+    internal static Guid SaveNewOrdinary(ManagedDatabaseSession session, Guid expectedGeneration,
+        string siteName, string routerName, string host, int port,
+        ReadOnlySpan<byte> username, ReadOnlySpan<byte> password)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ValidateName(siteName, nameof(siteName));
+        ValidateName(routerName, nameof(routerName));
+        Guid routerId = Guid.NewGuid();
+        var target = OrdinaryApiTargetContract.Create(routerId, host, port);
+        RouterCredentialStore.ValidateInput(routerId, username, password);
+
+        using var gate = session.AcquireQualificationOperation(expectedGeneration);
+        using var connection = DatabaseStore.OpenExisting(session.DatabasePath);
+        using var tx = connection.BeginTransaction(deferred: false);
+        InsertNewRouter(connection, tx, siteName, routerName, routerId);
+        if (!OrdinaryApiTargetStore.Enroll(connection, tx, target))
+            throw new InvalidOperationException("A new ordinary API target is required.");
+        RouterCredentialStore.WriteCredentials(connection, tx, routerId, username, password);
+        OrdinaryApiCredentialBinding.Record(connection, tx, target);
+        if (!OrdinaryApiCredentialBinding.HasBinding(connection, tx, target))
+            throw new InvalidOperationException("Ordinary API credentials did not bind to the target.");
+        tx.Commit();
+        return routerId;
+    }
+
+    private static void InsertNewRouter(SqliteConnection connection, SqliteTransaction tx,
+        string siteName, string routerName, Guid routerId)
+    {
         // Reuse only an exact existing site name; never replace a router or its trust.
         Guid siteId;
         using (var find = connection.CreateCommand())
@@ -53,7 +90,8 @@ public static class RouterConnectionProfiles
                 addSite.CommandText = "INSERT INTO sites(Id,Name) VALUES($id,$name);";
                 addSite.Parameters.AddWithValue("$id", siteId);
                 addSite.Parameters.AddWithValue("$name", siteName);
-                addSite.ExecuteNonQuery();
+                if (addSite.ExecuteNonQuery() != 1)
+                    throw new InvalidOperationException("The new site was not saved.");
             }
             else throw new InvalidDataException("Invalid stored site identity.");
         }
@@ -64,12 +102,9 @@ public static class RouterConnectionProfiles
             addRouter.Parameters.AddWithValue("$id", routerId);
             addRouter.Parameters.AddWithValue("$site", siteId);
             addRouter.Parameters.AddWithValue("$name", routerName);
-            addRouter.ExecuteNonQuery();
+            if (addRouter.ExecuteNonQuery() != 1)
+                throw new InvalidOperationException("The new router was not saved.");
         }
-        RouterTargetStore.Insert(connection, tx, target);
-        RouterCredentialStore.WriteCredentials(connection, tx, routerId, username, password);
-        tx.Commit();
-        return routerId;
     }
 
     // Explicit read-only check with independently provisioned stored trust. Hold the
