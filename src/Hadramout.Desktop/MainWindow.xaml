@@ -107,11 +107,26 @@
     </Expander>
     </StackPanel>
     <StackPanel x:Name="ConnectedView" Visibility="Collapsed" Margin="0,8,0,0">
-     <TextBlock Text="تم قبول تسجيل الدخول" FontSize="22" FontWeight="Bold" Foreground="#14683D"/>
-     <TextBlock x:Name="ConnectedRouterText" Margin="0,12,0,6" FontSize="16" TextWrapping="Wrap"/>
-     <TextBlock x:Name="ConnectedVersionText" FlowDirection="LeftToRight" FontSize="18" FontWeight="Bold" Margin="0,4,0,12" TextWrapping="Wrap"/>
-     <TextBlock Text="نجحت المصادقة وقراءة إصدار الراوتر. أُغلقت جلسة القراءة بأمان؛ هذه النسخة لا تنفذ عمليات إدارة أو تعديل الراوتر." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
-     <Button x:Name="ReturnLoginButton" Content="العودة إلى تسجيل الدخول" Click="ReturnLogin_Click" HorizontalAlignment="Right" Margin="0,18,0,0"/>
+     <TextBlock Text="لوحة العمل" FontSize="22" FontWeight="Bold" Foreground="{StaticResource InkBrush}"/>
+     <TextBlock Text="تم قبول تسجيل الدخول. لا يوجد اتصال نشط الآن." Margin="0,6,0,12" TextWrapping="Wrap" Foreground="#14683D"/>
+     <TabControl x:Name="WorkspaceTabs" SelectedIndex="0" MinHeight="190" AutomationProperties.Name="صفحات لوحة العمل">
+      <TabItem x:Name="WorkspaceOverviewTab" Header="نظرة عامة">
+       <StackPanel Margin="12">
+        <TextBlock x:Name="ConnectedRouterText" Margin="0,2,0,6" FontSize="16" TextWrapping="Wrap"/>
+        <TextBlock x:Name="ConnectedVersionText" FlowDirection="LeftToRight" FontSize="18" FontWeight="Bold" Margin="0,4,0,8" TextWrapping="Wrap"/>
+        <TextBlock Text="هذه نتيجة التحقق الأخير من الراوتر. لا تعرض اللوحة قياسات أو جلسات مباشرة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
+       </StackPanel>
+      </TabItem>
+      <TabItem x:Name="WorkspaceConnectionsTab" Header="الاتصالات المحفوظة">
+       <StackPanel Margin="12">
+        <TextBlock Text="تحتوي هذه القائمة على اتصالات API-SSL المحفوظة محلياً. لا يبدأ أي اتصال عند فتح الصفحة." TextWrapping="Wrap"/>
+        <TextBlock Text="{Binding Text, ElementName=SavedListStatus}" TextWrapping="Wrap" Margin="0,8,0,4"/>
+        <ItemsControl ItemsSource="{Binding ItemsSource, ElementName=SavedRouterInput}" DisplayMemberPath="DisplayName"/>
+        <Button x:Name="WorkspaceSavedButton" Content="فتح إدارة الاتصالات المحفوظة" Click="WorkspaceSaved_Click" HorizontalAlignment="Right" Margin="0,12,0,0"/>
+       </StackPanel>
+      </TabItem>
+     </TabControl>
+     <Button x:Name="ReturnLoginButton" Content="العودة إلى تسجيل الدخول" Click="ReturnLogin_Click" HorizontalAlignment="Right" Margin="0,16,0,0"/>
     </StackPanel>
    </StackPanel>
   </ScrollViewer>

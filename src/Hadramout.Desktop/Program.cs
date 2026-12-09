@@ -270,6 +270,11 @@ internal static class Program
             window.FindName("ConnectedView") is not System.Windows.Controls.StackPanel summary ||
             window.FindName("ConnectedVersionText") is not System.Windows.Controls.TextBlock version ||
             window.FindName("ReturnLoginButton") is not System.Windows.Controls.Button back ||
+            window.FindName("WorkspaceTabs") is not System.Windows.Controls.TabControl workspace ||
+            window.FindName("WorkspaceOverviewTab") is not System.Windows.Controls.TabItem overview ||
+            window.FindName("WorkspaceConnectionsTab") is not System.Windows.Controls.TabItem connections ||
+            window.FindName("WorkspaceSavedButton") is not System.Windows.Controls.Button savedShortcut ||
+            window.FindName("SavedExpander") is not System.Windows.Controls.Expander savedExpander ||
             window.FindName("VpnRouteInput") is not System.Windows.Controls.RadioButton vpn ||
             window.FindName("RouteHint") is not System.Windows.Controls.TextBlock hint ||
             window.FindName("DiagnosticsExpander") is not System.Windows.Controls.Expander diagnostics ||
@@ -289,7 +294,15 @@ internal static class Program
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
         if (login.Visibility != Visibility.Collapsed || summary.Visibility != Visibility.Visible ||
             checkButton.Visibility != Visibility.Collapsed ||
-            version.Text != "RouterOS: 6.49.23 (stable)") return false;
+            version.Text != "RouterOS: 6.49.23 (stable)" || workspace.Items.Count != 2 ||
+            !ReferenceEquals(workspace.SelectedItem, overview)) return false;
+        workspace.SelectedItem = connections;
+        if (!ReferenceEquals(workspace.SelectedItem, connections)) return false;
+        savedShortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (!savedExpander.IsExpanded || login.Visibility != Visibility.Visible ||
+            summary.Visibility != Visibility.Collapsed) return false;
+        window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
+        if (!ReferenceEquals(workspace.SelectedItem, overview)) return false;
         back.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         return login.Visibility == Visibility.Visible && summary.Visibility == Visibility.Collapsed &&
             checkButton.Visibility == Visibility.Visible && save.Visibility == Visibility.Collapsed &&
