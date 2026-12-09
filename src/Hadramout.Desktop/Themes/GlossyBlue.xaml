@@ -126,4 +126,62 @@
    </Trigger>
   </Style.Triggers>
  </Style>
+
+ <!-- Explicit LTR layout places the rail physically on the right; content and
+      headers remain RTL. Keep native TabControl selection and keyboard behavior. -->
+ <Style x:Key="WorkspaceNavigationStyle" TargetType="TabControl">
+  <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="TabControl">
+     <Grid Background="{TemplateBinding Background}">
+      <Grid.ColumnDefinitions>
+       <ColumnDefinition Width="*"/>
+       <ColumnDefinition Width="190"/>
+      </Grid.ColumnDefinitions>
+      <Border Grid.Column="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,1,0,1" Padding="6">
+       <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" FlowDirection="RightToLeft" SnapsToDevicePixels="True"/>
+      </Border>
+      <Border Grid.Column="1" Background="{StaticResource GlossyNavyBrush}" Padding="6,10">
+       <TabPanel x:Name="WorkspaceRail" IsItemsHost="True" KeyboardNavigation.TabIndex="1" KeyboardNavigation.TabNavigation="Once"/>
+      </Border>
+     </Grid>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
+ <Style x:Key="WorkspaceNavigationItemStyle" TargetType="TabItem">
+  <Setter Property="Foreground" Value="{StaticResource LightTextBrush}"/>
+  <Setter Property="Background" Value="Transparent"/>
+  <Setter Property="Padding" Value="12,10"/>
+  <Setter Property="Margin" Value="0,0,0,4"/>
+  <Setter Property="MinHeight" Value="40"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="TabItem">
+     <Border x:Name="NavChrome" CornerRadius="5" Background="{TemplateBinding Background}"
+             BorderBrush="Transparent" BorderThickness="2" Padding="{TemplateBinding Padding}">
+      <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" FlowDirection="RightToLeft"
+                        HorizontalAlignment="Right" VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+       <Setter TargetName="NavChrome" Property="Background" Value="#244F83"/>
+      </Trigger>
+      <Trigger Property="IsSelected" Value="True">
+       <Setter TargetName="NavChrome" Property="Background" Value="#376CA8"/>
+       <Setter Property="FontWeight" Value="Bold"/>
+      </Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True">
+       <Setter TargetName="NavChrome" Property="BorderBrush" Value="#FFFFFF"/>
+      </Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+       <Setter Property="Foreground" Value="{StaticResource HeaderDetailBrush}"/>
+       <Setter TargetName="NavChrome" Property="Opacity" Value="0.6"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
 </ResourceDictionary>

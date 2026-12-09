@@ -12,14 +12,14 @@
    </ResourceDictionary.MergedDictionaries>
   </ResourceDictionary>
  </Window.Resources>
- <Grid Margin="16" MaxWidth="680" HorizontalAlignment="Stretch">
+ <Grid x:Name="ShellRoot" Margin="16" MaxWidth="680" HorizontalAlignment="Stretch">
   <Grid.RowDefinitions>
    <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
   </Grid.RowDefinitions>
   <Border x:Name="ThemeHeader" Grid.Row="0" Background="{StaticResource GlossyNavyBrush}" BorderBrush="#3978B6" BorderThickness="1,1,1,0" CornerRadius="10,10,0,0" Padding="16,12">
    <StackPanel>
     <TextBlock x:Name="HeaderTitle" Text="حضرموت مايكروتيك" FontSize="25" FontWeight="Bold" Foreground="{StaticResource LightTextBrush}"/>
-    <TextBlock Text="تسجيل الدخول إلى الراوتر • RouterOS v6 / v7" FontSize="13" Foreground="{StaticResource HeaderDetailBrush}" Margin="0,4,0,0"/>
+    <TextBlock x:Name="HeaderSubtitle" Text="تسجيل الدخول إلى الراوتر • RouterOS v6 / v7" FontSize="13" Foreground="{StaticResource HeaderDetailBrush}" Margin="0,4,0,0"/>
    </StackPanel>
   </Border>
   <ScrollViewer x:Name="ConnectionScroll" Grid.Row="1" Background="{StaticResource SurfaceBrush}" VerticalScrollBarVisibility="Auto">
@@ -116,15 +116,18 @@
     <StackPanel x:Name="ConnectedView" Visibility="Collapsed" Margin="0,8,0,0">
      <TextBlock Text="لوحة العمل" FontSize="22" FontWeight="Bold" Foreground="{StaticResource InkBrush}"/>
      <TextBlock Text="تم قبول تسجيل الدخول. لا يوجد اتصال نشط الآن." Margin="0,6,0,12" TextWrapping="Wrap" Foreground="#14683D"/>
-     <TabControl x:Name="WorkspaceTabs" SelectedIndex="0" MinHeight="190" AutomationProperties.Name="صفحات لوحة العمل">
-      <TabItem x:Name="WorkspaceOverviewTab" Header="نظرة عامة">
+     <TabControl x:Name="WorkspaceTabs" SelectedIndex="0" MinHeight="340" FlowDirection="LeftToRight"
+                 TabStripPlacement="Right" Style="{StaticResource WorkspaceNavigationStyle}"
+                 ItemContainerStyle="{StaticResource WorkspaceNavigationItemStyle}"
+                 AutomationProperties.Name="القائمة الجانبية للوحة العمل">
+      <TabItem x:Name="WorkspaceOverviewTab" Header="الرئيسية">
        <StackPanel Margin="12">
         <TextBlock x:Name="ConnectedRouterText" Margin="0,2,0,6" FontSize="16" TextWrapping="Wrap"/>
         <TextBlock x:Name="ConnectedVersionText" FlowDirection="LeftToRight" FontSize="18" FontWeight="Bold" Margin="0,4,0,8" TextWrapping="Wrap"/>
         <TextBlock Text="هذه نتيجة التحقق الأخير من الراوتر. لا تعرض اللوحة قياسات أو جلسات مباشرة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
        </StackPanel>
       </TabItem>
-      <TabItem x:Name="WorkspaceConnectionsTab" Header="الاتصالات المحفوظة">
+      <TabItem x:Name="WorkspaceConnectionsTab" Header="الشبكات والاتصالات">
        <StackPanel Margin="12">
         <TextBlock Text="تُعرض اتصالات API-SSL وAPI العادي بشكل منفصل. فتح الصفحة لا يبدأ أي اتصال." TextWrapping="Wrap"/>
         <TextBlock Text="API-SSL" Margin="0,8,0,3" FontWeight="Bold"/>
@@ -134,6 +137,17 @@
         <TextBlock Text="{Binding Text, ElementName=OrdinarySavedStatus}" TextWrapping="Wrap"/>
         <ItemsControl ItemsSource="{Binding ItemsSource, ElementName=OrdinarySavedList}" DisplayMemberPath="DisplayName"/>
         <Button x:Name="WorkspaceSavedButton" Content="فتح إدارة الاتصالات المحفوظة" Click="WorkspaceSaved_Click" HorizontalAlignment="Right" Margin="0,12,0,0"/>
+       </StackPanel>
+      </TabItem>
+      <TabItem x:Name="WorkspaceServicesTab" Header="خدمات الراوتر">
+       <StackPanel Margin="12">
+        <TextBlock Text="خدمات الراوتر" FontWeight="Bold" FontSize="20"/>
+        <TextBlock Text="اختر الخدمة لفتح أداة القراءة الحالية. يلزم اختيار راوتر API-SSL محفوظ وتأكيد الفحص المعزول؛ لا تبدأ القراءة من القائمة." Margin="0,8,0,12" TextWrapping="Wrap"/>
+        <Button x:Name="WorkspaceHotspotButton" Content="Hotspot — فحص عدد المستخدمين" Tag="0" Click="WorkspaceServiceChoice_Click" HorizontalContentAlignment="Right"/>
+        <Button x:Name="WorkspaceUm6Button" Content="User Manager v6 — فحص الخدمة" Tag="1" Click="WorkspaceServiceChoice_Click" HorizontalContentAlignment="Right"/>
+        <Button x:Name="WorkspaceUm7Button" Content="User Manager v7 — فحص الخدمة" Tag="2" Click="WorkspaceServiceChoice_Click" HorizontalContentAlignment="Right"/>
+        <Button x:Name="WorkspacePppoeButton" Content="PPPoE — فحص الخدمة" Tag="3" Click="WorkspaceServiceChoice_Click" HorizontalContentAlignment="Right"/>
+        <TextBlock Text="إدارة المستخدمين والباقات وإنشاء الكروت ليست متاحة من هذه الصفحة بعد. لا تثبت القائمة دعم الخدمة على الراوتر المختار." Margin="0,12,0,0" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
        </StackPanel>
       </TabItem>
       <TabItem x:Name="WorkspaceDiagnosticsTab" Header="التشخيص">

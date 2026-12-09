@@ -277,6 +277,9 @@ internal static class Program
             window.FindName("WorkspaceTabs") is not System.Windows.Controls.TabControl workspace ||
             window.FindName("WorkspaceOverviewTab") is not System.Windows.Controls.TabItem overview ||
             window.FindName("WorkspaceConnectionsTab") is not System.Windows.Controls.TabItem connections ||
+            window.FindName("WorkspaceServicesTab") is not System.Windows.Controls.TabItem workspaceServices ||
+            window.FindName("WorkspaceUm7Button") is not System.Windows.Controls.Button um7Shortcut ||
+            window.FindName("ShellRoot") is not System.Windows.Controls.Grid shellRoot ||
             window.FindName("WorkspaceSavedButton") is not System.Windows.Controls.Button savedShortcut ||
             window.FindName("WorkspaceDiagnosticsTab") is not System.Windows.Controls.TabItem workspaceDiagnostics ||
             window.FindName("WorkspaceTransportText") is not System.Windows.Controls.TextBlock transport ||
@@ -297,12 +300,17 @@ internal static class Program
             !hint.Text.Contains("VPN", StringComparison.Ordinal))
             return false;
 
+        double loginWidth = window.Width, loginHeight = window.Height;
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("unsupported", false));
         if (summary.Visibility != Visibility.Collapsed) return false;
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
         if (login.Visibility != Visibility.Collapsed || summary.Visibility != Visibility.Visible ||
             checkButton.Visibility != Visibility.Collapsed ||
-            version.Text != "RouterOS: 6.49.23 (stable)" || workspace.Items.Count != 3 ||
+            version.Text != "RouterOS: 6.49.23 (stable)" || workspace.Items.Count != 4 ||
+            workspace.TabStripPlacement != System.Windows.Controls.Dock.Right ||
+            workspace.FlowDirection != FlowDirection.LeftToRight ||
+            !double.IsPositiveInfinity(shellRoot.MaxWidth) ||
+            !window.Title.Contains("لوحة العمل", StringComparison.Ordinal) ||
             !transport.Text.Contains("API العادي", StringComparison.Ordinal) ||
             !ReferenceEquals(workspace.SelectedItem, overview)) return false;
         workspace.SelectedItem = connections;
@@ -312,6 +320,13 @@ internal static class Program
             summary.Visibility != Visibility.Collapsed) return false;
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
         if (!ReferenceEquals(workspace.SelectedItem, overview)) return false;
+        workspace.SelectedItem = workspaceServices;
+        if (!ReferenceEquals(workspace.SelectedItem, workspaceServices)) return false;
+        savedConsent.IsChecked = true;
+        um7Shortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (service.SelectedIndex != 2 || savedConsent.IsChecked != false ||
+            !serviceExpander.IsExpanded || summary.Visibility != Visibility.Collapsed || serviceButton.IsEnabled)
+            return false;
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true), tls: true);
         workspace.SelectedItem = workspaceDiagnostics;
         if (!ReferenceEquals(workspace.SelectedItem, workspaceDiagnostics) ||
@@ -324,7 +339,9 @@ internal static class Program
         back.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         return login.Visibility == Visibility.Visible && summary.Visibility == Visibility.Collapsed &&
             checkButton.Visibility == Visibility.Visible && save.Visibility == Visibility.Visible && !save.IsEnabled &&
-            consent.IsChecked == false && password.Password.Length == 0 && version.Text.Length == 0;
+            consent.IsChecked == false && password.Password.Length == 0 && version.Text.Length == 0 &&
+            shellRoot.MaxWidth == 680 && window.Width == loginWidth && window.Height == loginHeight &&
+            window.Title.Contains("تسجيل الدخول", StringComparison.Ordinal);
     }
 
     // Fixed allowlist, synthetic fixtures only. Record progress durably enough for
