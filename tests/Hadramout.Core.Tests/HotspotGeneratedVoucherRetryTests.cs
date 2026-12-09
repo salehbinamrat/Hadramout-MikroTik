@@ -9,31 +9,39 @@ namespace Hadramout.Core.Tests;
 public sealed partial class DatabaseDurabilityTests
 {
     [Theory]
-    [InlineData(false, "retry")]
-    [InlineData(true, "retry")]
-    [InlineData(false, "retry-different")]
-    [InlineData(true, "retry-different")]
-    [InlineData(false, "exhausted")]
-    [InlineData(true, "exhausted")]
-    [InlineData(false, "used-id")]
-    [InlineData(true, "used-id")]
-    [InlineData(false, "cancel")]
-    [InlineData(true, "cancel")]
-    [InlineData(false, "storage-failure")]
-    [InlineData(true, "storage-failure")]
-    [InlineData(false, "wrong-request-mode")]
-    [InlineData(true, "wrong-request-mode")]
-    [InlineData(false, "wrong-candidate-mode")]
-    [InlineData(true, "wrong-candidate-mode")]
+    [InlineData(BackendKind.Hotspot, "retry")]
+    [InlineData(BackendKind.UserManager7, "retry")]
+    [InlineData(BackendKind.UserManager6, "retry")]
+    [InlineData(BackendKind.Hotspot, "retry-different")]
+    [InlineData(BackendKind.UserManager7, "retry-different")]
+    [InlineData(BackendKind.UserManager6, "retry-different")]
+    [InlineData(BackendKind.Hotspot, "exhausted")]
+    [InlineData(BackendKind.UserManager7, "exhausted")]
+    [InlineData(BackendKind.UserManager6, "exhausted")]
+    [InlineData(BackendKind.Hotspot, "used-id")]
+    [InlineData(BackendKind.UserManager7, "used-id")]
+    [InlineData(BackendKind.UserManager6, "used-id")]
+    [InlineData(BackendKind.Hotspot, "cancel")]
+    [InlineData(BackendKind.UserManager7, "cancel")]
+    [InlineData(BackendKind.UserManager6, "cancel")]
+    [InlineData(BackendKind.Hotspot, "storage-failure")]
+    [InlineData(BackendKind.UserManager7, "storage-failure")]
+    [InlineData(BackendKind.UserManager6, "storage-failure")]
+    [InlineData(BackendKind.Hotspot, "wrong-request-mode")]
+    [InlineData(BackendKind.UserManager7, "wrong-request-mode")]
+    [InlineData(BackendKind.UserManager6, "wrong-request-mode")]
+    [InlineData(BackendKind.Hotspot, "wrong-candidate-mode")]
+    [InlineData(BackendKind.UserManager7, "wrong-candidate-mode")]
+    [InlineData(BackendKind.UserManager6, "wrong-candidate-mode")]
     [SupportedOSPlatform("windows")]
-    public void ProtectedPasswordRetryPreservesAtomicityAndDisposesEveryCandidate(bool um7, string scenario)
+    public void ProtectedPasswordRetryPreservesAtomicityAndDisposesEveryCandidate(BackendKind kind, string scenario)
     {
         using var file = new TestFile();
         using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
         var path = session.DatabasePath;
-        var site = new Site { Name = "hotspot-retry" };
+        var site = new Site { Name = "protected-retry" };
         var router = new Router { SiteId = site.Id, Name = "router" };
-        var backend = new Backend { RouterId = router.Id, Kind = um7 ? BackendKind.UserManager7 : BackendKind.Hotspot };
+        var backend = new Backend { RouterId = router.Id, Kind = kind };
         var plan = new Plan { BackendId = backend.Id, Name = "day" };
         var batch = new VoucherBatch { BackendId = backend.Id, PlanId = plan.Id };
         var scope = new VoucherNameScope(router.Id, backend.Id, backend.Kind, plan.Id, batch.Id);
@@ -71,13 +79,15 @@ public sealed partial class DatabaseDurabilityTests
                     });
                 db.SaveChanges();
                 if (scenario == "storage-failure")
-                    Execute(c, um7 ? """
-                        CREATE TRIGGER test_ignore_um7_retry_secret BEFORE INSERT ON um7_voucher_secrets
-                        BEGIN SELECT RAISE(IGNORE); END;
-                        """ : """
-                        CREATE TRIGGER test_ignore_hotspot_retry_secret BEFORE INSERT ON hotspot_voucher_credentials
-                        BEGIN SELECT RAISE(IGNORE); END;
-                        """);
+                {
+                    string table = kind switch
+                    {
+                        BackendKind.UserManager6 => "um6_voucher_secrets",
+                        BackendKind.UserManager7 => "um7_voucher_secrets",
+                        _ => "hotspot_voucher_credentials"
+                    };
+                    Execute(c, $"CREATE TRIGGER test_ignore_retry_secret BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END;");
+                }
             }
             EnrollIntentTarget(path, router.Id);
             var expectedRetryPasswordDigest = scenario == "retry-different"
@@ -94,11 +104,15 @@ public sealed partial class DatabaseDurabilityTests
                 if (scenario == "cancel" && index == 1) stop.Cancel();
                 return candidates[index];
             }
-            (VoucherNameReservationState State, string? Username) Admit() => um7
-                ? service.GenerateAndReserveUm7WithPassword(
-                    session.Generation, scope, id, "day", "lab", options, Generate, stop.Token)
-                : service.GenerateAndReserveHotspotWithPassword(
-                    session.Generation, scope, id, "day", options, Generate, stop.Token);
+            (VoucherNameReservationState State, string? Username) Admit() => kind switch
+            {
+                BackendKind.UserManager6 => service.GenerateAndReserveUm6WithPassword(
+                    session.Generation, scope, id, "customer", "owner", "day", options, Generate, stop.Token),
+                BackendKind.UserManager7 => service.GenerateAndReserveUm7WithPassword(
+                    session.Generation, scope, id, "day", "lab", options, Generate, stop.Token),
+                _ => service.GenerateAndReserveHotspotWithPassword(
+                    session.Generation, scope, id, "day", options, Generate, stop.Token)
+            };
 
             if (scenario == "cancel")
                 Assert.ThrowsAny<OperationCanceledException>(() => { Admit(); });
@@ -130,13 +144,33 @@ public sealed partial class DatabaseDurabilityTests
             bool succeeded = scenario is "retry" or "retry-different";
             Assert.Equal((long)seeds + (succeeded ? 1L : 0L),
                 Scalar(connection, "SELECT count(*) FROM voucher_reservations;"));
-            Assert.Equal(succeeded && !um7 ? 1L : 0L, Scalar(connection, "SELECT count(*) FROM hotspot_create_intents;"));
-            Assert.Equal(succeeded && !um7 ? 1L : 0L, Scalar(connection, "SELECT count(*) FROM hotspot_voucher_credentials;"));
-            Assert.Equal(succeeded && um7 ? 1L : 0L, Scalar(connection, "SELECT count(*) FROM um7_create_intents;"));
-            Assert.Equal(succeeded && um7 ? 1L : 0L, Scalar(connection, "SELECT count(*) FROM um7_voucher_secrets;"));
+            Assert.Equal(succeeded && kind == BackendKind.Hotspot ? 1L : 0L, Scalar(connection, "SELECT count(*) FROM hotspot_create_intents;"));
+            Assert.Equal(succeeded && kind == BackendKind.Hotspot ? 1L : 0L, Scalar(connection, "SELECT count(*) FROM hotspot_voucher_credentials;"));
+            Assert.Equal(succeeded && kind == BackendKind.UserManager7 ? 1L : 0L, Scalar(connection, "SELECT count(*) FROM um7_create_intents;"));
+            Assert.Equal(succeeded && kind == BackendKind.UserManager7 ? 1L : 0L, Scalar(connection, "SELECT count(*) FROM um7_voucher_secrets;"));
             Assert.Equal(0L, Scalar(connection, "SELECT count(*) FROM hotspot_create_claims;"));
             Assert.Equal(0L, Scalar(connection, "SELECT count(*) FROM um7_create_claims;"));
-            if (succeeded && um7)
+            long expectedUm6 = succeeded && kind == BackendKind.UserManager6 ? 1L : 0L;
+            Assert.Equal(expectedUm6, Scalar(connection, "SELECT count(*) FROM um6_create_journal;"));
+            Assert.Equal(expectedUm6, Scalar(connection, "SELECT count(*) FROM um6_create_intents;"));
+            Assert.Equal(expectedUm6, Scalar(connection, "SELECT count(*) FROM um6_voucher_secrets;"));
+            if (expectedUm6 == 1)
+            {
+                var journal = new UserManager6CreateJournal(path);
+                var prepared = journal.Read(id);
+                Assert.NotNull(prepared);
+                Assert.Equal(UserManager6CreateState.Prepared, prepared.State);
+                Assert.Equal(router.Id, prepared.RouterId);
+                var intent = journal.ReadPreparedPreflightScope(id);
+                Assert.Equal(candidates[1].Username, intent.Username);
+                Assert.Equal("customer", intent.Customer);
+                Assert.Equal("owner", intent.ProfileOwner);
+                Assert.Equal("day", intent.ProfileName);
+                using var secret = new UserManager6VoucherSecretStore(path).Load(id);
+                Assert.NotNull(secret);
+                AssertAcceptedPassword(secret.Password.Span);
+            }
+            else if (succeeded && kind == BackendKind.UserManager7)
             {
                 var intent = new UserManager7CreateIntentStore(path).Read(id);
                 Assert.NotNull(intent);

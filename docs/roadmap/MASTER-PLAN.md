@@ -554,3 +554,9 @@ Unlike UM7, UM6 preparation has a durable Prepared journal plus a target-bound i
 P22e.1 #201 merged at 2d62726169a7b4b00724138eed26aab8bad59604. Main Core 48232249692 and Release 48232249558 each passed 2509 tests without failure or skip; 56 smoke checks, four separate packages and checksum manifest verified.
 
 Reuse the P22a generation guard and per-backend exact local name reservation with the P22e.1 journal, target-bound intent and protected credential writes in one existing immediate transaction. Only one explicit, password-bearing UM6 candidate may be admitted at a time. Preserve the original row on collisions or reused IDs. On cancelled operations or suppressed journal, intent or password writes, do not leave a standalone name. Keep the exact customer, profile owner and profile name; Prepared is not dispatch. No retries, schema, UI, network or field acceptance. Twelve synthetic Windows cases (2521 tests per path expected). Require both exact Windows workflows, four packages plus manifest, and recheck Main after merge.
+
+### P22e.3 — Bounded collision-only UM6 retry
+
+P22e.2 #202 merged at e3e911e22de9f6963789d1a09ed92ce3435dc1b8. Main Core 48243850669 and Release 48243850723 each passed 2521 without failures or skips. Verified 56 smoke checks, four independent packages and the checksum manifest.
+
+Reuse the shared four-attempt driver and P22e.2 transaction. Keep generation, scope, reservation ID, customer, profile owner and profile name fixed. Only an exact confirmed local name collision can start a new attempt. Failure, a used ID or cancellation stops without retry. Extend the existing shared test with eight synthetic UM6 cases (2529 expected per path); verify discarded candidates are disposed and only the accepted protected password and Prepared journal persist. No schema, UI, remote scope approval, dispatch or device operation. Both exact Windows workflows, four packages and checksum, then Main.
