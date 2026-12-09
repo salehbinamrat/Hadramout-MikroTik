@@ -12,7 +12,7 @@ internal enum VoucherNameReservationState
     Reserved, NameCollision, ReservationIdAlreadyUsed, ScopeMismatch
 }
 
-// Local admission only. The Hotspot password path prepares local evidence, not a dispatch.
+// Local admission only. The password paths prepare local evidence, not a dispatch.
 // Never discard a generated password by using this name-only path. Never retry
 // an ambiguous commit with a new reservation ID. The existing database unique
 // index is the authority for exact binary local names; no remote uniqueness claim.
@@ -116,6 +116,26 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
         return Reserve(expectedGeneration, scope, reservationId, candidate.Username,
             (c, tx) => HotspotCreateIntentStore.PrepareWithPassword(
                 c, tx, reservationId, profileName, candidate.Password.Span),
+            cancellationToken);
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal VoucherNameReservationState TryReserveUm7WithPassword(Guid expectedGeneration,
+        VoucherNameScope scope, Guid reservationId, string profileName, string groupName,
+        GeneratedVoucher candidate, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (scope.Kind != BackendKind.UserManager7)
+            throw new ArgumentException("Only User Manager 7 may use this reservation path.", nameof(scope));
+        if (candidate.Mode is not (VoucherLoginMode.Identical or VoucherLoginMode.Different) ||
+            candidate.Password.IsEmpty)
+            throw new ArgumentException("A password-bearing candidate is required.", nameof(candidate));
+        UserManager6Records.ValidateKey(profileName, nameof(profileName));
+        UserManager6Records.ValidateKey(groupName, nameof(groupName));
+        return Reserve(expectedGeneration, scope, reservationId, candidate.Username,
+            (c, tx) => UserManager7CreateIntentStore.PrepareWithPassword(
+                c, tx, reservationId, profileName, groupName, candidate.Password.Span),
             cancellationToken);
     }
 

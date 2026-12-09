@@ -26,9 +26,17 @@ internal sealed class UserManager7CreateIntentStore(string databasePath)
     {
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
+        var intent = PrepareWithPassword(c, tx, reservationId, profileName, groupName, password);
+        tx.Commit();
+        return intent;
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static UserManager7CreateIntent PrepareWithPassword(SqliteConnection c, SqliteTransaction tx,
+        Guid reservationId, string profileName, string groupName, ReadOnlySpan<byte> password)
+    {
         var intent = Prepare(c, tx, reservationId, profileName, groupName);
         UserManager7VoucherSecretStore.Save(c, tx, reservationId, password);
-        tx.Commit();
         return intent;
     }
 
