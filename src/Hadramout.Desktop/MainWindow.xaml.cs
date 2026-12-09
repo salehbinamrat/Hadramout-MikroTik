@@ -121,6 +121,7 @@ public partial class MainWindow : Window
     internal void ShowLoginResult(string host, RouterConnectionResult result, bool tls = false)
     {
         if (!result.SupportedFamily) return;
+        ResetLocalInventory("لم تُقرأ البيانات المحلية بعد.");
         ConnectedRouterText.Text = "الراوتر: " + host;
         ConnectedVersionText.Text = "RouterOS: " + result.Version;
         WorkspaceTransportText.Text = tls
@@ -141,6 +142,7 @@ public partial class MainWindow : Window
         HeaderSubtitle.Text = "لوحة العمل • RouterOS v6 / v7";
         LoginForm.Visibility = Visibility.Collapsed;
         ConnectedView.Visibility = Visibility.Visible;
+        LocalInventoryButton.IsEnabled = !IsBusy && database is not null;
         CheckButton.Visibility = SaveButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
     }
 
@@ -182,6 +184,7 @@ public partial class MainWindow : Window
     {
         if (IsBusy) return;
         ConnectedView.Visibility = Visibility.Collapsed;
+        ResetLocalInventory("لم تُقرأ البيانات المحلية بعد.");
         ShellRoot.MaxWidth = 680;
         if (loginSize is { } size)
         {
@@ -202,11 +205,57 @@ public partial class MainWindow : Window
         SetBusy(false);
     }
 
+    private void ResetLocalInventory(string message)
+    {
+        LocalSitesCount.Text = LocalRoutersCount.Text = LocalBackendsCount.Text =
+            LocalPlansCount.Text = LocalBatchesCount.Text = LocalReservedCount.Text = "—";
+        LocalInventoryStatus.Text = message;
+    }
+
+    internal void ShowLocalInventory(LocalWorkspaceSnapshot snapshot)
+    {
+        if (ConnectedView.Visibility != Visibility.Visible) return;
+        LocalSitesCount.Text = snapshot.Sites.ToString(CultureInfo.InvariantCulture);
+        LocalRoutersCount.Text = snapshot.Routers.ToString(CultureInfo.InvariantCulture);
+        LocalBackendsCount.Text = snapshot.Backends.ToString(CultureInfo.InvariantCulture);
+        LocalPlansCount.Text = snapshot.Plans.ToString(CultureInfo.InvariantCulture);
+        LocalBatchesCount.Text = snapshot.Batches.ToString(CultureInfo.InvariantCulture);
+        LocalReservedCount.Text = snapshot.ReservedNames.ToString(CultureInfo.InvariantCulture);
+        LocalInventoryStatus.Text = "آخر قراءة محلية: " +
+            snapshot.ObservedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture);
+    }
+
+    private async void LocalInventory_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            database is not ManagedDatabaseSession session) return;
+        localOperation = true;
+        SetBusy(true);
+        ResetLocalInventory("جارٍ قراءة الملخص المحلي...");
+        try
+        {
+            var snapshot = await Task.Run(() => LocalWorkspaceInventory.Read(session, session.Generation));
+            ShowLocalInventory(snapshot);
+        }
+        catch (Exception)
+        {
+            ResetLocalInventory("تعذرت قراءة الملخص المحلي. الأعداد غير معروفة؛ لم يُجرَ اتصال بالراوتر.");
+        }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+    }
+
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
     private void SetBusy(bool busy, bool cancellable = false)
     {
         InputPanel.IsEnabled = !busy;
+        LocalInventoryButton.IsEnabled = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
+        ReturnLoginButton.IsEnabled = !busy;
         SavedPanel.IsEnabled = !busy && database is not null;
         CheckButton.IsEnabled = !busy;
         SaveButton.IsEnabled = !busy && database is not null;

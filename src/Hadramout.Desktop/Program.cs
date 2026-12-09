@@ -278,6 +278,13 @@ internal static class Program
             window.FindName("WorkspaceOverviewTab") is not System.Windows.Controls.TabItem overview ||
             window.FindName("WorkspaceConnectionsTab") is not System.Windows.Controls.TabItem connections ||
             window.FindName("WorkspaceServicesTab") is not System.Windows.Controls.TabItem workspaceServices ||
+            window.FindName("LocalInventoryButton") is not System.Windows.Controls.Button { IsEnabled: false } localRefresh ||
+            window.FindName("LocalSitesCount") is not System.Windows.Controls.TextBlock sitesCount ||
+            window.FindName("LocalRoutersCount") is not System.Windows.Controls.TextBlock routersCount ||
+            window.FindName("LocalBackendsCount") is not System.Windows.Controls.TextBlock backendsCount ||
+            window.FindName("LocalPlansCount") is not System.Windows.Controls.TextBlock plansCount ||
+            window.FindName("LocalBatchesCount") is not System.Windows.Controls.TextBlock batchesCount ||
+            window.FindName("LocalReservedCount") is not System.Windows.Controls.TextBlock reservedCount ||
             window.FindName("WorkspaceUm7Button") is not System.Windows.Controls.Button um7Shortcut ||
             window.FindName("ShellRoot") is not System.Windows.Controls.Grid shellRoot ||
             window.FindName("WorkspaceSavedButton") is not System.Windows.Controls.Button savedShortcut ||
@@ -313,11 +320,15 @@ internal static class Program
             !window.Title.Contains("لوحة العمل", StringComparison.Ordinal) ||
             !transport.Text.Contains("API العادي", StringComparison.Ordinal) ||
             !ReferenceEquals(workspace.SelectedItem, overview)) return false;
+        if (localRefresh.IsEnabled || sitesCount.Text != "—" || reservedCount.Text != "—") return false;
+        window.ShowLocalInventory(new LocalWorkspaceSnapshot(1, 2, 3, 4, 5, 0, DateTimeOffset.UtcNow));
+        if (sitesCount.Text != "1" || routersCount.Text != "2" || backendsCount.Text != "3" ||
+            plansCount.Text != "4" || batchesCount.Text != "5" || reservedCount.Text != "0") return false;
         workspace.SelectedItem = connections;
         if (!ReferenceEquals(workspace.SelectedItem, connections)) return false;
         savedShortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (!savedExpander.IsExpanded || login.Visibility != Visibility.Visible ||
-            summary.Visibility != Visibility.Collapsed) return false;
+            summary.Visibility != Visibility.Collapsed || sitesCount.Text != "—" || reservedCount.Text != "—") return false;
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
         if (!ReferenceEquals(workspace.SelectedItem, overview)) return false;
         workspace.SelectedItem = workspaceServices;
