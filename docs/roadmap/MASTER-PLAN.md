@@ -518,3 +518,9 @@ Use the current managed database generation and the existing scoped, unique name
 P22c.2 #195 merged at 2360c1d0360c93f2b7b7d8a5cc6f6537e5b75ab7; Main Core 48181930697 and Release 48181930659 passed 2469 each, no failures or skips, 56 package smoke checks, and verified all four packages plus SHA256SUMS.
 
 Reuse the P22b four-attempt limit and P22c.2 atomic admission, for an explicit password-bearing Hotspot mode. Regenerate credentials only after a confirmed name collision. The caller cannot change scope, generation, reservation ID or profile between attempts. A used ID, cancellation, scope mismatch, unexpected mode or storage failure stops instead of replaying. Dispose every generated candidate and return only a committed name. Seven synthetic cases exercise collision, bound, cancellation, mode mismatch and stopped storage failures; no schema, UI, remote validation, router dispatch or field acceptance. Both exact-head Windows paths, four packages and digest gates, then Main.
+
+### P22c.4 — Credential pairing evidence in distinct-password Hotspot retries
+
+P22c.3 #196 merged at 23938fd8ded24a9cbdfb0419abdfdef4c18323fc; Main Core 48191619661 and Release 48191619706 passed 2476 tests per path without failure or skip, 56 smoke checks and all four package digests plus SHA256SUMS.
+
+Extend the existing local retry test to cover distinct username/password after a confirmed collision. Give the rejected and accepted candidates different password lengths and compare the recovered protected credential to a digest of the accepted synthetic password. Verify both candidates are disposed, only one new reservation, intent and protected credential exist, and no dispatch claim is created. No production code, schema, router, UI or field qualification change. Both exact Windows workflows and artifact gates, then Main. 2477 tests per Windows path expected.
