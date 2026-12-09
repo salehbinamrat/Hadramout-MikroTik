@@ -20,6 +20,20 @@ internal static class Program
                 && EncryptedBackupProbe.Verify() && RestoreCredentialProbe.Verify()
                 && DatabaseProbe.VerifyManagedStartup() ? 0 : 1;
         if (args.Length != 0) return 2;
+
+        DesktopInstanceGate? instance;
+        try { instance = DesktopInstanceGate.TryAcquire(); }
+        catch (Exception ex) when (ManagedStartupDiagnostic.IsExpected(ex) ||
+            ex is WaitHandleCannotBeOpenedException or System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show("تعذر التحقق من تشغيل نسخة واحدة من البرنامج بأمان. أغلق النسخ الأخرى وحاول مجدداً.",
+                "حضرموت مايكروتيك", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return 3;
+        }
+        // A cooperating second process only signals the original one; it does
+        // not open the database or create another WPF window.
+        if (instance is null) return 0;
+        using var instanceLease = instance;
         var app = new Application();
         // A normal launch holds the managed session for the full WPF lifetime.
         // Smoke tests above use isolated fixtures and never touch the user's database.
@@ -48,7 +62,32 @@ internal static class Program
             }
         }
         using (session)
-            return app.Run(new MainWindow(session));
+        {
+            var window = new MainWindow(session);
+            using var stop = new CancellationTokenSource();
+            var listener = Task.Run(() =>
+            {
+                while (instance.WaitForActivation(stop.Token))
+                {
+                    // Queue, never synchronously invoke the UI from this worker.
+                    _ = window.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (stop.IsCancellationRequested || !window.IsLoaded || !window.IsVisible)
+                            return;
+                        if (window.WindowState == WindowState.Minimized)
+                            window.WindowState = WindowState.Normal;
+                        // Windows may refuse foreground activation; no focus-stealing bypass.
+                        window.Activate();
+                    }));
+                }
+            });
+            try { return app.Run(window); }
+            finally
+            {
+                stop.Cancel();
+                listener.GetAwaiter().GetResult();
+            }
+        }
     }
 
     private static bool VerifyShell()
