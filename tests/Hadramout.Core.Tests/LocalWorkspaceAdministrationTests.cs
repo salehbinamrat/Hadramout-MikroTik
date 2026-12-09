@@ -74,17 +74,36 @@ public sealed partial class DatabaseDurabilityTests
         using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
         var (first, _) = SeedLocalAdminRouters(session);
         var generation = session.Generation;
-        for (int i = 0; i < 101; i++)
-            LocalWorkspaceAdministration.CreatePlan(session, generation, first, BackendKind.Hotspot, $"local-{i:D3}");
+        // Search matches site, router and plan names. Use a plan-only prefix
+        // that does not also occur in the seeded site ("local-admin").
+        var expected = Enumerable.Range(0, 101).Select(i => $"voucher-{i:D3}").ToArray();
+        foreach (string name in expected)
+            LocalWorkspaceAdministration.CreatePlan(session, generation, first, BackendKind.Hotspot, name);
         LocalWorkspaceAdministration.CreatePlan(session, generation, first, BackendKind.Hotspot, "literal-%");
-        var firstPage = LocalWorkspaceCatalog.ReadPage(session, generation, false, 0, "local-");
-        var secondPage = LocalWorkspaceCatalog.ReadPage(session, generation, false, 1, "local-");
+        var firstPage = LocalWorkspaceCatalog.ReadPage(session, generation, false, 0, "voucher-");
+        var secondPage = LocalWorkspaceCatalog.ReadPage(session, generation, false, 1, "voucher-");
         Assert.Equal(100, firstPage.Rows.Count);
         Assert.True(firstPage.HasNext);
         Assert.False(secondPage.HasNext);
-        Assert.Equal("local-100", Assert.Single(secondPage.Rows).Plan);
+        Assert.Equal("voucher-100", Assert.Single(secondPage.Rows).Plan);
+        Assert.Equal(expected, firstPage.Rows.Concat(secondPage.Rows).Select(row => row.Plan).ToArray());
         Assert.Equal("literal-%", Assert.Single(LocalWorkspaceCatalog.ReadPage(session, generation, false, 0, "%").Rows).Plan);
         Assert.Empty(LocalWorkspaceCatalog.ReadPage(session, generation, false, 0, "not-found").Rows);
+
+        // The original failure was a legitimate match in another search field.
+        // Prove that site and router searches include the extra unrelated plan,
+        // without gaps or duplicate rows across the page boundary.
+        var allExpected = new[] { "literal-%" }.Concat(expected).ToArray();
+        foreach (string filter in new[] { "local-", "first" })
+        {
+            var a = LocalWorkspaceCatalog.ReadPage(session, generation, false, 0, filter);
+            var b = LocalWorkspaceCatalog.ReadPage(session, generation, false, 1, filter);
+            Assert.Equal(100, a.Rows.Count);
+            Assert.True(a.HasNext);
+            Assert.Equal(2, b.Rows.Count);
+            Assert.False(b.HasNext);
+            Assert.Equal(allExpected, a.Rows.Concat(b.Rows).Select(row => row.Plan).ToArray());
+        }
     }
 
     [Fact]
