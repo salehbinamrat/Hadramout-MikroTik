@@ -337,7 +337,11 @@ internal static class Program
             window.FindName("CreateLocalPlanButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("CreateLocalBatchButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("PlansNext") is not System.Windows.Controls.Button { IsEnabled: false } ||
-            window.FindName("BatchesNext") is not System.Windows.Controls.Button { IsEnabled: false }) return false;
+            window.FindName("BatchesNext") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("PrepareVoucherNamesButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("VoucherCountInput") is not System.Windows.Controls.TextBox { Text: "10" } ||
+            window.FindName("VoucherLengthInput") is not System.Windows.Controls.TextBox { Text: "8" } ||
+            window.FindName("VoucherAlphabetInput") is not System.Windows.Controls.ComboBox { SelectedIndex: 0 }) return false;
         workspace.SelectedItem = connections;
         if (!ReferenceEquals(workspace.SelectedItem, connections)) return false;
         savedShortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
