@@ -121,12 +121,23 @@ public partial class MainWindow : Window
         if (!result.SupportedFamily) return;
         ConnectedRouterText.Text = "الراوتر: " + host;
         ConnectedVersionText.Text = "RouterOS: " + result.Version;
+        WorkspaceTabs.SelectedIndex = 0;
         LoginForm.Visibility = Visibility.Collapsed;
         ConnectedView.Visibility = Visibility.Visible;
         CheckButton.Visibility = SaveButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
     }
 
-    private void ReturnLogin_Click(object sender, RoutedEventArgs e)
+    private void ReturnLogin_Click(object sender, RoutedEventArgs e) => ReturnToLogin();
+
+    private void WorkspaceSaved_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy) return;
+        ReturnToLogin();
+        SavedExpander.IsExpanded = true;
+        SavedExpander.BringIntoView();
+    }
+
+    private void ReturnToLogin()
     {
         if (IsBusy) return;
         ConnectedView.Visibility = Visibility.Collapsed;
