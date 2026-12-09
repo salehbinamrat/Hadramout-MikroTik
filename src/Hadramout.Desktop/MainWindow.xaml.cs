@@ -317,8 +317,8 @@ public partial class MainWindow : Window
             VoucherUm7Fields.Visibility = protectedMode && backend == nameof(BackendKind.UserManager7) ? Visibility.Visible : Visibility.Collapsed;
             VoucherDifferentFields.Visibility = mode == "Different" ? Visibility.Visible : Visibility.Collapsed;
             PrepareVoucherNamesButton.IsEnabled = ready &&
-                TryReadVoucherPreparation(out var row, out var kind, out _, out _, out var alphabet, out var length) &&
-                row is not null && TryReadVoucherOptions(row, kind, alphabet, length, out _, out _, out _, out _, out _);
+                TryReadVoucherPreparation(out var candidateRow, out var kind, out _, out _, out var alphabet, out var length) &&
+                candidateRow is not null && TryReadVoucherOptions(candidateRow, kind, alphabet, length, out _, out _, out _, out _, out _);
         }
     }
 
