@@ -333,7 +333,11 @@ internal static class Program
         if (window.FindName("PlansCatalogGrid") is not System.Windows.Controls.DataGrid { IsReadOnly: true } ||
             window.FindName("BatchesCatalogGrid") is not System.Windows.Controls.DataGrid { IsReadOnly: true } ||
             window.FindName("PlansCatalogRefresh") is not System.Windows.Controls.Button { IsEnabled: false } ||
-            window.FindName("BatchesCatalogRefresh") is not System.Windows.Controls.Button { IsEnabled: false }) return false;
+            window.FindName("BatchesCatalogRefresh") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("CreateLocalPlanButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("CreateLocalBatchButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("PlansNext") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("BatchesNext") is not System.Windows.Controls.Button { IsEnabled: false }) return false;
         workspace.SelectedItem = connections;
         if (!ReferenceEquals(workspace.SelectedItem, connections)) return false;
         savedShortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));

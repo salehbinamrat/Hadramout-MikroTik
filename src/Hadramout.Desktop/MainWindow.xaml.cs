@@ -23,6 +23,9 @@ public partial class MainWindow : Window
     private bool closeRequested;
     private bool localOperation;
     private bool clearingDirectPassword;
+    private int plansPage, batchesPage;
+    private bool plansHasNext, batchesHasNext;
+    private string plansFilter = "", batchesFilter = "";
     private (double Width, double Height)? loginSize;
     private readonly ManagedDatabaseSession? database;
 
@@ -42,6 +45,8 @@ public partial class MainWindow : Window
         OrdinarySavedList.SelectionChanged += OrdinarySavedSelectionChanged;
         LocalRouteInput.Checked += RouteChanged;
         VpnRouteInput.Checked += RouteChanged;
+        PlanRouterInput.SelectionChanged += (_, _) => UpdateLocalAdminActions();
+        PlanNameInput.TextChanged += (_, _) => UpdateLocalAdminActions();
     }
 
     internal static string DescribeBuildIdentity()
@@ -145,6 +150,7 @@ public partial class MainWindow : Window
         ConnectedView.Visibility = Visibility.Visible;
         LocalInventoryButton.IsEnabled = !IsBusy && database is not null;
         PlansCatalogRefresh.IsEnabled = BatchesCatalogRefresh.IsEnabled = LocalInventoryButton.IsEnabled;
+        UpdateLocalAdminActions();
         CheckButton.Visibility = SaveButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
     }
 
@@ -256,14 +262,61 @@ public partial class MainWindow : Window
     {
         PlansCatalogGrid.ItemsSource = BatchesCatalogGrid.ItemsSource = null;
         PlansCatalogStatus.Text = BatchesCatalogStatus.Text = "لم تُقرأ البيانات بعد.";
+        plansPage = batchesPage = 0;
+        plansHasNext = batchesHasNext = false;
+        plansFilter = batchesFilter = "";
+        PlansSearch.Clear();
+        BatchesSearch.Clear();
+        PlanNameInput.Clear();
+        PlanRouterInput.SelectedIndex = -1;
+        PlanWriteStatus.Text = "لم تُنفذ عملية حفظ.";
+        UpdateLocalAdminActions();
+    }
+
+    private void UpdateLocalAdminActions()
+    {
+        // SelectionChanged can run while XAML is loading.
+        if (CreateLocalPlanButton is null || CreateLocalBatchButton is null ||
+            PlansPrevious is null || BatchesPrevious is null || PlansNext is null || BatchesNext is null ||
+            PlanRouterInput is null || PlanNameInput is null || PlansCatalogGrid is null ||
+            ConnectedView is null) return;
+        bool ready = !IsBusy && database is not null && ConnectedView.Visibility == Visibility.Visible;
+        CreateLocalPlanButton.IsEnabled = ready && PlanRouterInput.SelectedItem is SavedRouterProfile &&
+            !string.IsNullOrWhiteSpace(PlanNameInput.Text);
+        CreateLocalBatchButton.IsEnabled = ready &&
+            PlansCatalogGrid.SelectedItem is LocalWorkspaceCatalogRow row && row.Backend != nameof(BackendKind.Pppoe);
+        PlansPrevious.IsEnabled = ready && plansPage > 0;
+        BatchesPrevious.IsEnabled = ready && batchesPage > 0;
+        PlansNext.IsEnabled = ready && plansHasNext;
+        BatchesNext.IsEnabled = ready && batchesHasNext;
+    }
+
+    private void PlanSelection_Changed(object sender, SelectionChangedEventArgs e) => UpdateLocalAdminActions();
+
+    private void OpenPlans_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsBusy && ConnectedView.Visibility == Visibility.Visible)
+            WorkspaceTabs.SelectedItem = ModulePlans;
     }
 
     private async void WorkspaceCatalog_Click(object sender, RoutedEventArgs e)
     {
         if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
             database is not ManagedDatabaseSession session || sender is not Button { Tag: string tag }) return;
-        if (tag is not ("plans" or "batches")) return;
-        bool batches = tag == "batches";
+        if (tag is not ("plans" or "batches" or "plans:previous" or "plans:next" or "batches:previous" or "batches:next")) return;
+        bool batches = tag.StartsWith("batches", StringComparison.Ordinal);
+        string search = (batches ? BatchesSearch : PlansSearch).Text;
+        int page = batches ? batchesPage : plansPage;
+        string priorSearch = batches ? batchesFilter : plansFilter;
+        if (search != priorSearch || !tag.Contains(':')) page = 0;
+        else if (tag.EndsWith(":previous", StringComparison.Ordinal)) page = Math.Max(0, page - 1);
+        else if (batches ? batchesHasNext : plansHasNext) page++;
+        else return;
+        await LoadWorkspaceCatalogAsync(session, batches, page, search);
+    }
+
+    private async Task LoadWorkspaceCatalogAsync(ManagedDatabaseSession session, bool batches, int page, string search)
+    {
         var grid = batches ? BatchesCatalogGrid : PlansCatalogGrid;
         var status = batches ? BatchesCatalogStatus : PlansCatalogStatus;
         localOperation = true;
@@ -272,15 +325,20 @@ public partial class MainWindow : Window
         status.Text = "جارٍ القراءة المحلية...";
         try
         {
-            var rows = await Task.Run(() => LocalWorkspaceCatalog.Read(session, session.Generation, batches));
-            grid.ItemsSource = rows;
-            status.Text = rows.Count == 0 ? "لا توجد سجلات محلية." :
-                "السجلات المحلية: " + rows.Count.ToString(CultureInfo.InvariantCulture);
+            var result = await Task.Run(() => LocalWorkspaceCatalog.ReadPage(session, session.Generation, batches, page, search));
+            grid.ItemsSource = result.Rows;
+            if (batches) { batchesPage = page; batchesFilter = search; batchesHasNext = result.HasNext; }
+            else { plansPage = page; plansFilter = search; plansHasNext = result.HasNext; }
+            status.Text = "الصفحة " + (page + 1).ToString(CultureInfo.InvariantCulture) +
+                " — السجلات المعروضة: " + result.Rows.Count.ToString(CultureInfo.InvariantCulture) +
+                (result.HasNext ? " — توجد صفحة أخرى." : " — نهاية النتائج.");
         }
         catch (Exception)
         {
             grid.ItemsSource = null;
-            status.Text = "تعذرت القراءة المحلية أو تجاوزت حد العرض (500 سجل). لا يمكن تحديد العدد.";
+            if (batches) { batchesPage = 0; batchesHasNext = false; batchesFilter = ""; }
+            else { plansPage = 0; plansHasNext = false; plansFilter = ""; }
+            status.Text = "تعذرت القراءة المحلية؛ لم تُعرض نتائج جزئية.";
         }
         finally
         {
@@ -290,6 +348,78 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void CreateLocalPlan_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            database is not ManagedDatabaseSession session ||
+            PlanRouterInput.SelectedItem is not SavedRouterProfile router ||
+            PlanBackendInput.SelectedItem is not ComboBoxItem { Tag: string tag } ||
+            !Enum.TryParse<BackendKind>(tag, out var kind)) return;
+        string name = PlanNameInput.Text.Trim();
+        if (string.IsNullOrWhiteSpace(name)) return;
+        if (MessageBox.Show("حفظ باقة محلية باسم " + name + " للراوتر " + router.DisplayName +
+            " والخدمة " + tag + "؟ لن تتغير إعدادات الراوتر.",
+            "إضافة باقة محلية", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        localOperation = true;
+        SetBusy(true);
+        try
+        {
+            await Task.Run(() => LocalWorkspaceAdministration.CreatePlan(session, session.Generation, router.RouterId, kind, name));
+            PlanNameInput.Clear();
+            InvalidateLocalCatalogs();
+            PlanWriteStatus.Text = "تم حفظ الباقة محلياً. لم تُضف إلى الراوتر. حدّث القائمة لعرضها.";
+        }
+        catch (Exception)
+        {
+            PlanWriteStatus.Text = "لم يكتمل الحفظ. تحقق من الاسم والراوتر وعدم تكرار الباقة.";
+        }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+    }
+
+    private async void CreateLocalBatch_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            database is not ManagedDatabaseSession session ||
+            PlansCatalogGrid.SelectedItem is not LocalWorkspaceCatalogRow row ||
+            row.Backend == nameof(BackendKind.Pppoe)) return;
+        if (MessageBox.Show("إنشاء دفعة محلية فارغة للباقة " + row.Plan + "؟ لن تُنشأ كروت ولن يُتصل بالراوتر.",
+            "إنشاء دفعة محلية", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        localOperation = true;
+        SetBusy(true);
+        try
+        {
+            await Task.Run(() => LocalWorkspaceAdministration.CreateEmptyBatch(session, session.Generation,
+                row.RouterId, row.BackendId, row.PlanId));
+            InvalidateLocalCatalogs();
+            PlanWriteStatus.Text = "تم إنشاء دفعة محلية فارغة. افتح الكروت والدفعات وحدّث القائمة.";
+        }
+        catch (Exception)
+        {
+            PlanWriteStatus.Text = "لم يكتمل إنشاء الدفعة. أعد قراءة الباقات المحلية.";
+        }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+    }
+
+    private void InvalidateLocalCatalogs()
+    {
+        PlansCatalogGrid.ItemsSource = BatchesCatalogGrid.ItemsSource = null;
+        PlansCatalogStatus.Text = BatchesCatalogStatus.Text = "تغيرت السجلات المحلية؛ حدّث القائمة.";
+        plansPage = batchesPage = 0;
+        plansHasNext = batchesHasNext = false;
+        plansFilter = batchesFilter = "";
+        ResetLocalInventory("تغيرت السجلات المحلية؛ حدّث الملخص.");
+    }
+
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
     private void SetBusy(bool busy, bool cancellable = false)
@@ -297,6 +427,7 @@ public partial class MainWindow : Window
         InputPanel.IsEnabled = !busy;
         LocalInventoryButton.IsEnabled = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
         PlansCatalogRefresh.IsEnabled = BatchesCatalogRefresh.IsEnabled = LocalInventoryButton.IsEnabled;
+        UpdateLocalAdminActions();
         ReturnLoginButton.IsEnabled = !busy;
         SavedPanel.IsEnabled = !busy && database is not null;
         CheckButton.IsEnabled = !busy;
@@ -345,6 +476,8 @@ public partial class MainWindow : Window
         var lists = await Task.Run(() => (Tls: RouterConnectionProfiles.List(session, session.Generation),
             Ordinary: RouterConnectionProfiles.ListOrdinary(session, session.Generation)));
         var rows = lists.Tls;
+        PlanRouterInput.ItemsSource = rows.Concat(lists.Ordinary).DistinctBy(x => x.RouterId).ToArray();
+        PlanRouterInput.SelectedIndex = -1;
         OrdinarySavedList.ItemsSource = lists.Ordinary;
         OrdinarySavedStatus.Text = lists.Ordinary.Count == 0
             ? "لا توجد اتصالات API عادية محفوظة." : $"اتصالات API العادية المحفوظة: {lists.Ordinary.Count}";
@@ -362,6 +495,7 @@ public partial class MainWindow : Window
         catch (Exception)
         {
             SavedRouterInput.ItemsSource = null;
+            PlanRouterInput.ItemsSource = null;
             SavedListStatus.Text = "تعذر قراءة قائمة الراوترات المحفوظة. لم يُجرَ أي اتصال.";
             OrdinarySavedList.ItemsSource = null;
             OrdinarySavedStatus.Text = SavedListStatus.Text;
