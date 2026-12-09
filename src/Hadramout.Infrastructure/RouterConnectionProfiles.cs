@@ -126,6 +126,20 @@ public static class RouterConnectionProfiles
     }
 
 
+    // Scope is the explicitly selected saved row, not a new lookup that can
+    // silently substitute another endpoint. The existing managed read rechecks
+    // the exact enrollment and credential binding before and after transport.
+    public static Task<RouterConnectionResult> CheckSavedOrdinaryAsync(ManagedDatabaseSession session,
+        Guid expectedGeneration, Guid routerId, string expectedHost, int expectedPort,
+        CancellationToken cancellationToken = default, IProgress<RouterReadPhase>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        cancellationToken.ThrowIfCancellationRequested();
+        var expected = OrdinaryApiTargetContract.Create(routerId, expectedHost, expectedPort);
+        return new ManagedOrdinaryApiConnection(session).CheckSavedAsync(expectedGeneration, expected,
+            cancellationToken, progress);
+    }
+
     // These results describe completed reads, not active sessions, service availability,
     // license state, global account totals or permission to modify a router.
     public static Task<RouterOsInventory> DiscoverSavedAsync(ManagedDatabaseSession session,
