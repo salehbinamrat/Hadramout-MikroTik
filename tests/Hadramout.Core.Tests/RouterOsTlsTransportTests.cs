@@ -4470,6 +4470,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 await RouterOsWireCodec.WriteSentenceAsync(tls, ["!done"u8.ToArray()], token);
                 Assert.Equal(0, await tls.ReadAsync(new byte[1], token));
             });
+            Exception? clientFailure = null;
             try
             {
                 if (condition is "mismatch" or "wrong-marker" or "enabled")
@@ -4492,7 +4493,20 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
                 Assert.Equal(prior.State, journal.Read(id)!.State);
                 Assert.False(journal.TryBeginBoundDispatch(id));
             }
-            finally { await serve; }
+            catch (Exception ex)
+            {
+                clientFailure = ex;
+                throw;
+            }
+            finally
+            {
+                try { await serve; }
+                catch (Exception peerFailure) when (clientFailure is not null)
+                {
+                    // Preserve the primary test failure; a canceled peer may never have accepted a connection.
+                    output.WriteLine($"Secondary loopback failure for {condition}: {peerFailure}");
+                }
+            }
             Assert.False(server.HasPendingConnection);
         }
         finally { directory.Delete(recursive: true); }
