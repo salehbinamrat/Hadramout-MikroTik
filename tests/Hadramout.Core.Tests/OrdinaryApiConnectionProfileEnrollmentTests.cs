@@ -84,4 +84,29 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Equal(expected, Scalar(conn, "SELECT count(*) FROM ordinary_api_credential_bindings;"));
         Assert.Equal(0L, Scalar(conn, "SELECT count(*) FROM router_targets;"));
     }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("cancelled")]
+    [InlineData("endpoint-mismatch")]
+    [InlineData("port-mismatch")]
+    [SupportedOSPlatform("windows")]
+    public async Task SavedOrdinaryCheckRejectsInvalidSelectionBeforeTransport(string scenario)
+    {
+        using var file = new TestFile();
+        using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
+        using var cancellation = new CancellationTokenSource();
+        var id = scenario is "endpoint-mismatch" or "port-mismatch"
+            ? RouterConnectionProfiles.SaveNewOrdinary(session, session.Generation,
+                "lab-site", "lab-router", "192.168.77.250", 8728, "fixture"u8, "synthetic"u8)
+            : Guid.NewGuid();
+        if (scenario == "cancelled") cancellation.Cancel();
+
+        Task CheckAsync() => RouterConnectionProfiles.CheckSavedOrdinaryAsync(session, session.Generation, id,
+            scenario == "endpoint-mismatch" ? "192.168.77.251" : "192.168.77.250",
+            scenario == "port-mismatch" ? 8729 : 8728, cancellation.Token);
+
+        if (scenario == "cancelled") await Assert.ThrowsAnyAsync<OperationCanceledException>(CheckAsync);
+        else await Assert.ThrowsAsync<InvalidOperationException>(CheckAsync);
+    }
 }

@@ -372,6 +372,25 @@ public partial class MainWindow : Window
         await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.CheckSavedAsync(
             session, session.Generation, id, token, progress), FormatResult);
 
+    private async void OrdinarySavedCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || database is not ManagedDatabaseSession ||
+            OrdinarySavedList.SelectedItem is not SavedRouterProfile { HasStoredCredentials: true } profile)
+        {
+            if (!IsBusy) ResultText.Text = "اختر راوتراً محفوظاً ببيانات اعتماد صالحة للفحص.";
+            return;
+        }
+        if (MessageBox.Show(this,
+            "فحص إصدار " + profile.DisplayName +
+            " للقراءة فقط؟ أكد أن الراوتر مختبري ومعزول وعلى مسار موثوق. API العادي لا يشفّر الاتصال.",
+            "تأكيد فحص API العادي", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+            MessageBoxResult.No) != MessageBoxResult.Yes) return;
+
+        await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.CheckSavedOrdinaryAsync(
+            session, session.Generation, id, profile.Host, profile.Port, token, progress),
+            result => FormatResult(result) + Environment.NewLine + "لم يتم توثيق هوية الراوتر بشهادة.", profile);
+    }
+
     private async void Inventory_Click(object sender, RoutedEventArgs e) =>
         await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.DiscoverSavedAsync(
             session, session.Generation, id, token, progress), FormatInventory);
@@ -393,12 +412,14 @@ public partial class MainWindow : Window
 
     private async Task RunSavedReadAsync<T>(
         Func<ManagedDatabaseSession, Guid, CancellationToken, IProgress<RouterReadPhase>, Task<T>> read,
-        Func<T, string> format)
+        Func<T, string> format, SavedRouterProfile? confirmedOrdinary = null)
     {
         if (IsBusy || database is not ManagedDatabaseSession session) return;
+        bool ordinary = confirmedOrdinary is not null;
+        var profile = confirmedOrdinary ?? SavedRouterInput.SelectedItem as SavedRouterProfile;
         ResultText.Text = "لم يُنفذ فحص صالح بعد.";
-        if (SavedConsent.IsChecked != true ||
-            SavedRouterInput.SelectedItem is not SavedRouterProfile { HasStoredCredentials: true } profile)
+        if ((!ordinary && SavedConsent.IsChecked != true) ||
+            profile is not { HasStoredCredentials: true })
         {
             ResultText.Text = "اختر راوتراً محفوظاً وأكد صلاحية فحصه في المختبر المعزول.";
             return;
@@ -408,7 +429,7 @@ public partial class MainWindow : Window
         SetBusy(true, cancellable: true);
         ClearDirectPassword();
         ResultText.Text = "جارٍ فحص الراوتر المختار...";
-        var observation = new RouterReadObservation(CreateReadProgress(cancellation));
+        var observation = new RouterReadObservation(CreateReadProgress(cancellation, tls: !ordinary));
         try
         {
             var result = await Task.Run(() => read(session, profile.RouterId, cancellation.Token, observation),
@@ -416,7 +437,7 @@ public partial class MainWindow : Window
             cancellation.Token.ThrowIfCancellationRequested();
             ResultText.Text = profile.DisplayName + Environment.NewLine + format(result);
         }
-        catch (Exception ex) { ResultText.Text = DescribeCheckError(ex); }
+        catch (Exception ex) { ResultText.Text = ordinary ? DescribeOrdinaryApiError(ex) : DescribeCheckError(ex); }
         finally
         {
             AppendReadMetrics(observation.Snapshot());
