@@ -106,7 +106,8 @@
       <TextBlock Text="API العادي — محفوظات محلية وفحص الإصدار" Margin="0,10,0,3" FontWeight="Bold"/>
       <TextBlock x:Name="OrdinarySavedStatus" Text="لا توجد قائمة محملة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
       <ComboBox x:Name="OrdinarySavedList" DisplayMemberPath="DisplayName" AutomationProperties.Name="راوتر API العادي المحفوظ"/>
-      <Button Content="فحص إصدار الراوتر عبر API العادي" Click="OrdinarySavedCheck_Click" HorizontalAlignment="Right"/>
+      <Button x:Name="OrdinarySavedCheckButton" Content="فحص إصدار الراوتر عبر API العادي"
+              IsEnabled="False" Click="OrdinarySavedCheck_Click" HorizontalAlignment="Right"/>
       <TextBlock Text="API العادي غير مشفر. الفحص للقراءة فقط وعلى راوتر مختبري معزول." TextWrapping="Wrap"/>
       <TextBlock Text="الحفظ لا يعني وجود اتصال نشط؛ يتم الفحص عند الطلب فقط." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="0,6,0,0"/>
      </StackPanel>

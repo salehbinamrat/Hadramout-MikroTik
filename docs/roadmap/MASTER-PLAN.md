@@ -595,3 +595,9 @@ Connect the existing atomic ordinary API enrollment to the same optional naming/
 ### P19t — Saved ordinary profile version check
 
 Expose the existing fixed read-only version check with the exact selected router ID, host, port and managed generation. Reject missing enrollment and mismatched selections before transport; never substitute another profile, fall back to TLS, or grant physical identity/acceptance. Four offline rejection cases; existing bound-credential and synthetic transport qualification retained. The login screen exposes a separate explicit version action with a fresh No-by-default lab confirmation and a non-encryption warning. No discovery, promotion, data migration, live router contact during development, or package release. Windows gates pending.
+
+### P19t — Saved ordinary profile selection safeguards
+
+#210 exact Main 1a1d20f4: Windows Core 48323977473 and Release 48323977474 passed 2542 each, 56 package smokes and four independent packages plus SHA-256 manifest. Hardware is not qualified by these results.
+
+Keep the saved ordinary version action unavailable without a selected local credential row. Changing the selection invalidates the last displayed diagnostic, not the credential or router; selecting a profile performs no I/O. Require the existing explicit No-by-default laboratory confirmation and bound read. Extend packaged shell checks to confirm the ordinary and pinned selectors are distinct, and the ordinary action initially disabled. No network access, credential storage changes or new production operation.

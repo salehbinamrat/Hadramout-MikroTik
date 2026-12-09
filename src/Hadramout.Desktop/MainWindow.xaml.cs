@@ -38,6 +38,7 @@ public partial class MainWindow : Window
         CaPathInput.TextChanged += ConnectionIdentityChanged;
         PasswordInput.PasswordChanged += DirectPasswordChanged;
         ServiceInput.SelectionChanged += SavedServiceChanged;
+        OrdinarySavedList.SelectionChanged += OrdinarySavedSelectionChanged;
         LocalRouteInput.Checked += RouteChanged;
         VpnRouteInput.Checked += RouteChanged;
     }
@@ -184,6 +185,16 @@ public partial class MainWindow : Window
         ResultText.Text = "اختيار الراوتر لا يعني وجود اتصال نشط.";
     }
 
+    // Selecting or refreshing saved options never opens a connection. Do not
+    // leave a previous result visible under a newly selected ordinary router.
+    private void OrdinarySavedSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateSavedActions(IsBusy);
+        if (IsBusy) return;
+        DiagnosticMetricsText.Text = string.Empty;
+        ResultText.Text = "تغيّر اختيار راوتر API العادي. لم يُجرَ فحص للراوتر المختار.";
+    }
+
     private void UpdateSavedActions(bool busy)
     {
         bool enabled = !busy && database is not null &&
@@ -191,6 +202,8 @@ public partial class MainWindow : Window
         SavedCheckButton.IsEnabled = enabled;
         InventoryButton.IsEnabled = enabled;
         ServiceButton.IsEnabled = enabled;
+        OrdinarySavedCheckButton.IsEnabled = !busy && database is not null &&
+            OrdinarySavedList.SelectedItem is SavedRouterProfile { HasStoredCredentials: true };
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
