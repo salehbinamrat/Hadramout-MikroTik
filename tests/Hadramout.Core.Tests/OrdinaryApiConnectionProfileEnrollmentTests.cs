@@ -67,6 +67,16 @@ public sealed partial class DatabaseDurabilityTests
         }
         using var conn = DatabaseStore.OpenExisting(path);
         long expected = successful || prior != Guid.Empty ? 1L : 0L;
+        var ordinary = RouterConnectionProfiles.ListOrdinary(session, session.Generation);
+        Assert.Empty(RouterConnectionProfiles.List(session, session.Generation));
+        Assert.Equal(expected, (long)ordinary.Count);
+        if (expected == 1)
+        {
+            var item = Assert.Single(ordinary);
+            Assert.Equal("192.168.77.250", item.Host);
+            Assert.Equal(8728, item.Port);
+            Assert.True(item.HasStoredCredentials);
+        }
         Assert.Equal(expected, Scalar(conn, "SELECT count(*) FROM sites;"));
         Assert.Equal(expected, Scalar(conn, "SELECT count(*) FROM routers;"));
         Assert.Equal(expected, Scalar(conn, "SELECT count(*) FROM ordinary_api_targets;"));

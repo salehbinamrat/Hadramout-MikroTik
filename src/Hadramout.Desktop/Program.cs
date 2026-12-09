@@ -111,7 +111,8 @@ internal static class Program
             && window.FindName("PortInput") is System.Windows.Controls.TextBox { Text: "8728" }
             && window.FindName("UseTlsInput") is System.Windows.Controls.CheckBox { IsChecked: false }
             && window.FindName("SecurityExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Collapsed }
-            && window.FindName("SaveDetailsExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Collapsed }
+            && window.FindName("SaveDetailsExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Visible }
+            && window.FindName("OrdinarySavedList") is System.Windows.Controls.ItemsControl
             && window.FindName("BuildIdentityText") is System.Windows.Controls.TextBlock identity
             && identity.Text == MainWindow.DescribeBuildIdentity()
             && identity.Text.Contains($" | {RuntimeInformation.ProcessArchitecture} | Windows ", StringComparison.Ordinal)
@@ -246,8 +247,8 @@ internal static class Program
         consent.IsChecked = true;
         SwitchMode(false);
         if (port.Text != "8728" || consent.IsChecked != false || password.Password.Length != 0 ||
-            security.Visibility != Visibility.Collapsed || saveDetails.Visibility != Visibility.Collapsed ||
-            save.Visibility != Visibility.Collapsed || save.IsEnabled)
+            security.Visibility != Visibility.Collapsed || saveDetails.Visibility != Visibility.Visible ||
+            save.Visibility != Visibility.Visible || save.IsEnabled)
             return false;
 
         // A non-default explicitly entered port must survive mode selection.
@@ -319,7 +320,7 @@ internal static class Program
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
         back.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         return login.Visibility == Visibility.Visible && summary.Visibility == Visibility.Collapsed &&
-            checkButton.Visibility == Visibility.Visible && save.Visibility == Visibility.Collapsed &&
+            checkButton.Visibility == Visibility.Visible && save.Visibility == Visibility.Visible && !save.IsEnabled &&
             consent.IsChecked == false && password.Password.Length == 0 && version.Text.Length == 0;
     }
 

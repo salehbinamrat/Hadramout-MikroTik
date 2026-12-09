@@ -44,7 +44,7 @@ public static class RouterConnectionProfiles
 
     // Local-only enrollment. Ordinary API transport is not TLS; encryption
     // here protects the saved credential on disk, not its later transmission.
-    internal static Guid SaveNewOrdinary(ManagedDatabaseSession session, Guid expectedGeneration,
+    public static Guid SaveNewOrdinary(ManagedDatabaseSession session, Guid expectedGeneration,
         string siteName, string routerName, string host, int port,
         ReadOnlySpan<byte> username, ReadOnlySpan<byte> password)
     {
@@ -165,19 +165,27 @@ public static class RouterConnectionProfiles
     }
 
     public static IReadOnlyList<SavedRouterProfile> List(ManagedDatabaseSession session,
-        Guid expectedGeneration)
+        Guid expectedGeneration) => ListProfiles(session, expectedGeneration, ordinary: false);
+
+    public static IReadOnlyList<SavedRouterProfile> ListOrdinary(ManagedDatabaseSession session,
+        Guid expectedGeneration) => ListProfiles(session, expectedGeneration, ordinary: true);
+
+    private static IReadOnlyList<SavedRouterProfile> ListProfiles(ManagedDatabaseSession session,
+        Guid expectedGeneration, bool ordinary)
     {
         ArgumentNullException.ThrowIfNull(session);
         using var gate = session.AcquireQualificationOperation(expectedGeneration);
         using var connection = DatabaseBackup.OpenRaw(session.DatabasePath, SqliteOpenMode.ReadOnly);
         DatabaseBackup.RequireIdentity(connection);
         using var cmd = connection.CreateCommand();
-        cmd.CommandText = """
+        // Both table names are fixed here; no UI or external input is used in SQL.
+        string table = ordinary ? "ordinary_api_targets" : "router_targets";
+        cmd.CommandText = $"""
             SELECT r.Id,s.Name,r.Name,t.Host,t.Port,
                 EXISTS(SELECT 1 FROM router_credentials c WHERE c.RouterId=r.Id)
             FROM routers r
             JOIN sites s ON s.Id=r.SiteId
-            JOIN router_targets t ON t.RouterId=r.Id
+            JOIN {table} t ON t.RouterId=r.Id
             ORDER BY s.Name COLLATE BINARY,r.Name COLLATE BINARY,r.Id COLLATE BINARY
             LIMIT 1001;
             """;

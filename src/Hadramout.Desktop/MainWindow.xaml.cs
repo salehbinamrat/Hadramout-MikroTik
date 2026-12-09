@@ -100,7 +100,7 @@ public partial class MainWindow : Window
     {
         database = session ?? throw new ArgumentNullException(nameof(session));
         SavedPanel.IsEnabled = true;
-        SaveButton.IsEnabled = UseTlsInput.IsChecked == true;
+        SaveButton.IsEnabled = true;
     }
 
     private bool IsBusy => activeCheck is not null || localOperation;
@@ -156,7 +156,7 @@ public partial class MainWindow : Window
         ConnectedView.Visibility = Visibility.Collapsed;
         ConnectedRouterText.Text = ConnectedVersionText.Text = WorkspaceTransportText.Text = string.Empty;
         LoginForm.Visibility = CheckButton.Visibility = CancelButton.Visibility = Visibility.Visible;
-        SaveButton.Visibility = UseTlsInput.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        SaveButton.Visibility = Visibility.Visible;
         ClearDirectPassword();
         LabConsent.IsChecked = false;
         DiagnosticMetricsText.Text = string.Empty;
@@ -172,7 +172,7 @@ public partial class MainWindow : Window
         InputPanel.IsEnabled = !busy;
         SavedPanel.IsEnabled = !busy && database is not null;
         CheckButton.IsEnabled = !busy;
-        SaveButton.IsEnabled = !busy && database is not null && UseTlsInput.IsChecked == true;
+        SaveButton.IsEnabled = !busy && database is not null;
         UpdateSavedActions(busy);
         CancelButton.IsEnabled = busy && cancellable;
     }
@@ -202,7 +202,12 @@ public partial class MainWindow : Window
 
     private async Task LoadProfilesAsync(ManagedDatabaseSession session, Guid? select = null)
     {
-        var rows = await Task.Run(() => RouterConnectionProfiles.List(session, session.Generation));
+        var lists = await Task.Run(() => (Tls: RouterConnectionProfiles.List(session, session.Generation),
+            Ordinary: RouterConnectionProfiles.ListOrdinary(session, session.Generation)));
+        var rows = lists.Tls;
+        OrdinarySavedList.ItemsSource = lists.Ordinary;
+        OrdinarySavedStatus.Text = lists.Ordinary.Count == 0
+            ? "لا توجد اتصالات API عادية محفوظة." : $"اتصالات API العادية المحفوظة: {lists.Ordinary.Count}";
         SavedRouterInput.ItemsSource = rows;
         SavedRouterInput.SelectedItem = select is Guid id ? rows.FirstOrDefault(x => x.RouterId == id) : null;
         SavedListStatus.Text = rows.Count == 0 ? "لا توجد راوترات محفوظة." : $"الراوترات المحفوظة: {rows.Count}";
@@ -218,6 +223,8 @@ public partial class MainWindow : Window
         {
             SavedRouterInput.ItemsSource = null;
             SavedListStatus.Text = "تعذر قراءة قائمة الراوترات المحفوظة. لم يُجرَ أي اتصال.";
+            OrdinarySavedList.ItemsSource = null;
+            OrdinarySavedStatus.Text = SavedListStatus.Text;
         }
         finally
         {
@@ -237,8 +244,7 @@ public partial class MainWindow : Window
         if (PortInput.Text == (tls ? "8728" : "8729")) PortInput.Text = tls ? "8729" : "8728";
         SecurityExpander.IsExpanded = false;
         SaveDetailsExpander.IsExpanded = false;
-        SecurityExpander.Visibility = SaveDetailsExpander.Visibility = SaveButton.Visibility =
-            tls ? Visibility.Visible : Visibility.Collapsed;
+        SecurityExpander.Visibility = tls ? Visibility.Visible : Visibility.Collapsed;
         LabConsent.IsChecked = false;
         ClearDirectPassword();
         ResultText.Text = tls ? "اختر بيانات الشهادة للاتصال المشفر." :
@@ -257,11 +263,6 @@ public partial class MainWindow : Window
             return false;
         }
         bool tls = UseTlsInput.IsChecked == true;
-        if (forSave && !tls)
-        {
-            ResultText.Text = "الحفظ المحلي متاح حالياً للاتصال المشفر فقط.";
-            return false;
-        }
         if (tls && port == 8728)
         {
             ResultText.Text = "اختر منفذ API-SSL الصحيح (8729 افتراضياً) أو ألغ تحديد API-SSL لاستخدام API العادي (8728 افتراضياً).";
@@ -296,8 +297,11 @@ public partial class MainWindow : Window
             ClearDirectPassword();
             return;
         }
-        if (MessageBox.Show(this,
-            "حفظ بيانات هذا الراوتر الجديد محلياً وتشفير بيانات الاعتماد لحساب Windows الحالي؟ الحفظ لا يتصل بالراوتر ولا يستبدل سجلاً قائماً.",
+        bool tls = UseTlsInput.IsChecked == true;
+        string consent = tls
+            ? "حفظ بيانات هذا الراوتر الجديد محلياً وتشفير بيانات الاعتماد لحساب Windows الحالي؟ الحفظ لا يتصل بالراوتر ولا يستبدل سجلاً قائماً."
+            : "حفظ بيانات هذا الراوتر الجديد محلياً؟ تُشفّر بيانات الاعتماد على الجهاز فقط. API العادي لا يشفّر الاتصال نفسه؛ استخدمه على شبكة موثوقة أو عبر VPN قائم. الحفظ لا يتصل بالراوتر.";
+        if (MessageBox.Show(this, consent,
             "تأكيد الحفظ المحلي", MessageBoxButton.YesNo, MessageBoxImage.Question,
             MessageBoxResult.No) != MessageBoxResult.Yes)
         {
@@ -316,15 +320,27 @@ public partial class MainWindow : Window
             using (SecureString secret = PasswordInput.SecurePassword)
                 password = EncodeSecret(secret);
             ClearDirectPassword();
-            byte[] ca = await Task.Run(() => ReadCaAsync(path, CancellationToken.None));
-            Guid id = await Task.Run(() => RouterConnectionProfiles.SaveNew(session, session.Generation,
-                site, router, host, port, name, pin, ca, username, password));
+            Guid generation = session.Generation;
+            Guid id;
+            if (tls)
+            {
+                byte[] ca = await Task.Run(() => ReadCaAsync(path, CancellationToken.None));
+                id = await Task.Run(() => RouterConnectionProfiles.SaveNew(session, generation,
+                    site, router, host, port, name, pin, ca, username, password));
+            }
+            else
+            {
+                id = await Task.Run(() => RouterConnectionProfiles.SaveNewOrdinary(session, generation,
+                    site, router, host, port, username, password));
+            }
             committed = true;
             CryptographicOperations.ZeroMemory(username);
             CryptographicOperations.ZeroMemory(password);
             await LoadProfilesAsync(session, id);
             SavedExpander.IsExpanded = true;
-            ResultText.Text = "تم الحفظ المحلي المشفر. لم يحدث أي اتصال بالراوتر؛ اختر فحصه بشكل مستقل.";
+            ResultText.Text = tls
+                ? "تم الحفظ المحلي المشفر. لم يحدث أي اتصال بالراوتر؛ اختر فحصه بشكل مستقل."
+                : "تم حفظ عنوان API العادي وبياناته محلياً. لم يحدث أي اتصال بالراوتر.";
         }
         catch (Exception ex)
         {
@@ -332,6 +348,8 @@ public partial class MainWindow : Window
             {
                 SavedRouterInput.ItemsSource = null;
                 SavedListStatus.Text = "تم الحفظ ولكن تعذر تحديث القائمة. استخدم تحديث القائمة.";
+                OrdinarySavedList.ItemsSource = null;
+                OrdinarySavedStatus.Text = SavedListStatus.Text;
                 ResultText.Text = "تم الحفظ بالفعل. لا تكرر التسجيل؛ حدث القائمة.";
             }
             else ResultText.Text = ex is SqliteException { SqliteErrorCode: 19 }
