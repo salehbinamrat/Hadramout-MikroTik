@@ -62,7 +62,7 @@
        <TextBlock Text="تحقق من الشهادة والبصمة من مصدر مستقل. لا يتم تجاوز التحقق أو قبول شهادة مجهولة تلقائياً." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
       </StackPanel>
      </Expander>
-     <Expander x:Name="SaveDetailsExpander" Header="بيانات الحفظ الاختياري للاتصال المشفر" IsExpanded="False" Visibility="Collapsed" Margin="0,5,0,8" Background="{StaticResource SurfaceBrush}">
+     <Expander x:Name="SaveDetailsExpander" Header="بيانات الحفظ الاختياري" IsExpanded="False" Margin="0,5,0,8" Background="{StaticResource SurfaceBrush}">
       <Grid Margin="12,8">
        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
        <StackPanel Grid.Column="0" Margin="0,0,10,0">
@@ -79,8 +79,9 @@
       <TextBlock Text="أؤكد أن الراوتر معزول ومصرح بالاتصال للقراءة فقط." TextWrapping="Wrap"/>
      </CheckBox>
     </StackPanel>
-    <Expander x:Name="SavedExpander" Header="محفوظات الاتصالات المشفرة" IsExpanded="False" Margin="0,8,0,0" Background="{StaticResource SurfaceBrush}">
+    <Expander x:Name="SavedExpander" Header="محفوظات الاتصالات" IsExpanded="False" Margin="0,8,0,0" Background="{StaticResource SurfaceBrush}">
      <StackPanel x:Name="SavedPanel" IsEnabled="False" Margin="12,8">
+      <TextBlock Text="API-SSL — فحص الاتصالات المشفرة" FontWeight="Bold"/>
       <ComboBox x:Name="SavedRouterInput" MinHeight="32" Margin="0,4,0,8" DisplayMemberPath="DisplayName"
                 SelectionChanged="SavedRouter_SelectionChanged" AutomationProperties.Name="الراوتر المحفوظ"/>
       <TextBlock x:Name="SavedListStatus" Text="لا توجد قائمة محملة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
@@ -102,6 +103,9 @@
         <Button x:Name="ServiceButton" Content="فحص قراءة الخدمة" IsEnabled="False" Click="Service_Click" HorizontalAlignment="Right"/>
        </StackPanel>
       </Expander>
+      <TextBlock Text="API العادي — محفوظات محلية فقط" Margin="0,10,0,3" FontWeight="Bold"/>
+      <TextBlock x:Name="OrdinarySavedStatus" Text="لا توجد قائمة محملة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
+      <ItemsControl x:Name="OrdinarySavedList" DisplayMemberPath="DisplayName"/>
       <TextBlock Text="الحفظ لا يعني وجود اتصال نشط؛ يتم الفحص عند الطلب فقط." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="0,6,0,0"/>
      </StackPanel>
     </Expander>
@@ -119,9 +123,13 @@
       </TabItem>
       <TabItem x:Name="WorkspaceConnectionsTab" Header="الاتصالات المحفوظة">
        <StackPanel Margin="12">
-        <TextBlock Text="تحتوي هذه القائمة على اتصالات API-SSL المحفوظة محلياً. لا يبدأ أي اتصال عند فتح الصفحة." TextWrapping="Wrap"/>
+        <TextBlock Text="تُعرض اتصالات API-SSL وAPI العادي بشكل منفصل. فتح الصفحة لا يبدأ أي اتصال." TextWrapping="Wrap"/>
+        <TextBlock Text="API-SSL" Margin="0,8,0,3" FontWeight="Bold"/>
         <TextBlock Text="{Binding Text, ElementName=SavedListStatus}" TextWrapping="Wrap" Margin="0,8,0,4"/>
         <ItemsControl ItemsSource="{Binding ItemsSource, ElementName=SavedRouterInput}" DisplayMemberPath="DisplayName"/>
+        <TextBlock Text="API العادي — محفوظات محلية فقط" Margin="0,10,0,3" FontWeight="Bold"/>
+        <TextBlock Text="{Binding Text, ElementName=OrdinarySavedStatus}" TextWrapping="Wrap"/>
+        <ItemsControl ItemsSource="{Binding ItemsSource, ElementName=OrdinarySavedList}" DisplayMemberPath="DisplayName"/>
         <Button x:Name="WorkspaceSavedButton" Content="فتح إدارة الاتصالات المحفوظة" Click="WorkspaceSaved_Click" HorizontalAlignment="Right" Margin="0,12,0,0"/>
        </StackPanel>
       </TabItem>
@@ -148,7 +156,7 @@
      <Button x:Name="CancelButton" Grid.Column="1" Content="إلغاء" IsEnabled="False" Click="Cancel_Click"/>
      <Button x:Name="CloseButton" Grid.Column="2" Content="إغلاق" Click="Close_Click"/>
     </Grid>
-    <Button x:Name="SaveButton" Content="حفظ الاتصال المشفر" IsEnabled="False" Visibility="Collapsed" Click="Save_Click" HorizontalAlignment="Right"/>
+    <Button x:Name="SaveButton" Content="حفظ الاتصال محلياً" IsEnabled="False" Click="Save_Click" HorizontalAlignment="Right"/>
     <ScrollViewer MaxHeight="104" VerticalScrollBarVisibility="Auto">
      <TextBlock x:Name="ResultText" Text="أدخل بيانات الراوتر ثم اضغط اتصال." Margin="0,5,0,0" TextWrapping="Wrap" Foreground="{StaticResource InkBrush}" AutomationProperties.LiveSetting="Polite"/>
     </ScrollViewer>
