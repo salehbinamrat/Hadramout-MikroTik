@@ -65,14 +65,49 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
         if (options.Mode is not (VoucherLoginMode.Identical or VoucherLoginMode.Different))
             throw new ArgumentException("A password-bearing mode is required.", nameof(options));
         HotspotRecords.ValidateName(profileName, nameof(profileName));
-        return GenerateAndAdmit(options, generate, candidate =>
+        return GenerateProtectedAndAdmit(options, generate,
+            candidate => TryReserveHotspotWithPassword(
+                expectedGeneration, scope, reservationId, profileName, candidate, cancellationToken),
+            cancellationToken);
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal (VoucherNameReservationState State, string? Username) GenerateAndReserveUm7WithPassword(
+        Guid expectedGeneration, VoucherNameScope scope, Guid reservationId, string profileName, string groupName,
+        VoucherGenerationOptions options, CancellationToken cancellationToken = default) =>
+        GenerateAndReserveUm7WithPassword(expectedGeneration, scope, reservationId, profileName, groupName,
+            options, SecureVoucherGenerator.Generate, cancellationToken);
+
+    [SupportedOSPlatform("windows")]
+    internal (VoucherNameReservationState State, string? Username) GenerateAndReserveUm7WithPassword(
+        Guid expectedGeneration, VoucherNameScope scope, Guid reservationId, string profileName, string groupName,
+        VoucherGenerationOptions options, Func<VoucherGenerationOptions, GeneratedVoucher> generate,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(generate);
+        ArgumentNullException.ThrowIfNull(scope);
+        if (scope.Kind != BackendKind.UserManager7)
+            throw new ArgumentException("Only User Manager 7 may use this reservation path.", nameof(scope));
+        if (options.Mode is not (VoucherLoginMode.Identical or VoucherLoginMode.Different))
+            throw new ArgumentException("A password-bearing mode is required.", nameof(options));
+        UserManager6Records.ValidateKey(profileName, nameof(profileName));
+        UserManager6Records.ValidateKey(groupName, nameof(groupName));
+        return GenerateProtectedAndAdmit(options, generate,
+            candidate => TryReserveUm7WithPassword(
+                expectedGeneration, scope, reservationId, profileName, groupName, candidate, cancellationToken),
+            cancellationToken);
+    }
+
+    private static (VoucherNameReservationState State, string? Username) GenerateProtectedAndAdmit(
+        VoucherGenerationOptions options, Func<VoucherGenerationOptions, GeneratedVoucher> generate,
+        Func<GeneratedVoucher, VoucherNameReservationState> admit, CancellationToken cancellationToken) =>
+        GenerateAndAdmit(options, generate, candidate =>
         {
             if (candidate.Mode != options.Mode)
                 throw new ArgumentException("Generated candidate mode does not match the request.", nameof(generate));
-            return TryReserveHotspotWithPassword(
-                expectedGeneration, scope, reservationId, profileName, candidate, cancellationToken);
+            return admit(candidate);
         }, cancellationToken);
-    }
 
     private static (VoucherNameReservationState State, string? Username) GenerateAndAdmit(
         VoucherGenerationOptions options, Func<VoucherGenerationOptions, GeneratedVoucher> generate,
