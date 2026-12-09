@@ -77,10 +77,33 @@ internal sealed class UserManager6CreateJournal(string databasePath)
 {
     internal UserManager6CreateEntry Prepare(Guid reservationId, string customer)
     {
-        ValidateId(reservationId);
-        UserManager6Records.ValidateKey(customer, nameof(customer));
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
+        var entry = Prepare(c, tx, reservationId, customer);
+        tx.Commit();
+        return entry;
+    }
+
+    // Local preparation only, for a pre-existing reservation. No claim or network I/O.
+    [SupportedOSPlatform("windows")]
+    internal UserManager6CreateEntry PrepareWithPassword(Guid reservationId, string customer,
+        string profileOwner, string profileName, ReadOnlySpan<byte> password)
+    {
+        UserManager6CreateWire.ValidatePassword(password);
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        var entry = Prepare(c, tx, reservationId, customer);
+        PrepareBoundIntent(c, tx, reservationId, profileOwner, profileName);
+        UserManager6VoucherSecretStore.Save(c, tx, reservationId, password);
+        tx.Commit();
+        return entry;
+    }
+
+    private static UserManager6CreateEntry Prepare(SqliteConnection c, SqliteTransaction tx,
+        Guid reservationId, string customer)
+    {
+        ValidateId(reservationId);
+        UserManager6Records.ValidateKey(customer, nameof(customer));
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -106,8 +129,8 @@ internal sealed class UserManager6CreateJournal(string databasePath)
         cmd.Parameters.AddWithValue("$router", router);
         cmd.Parameters.AddWithValue("$customer", customer);
         cmd.Parameters.AddWithValue("$username", username);
-        cmd.ExecuteNonQuery();
-        tx.Commit();
+        if (cmd.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("UM6 creation journal was not stored.");
         return new(reservationId, backend, router, customer, username, UserManager6CreateState.Prepared);
     }
 
@@ -201,11 +224,18 @@ internal sealed class UserManager6CreateJournal(string databasePath)
     // No remote proof or password is stored, and no command is sent.
     internal void PrepareBoundIntent(Guid reservationId, string profileOwner, string profileName)
     {
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        PrepareBoundIntent(c, tx, reservationId, profileOwner, profileName);
+        tx.Commit();
+    }
+
+    private static void PrepareBoundIntent(SqliteConnection c, SqliteTransaction tx,
+        Guid reservationId, string profileOwner, string profileName)
+    {
         ValidateId(reservationId);
         UserManager6Records.ValidateKey(profileOwner, nameof(profileOwner));
         UserManager6Records.ValidateKey(profileName, nameof(profileName));
-        using var c = DatabaseStore.OpenExisting(databasePath);
-        using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -224,7 +254,6 @@ internal sealed class UserManager6CreateJournal(string databasePath)
         cmd.Parameters.AddWithValue("$profile", profileName);
         if (cmd.ExecuteNonQuery() != 1)
             throw new InvalidOperationException("A prepared journal and enrolled matching target are required.");
-        tx.Commit();
     }
 
     internal UserManager6CreateIntent? ReadBoundIntent(Guid reservationId)

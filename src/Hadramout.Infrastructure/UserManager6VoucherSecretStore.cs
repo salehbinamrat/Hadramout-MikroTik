@@ -24,12 +24,20 @@ internal sealed class UserManager6VoucherSecretStore(string databasePath)
     [SupportedOSPlatform("windows")]
     internal void Save(Guid reservationId, ReadOnlySpan<byte> password)
     {
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        Save(c, tx, reservationId, password);
+        tx.Commit();
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static void Save(SqliteConnection c, SqliteTransaction tx, Guid reservationId,
+        ReadOnlySpan<byte> password)
+    {
         ValidateId(reservationId);
         if (password.Length > RouterCredentialProtector.MaxSecretLength)
             throw new ArgumentException("Voucher password exceeds supported length.", nameof(password));
         byte[] envelope = RouterCredentialProtector.Protect(reservationId, Purpose, password);
-        using var c = DatabaseStore.OpenExisting(databasePath);
-        using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = """
@@ -37,8 +45,8 @@ internal sealed class UserManager6VoucherSecretStore(string databasePath)
             """;
         cmd.Parameters.AddWithValue("$id", reservationId);
         cmd.Parameters.Add("$password", SqliteType.Blob).Value = envelope;
-        cmd.ExecuteNonQuery();
-        tx.Commit();
+        if (cmd.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("UM6 voucher credential was not stored.");
     }
 
     [SupportedOSPlatform("windows")]
