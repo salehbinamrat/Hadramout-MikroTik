@@ -13,18 +13,26 @@ internal sealed class UserManager7VoucherSecretStore(string databasePath)
     [SupportedOSPlatform("windows")]
     internal void Save(Guid reservationId, ReadOnlySpan<byte> password)
     {
+        using var c = DatabaseStore.OpenExisting(databasePath);
+        using var tx = c.BeginTransaction(deferred: false);
+        Save(c, tx, reservationId, password);
+        tx.Commit();
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static void Save(SqliteConnection c, SqliteTransaction tx, Guid reservationId,
+        ReadOnlySpan<byte> password)
+    {
         ValidateId(reservationId);
         UserManager6CreateWire.ValidatePassword(password);
         byte[] envelope = RouterCredentialProtector.Protect(reservationId, Purpose, password);
-        using var c = DatabaseStore.OpenExisting(databasePath);
-        using var tx = c.BeginTransaction(deferred: false);
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
         cmd.CommandText = "INSERT INTO um7_voucher_secrets(ReservationId,PasswordEnvelope) VALUES($id,$password);";
         cmd.Parameters.AddWithValue("$id", reservationId);
         cmd.Parameters.Add("$password", SqliteType.Blob).Value = envelope;
-        cmd.ExecuteNonQuery();
-        tx.Commit();
+        if (cmd.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("UM7 voucher credential was not stored.");
     }
 
     [SupportedOSPlatform("windows")]
