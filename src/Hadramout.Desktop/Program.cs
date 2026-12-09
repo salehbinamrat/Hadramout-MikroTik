@@ -313,7 +313,7 @@ internal static class Program
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
         if (login.Visibility != Visibility.Collapsed || summary.Visibility != Visibility.Visible ||
             checkButton.Visibility != Visibility.Collapsed ||
-            version.Text != "RouterOS: 6.49.23 (stable)" || workspace.Items.Count != 4 ||
+            version.Text != "RouterOS: 6.49.23 (stable)" || workspace.Items.Count != 16 ||
             workspace.TabStripPlacement != System.Windows.Controls.Dock.Right ||
             workspace.FlowDirection != FlowDirection.LeftToRight ||
             !double.IsPositiveInfinity(shellRoot.MaxWidth) ||
@@ -324,6 +324,16 @@ internal static class Program
         window.ShowLocalInventory(new LocalWorkspaceSnapshot(1, 2, 3, 4, 5, 0, DateTimeOffset.UtcNow));
         if (sitesCount.Text != "1" || routersCount.Text != "2" || backendsCount.Text != "3" ||
             plansCount.Text != "4" || batchesCount.Text != "5" || reservedCount.Text != "0") return false;
+        foreach (string pageName in new[] { "ModuleHotspot", "ModuleUm6", "ModuleUm7", "ModulePppoe", "ModulePlans", "ModuleCards", "ModuleSessions", "ModulePrint", "ModuleSales", "ModuleReports", "ModuleMonitoring", "ModuleSettings" })
+        {
+            if (window.FindName(pageName) is not System.Windows.Controls.TabItem page) return false;
+            workspace.SelectedItem = page;
+            if (!ReferenceEquals(workspace.SelectedItem, page)) return false;
+        }
+        if (window.FindName("PlansCatalogGrid") is not System.Windows.Controls.DataGrid { IsReadOnly: true } ||
+            window.FindName("BatchesCatalogGrid") is not System.Windows.Controls.DataGrid { IsReadOnly: true } ||
+            window.FindName("PlansCatalogRefresh") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("BatchesCatalogRefresh") is not System.Windows.Controls.Button { IsEnabled: false }) return false;
         workspace.SelectedItem = connections;
         if (!ReferenceEquals(workspace.SelectedItem, connections)) return false;
         savedShortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
