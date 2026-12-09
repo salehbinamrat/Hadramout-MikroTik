@@ -89,13 +89,21 @@ internal sealed class UserManager6CreateJournal(string databasePath)
     internal UserManager6CreateEntry PrepareWithPassword(Guid reservationId, string customer,
         string profileOwner, string profileName, ReadOnlySpan<byte> password)
     {
-        UserManager6CreateWire.ValidatePassword(password);
         using var c = DatabaseStore.OpenExisting(databasePath);
         using var tx = c.BeginTransaction(deferred: false);
+        var entry = PrepareWithPassword(c, tx, reservationId, customer, profileOwner, profileName, password);
+        tx.Commit();
+        return entry;
+    }
+
+    [SupportedOSPlatform("windows")]
+    internal static UserManager6CreateEntry PrepareWithPassword(SqliteConnection c, SqliteTransaction tx,
+        Guid reservationId, string customer, string profileOwner, string profileName, ReadOnlySpan<byte> password)
+    {
+        UserManager6CreateWire.ValidatePassword(password);
         var entry = Prepare(c, tx, reservationId, customer);
         PrepareBoundIntent(c, tx, reservationId, profileOwner, profileName);
         UserManager6VoucherSecretStore.Save(c, tx, reservationId, password);
-        tx.Commit();
         return entry;
     }
 

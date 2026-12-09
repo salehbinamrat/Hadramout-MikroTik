@@ -174,6 +174,27 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
             cancellationToken);
     }
 
+    [SupportedOSPlatform("windows")]
+    internal VoucherNameReservationState TryReserveUm6WithPassword(Guid expectedGeneration,
+        VoucherNameScope scope, Guid reservationId, string customer, string profileOwner, string profileName,
+        GeneratedVoucher candidate, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (scope.Kind != BackendKind.UserManager6)
+            throw new ArgumentException("Only User Manager 6 may use this reservation path.", nameof(scope));
+        if (candidate.Mode is not (VoucherLoginMode.Identical or VoucherLoginMode.Different) ||
+            candidate.Password.IsEmpty)
+            throw new ArgumentException("A password-bearing candidate is required.", nameof(candidate));
+        UserManager6Records.ValidateKey(customer, nameof(customer));
+        UserManager6Records.ValidateKey(profileOwner, nameof(profileOwner));
+        UserManager6Records.ValidateKey(profileName, nameof(profileName));
+        return Reserve(expectedGeneration, scope, reservationId, candidate.Username,
+            (c, tx) => UserManager6CreateJournal.PrepareWithPassword(
+                c, tx, reservationId, customer, profileOwner, profileName, candidate.Password.Span),
+            cancellationToken);
+    }
+
     private VoucherNameReservationState Reserve(Guid expectedGeneration, VoucherNameScope scope,
         Guid reservationId, string username, Action<SqliteConnection, SqliteTransaction>? prepare,
         CancellationToken cancellationToken)
