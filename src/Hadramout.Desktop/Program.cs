@@ -274,6 +274,10 @@ internal static class Program
             window.FindName("WorkspaceOverviewTab") is not System.Windows.Controls.TabItem overview ||
             window.FindName("WorkspaceConnectionsTab") is not System.Windows.Controls.TabItem connections ||
             window.FindName("WorkspaceSavedButton") is not System.Windows.Controls.Button savedShortcut ||
+            window.FindName("WorkspaceDiagnosticsTab") is not System.Windows.Controls.TabItem workspaceDiagnostics ||
+            window.FindName("WorkspaceTransportText") is not System.Windows.Controls.TextBlock transport ||
+            window.FindName("WorkspaceServiceButton") is not System.Windows.Controls.Button toolsShortcut ||
+            window.FindName("ServiceExpander") is not System.Windows.Controls.Expander serviceExpander ||
             window.FindName("SavedExpander") is not System.Windows.Controls.Expander savedExpander ||
             window.FindName("VpnRouteInput") is not System.Windows.Controls.RadioButton vpn ||
             window.FindName("RouteHint") is not System.Windows.Controls.TextBlock hint ||
@@ -294,7 +298,8 @@ internal static class Program
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
         if (login.Visibility != Visibility.Collapsed || summary.Visibility != Visibility.Visible ||
             checkButton.Visibility != Visibility.Collapsed ||
-            version.Text != "RouterOS: 6.49.23 (stable)" || workspace.Items.Count != 2 ||
+            version.Text != "RouterOS: 6.49.23 (stable)" || workspace.Items.Count != 3 ||
+            !transport.Text.Contains("API العادي", StringComparison.Ordinal) ||
             !ReferenceEquals(workspace.SelectedItem, overview)) return false;
         workspace.SelectedItem = connections;
         if (!ReferenceEquals(workspace.SelectedItem, connections)) return false;
@@ -303,6 +308,15 @@ internal static class Program
             summary.Visibility != Visibility.Collapsed) return false;
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
         if (!ReferenceEquals(workspace.SelectedItem, overview)) return false;
+        window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true), tls: true);
+        workspace.SelectedItem = workspaceDiagnostics;
+        if (!ReferenceEquals(workspace.SelectedItem, workspaceDiagnostics) ||
+            !transport.Text.Contains("API-SSL", StringComparison.Ordinal)) return false;
+        savedConsent.IsChecked = true;
+        toolsShortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (!serviceExpander.IsExpanded || savedConsent.IsChecked != false ||
+            summary.Visibility != Visibility.Collapsed || transport.Text.Length != 0) return false;
+        window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
         back.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         return login.Visibility == Visibility.Visible && summary.Visibility == Visibility.Collapsed &&
             checkButton.Visibility == Visibility.Visible && save.Visibility == Visibility.Collapsed &&

@@ -125,6 +125,16 @@
         <Button x:Name="WorkspaceSavedButton" Content="فتح إدارة الاتصالات المحفوظة" Click="WorkspaceSaved_Click" HorizontalAlignment="Right" Margin="0,12,0,0"/>
        </StackPanel>
       </TabItem>
+      <TabItem x:Name="WorkspaceDiagnosticsTab" Header="التشخيص">
+       <StackPanel Margin="12">
+        <TextBlock Text="تفاصيل آخر فحص مكتمل" FontWeight="Bold" FontSize="16"/>
+        <TextBlock x:Name="WorkspaceTransportText" Margin="0,6,0,4" TextWrapping="Wrap"/>
+        <TextBlock Text="{Binding Text, ElementName=DiagnosticMetricsText}" Margin="0,4,0,4" TextWrapping="Wrap"/>
+        <TextBlock Text="{Binding Text, ElementName=BuildIdentityText}" FontSize="11" FlowDirection="LeftToRight" TextWrapping="Wrap"/>
+        <TextBlock Text="هذه نتائج فحص سابق، وليست مراقبة مباشرة للشبكة." Margin="0,8,0,4" Foreground="{StaticResource MutedInkBrush}" TextWrapping="Wrap"/>
+        <Button x:Name="WorkspaceServiceButton" Content="فتح أدوات قراءة الخدمات والحزم" Click="WorkspaceService_Click" HorizontalAlignment="Right" Margin="0,8,0,0"/>
+       </StackPanel>
+      </TabItem>
      </TabControl>
      <Button x:Name="ReturnLoginButton" Content="العودة إلى تسجيل الدخول" Click="ReturnLogin_Click" HorizontalAlignment="Right" Margin="0,16,0,0"/>
     </StackPanel>

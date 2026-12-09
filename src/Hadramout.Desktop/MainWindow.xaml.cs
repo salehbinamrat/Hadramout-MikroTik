@@ -116,11 +116,14 @@ public partial class MainWindow : Window
         ResultText.Text = "أدخل بيانات الاتصال وأكد صلاحية القراءة.";
     }
 
-    internal void ShowLoginResult(string host, RouterConnectionResult result)
+    internal void ShowLoginResult(string host, RouterConnectionResult result, bool tls = false)
     {
         if (!result.SupportedFamily) return;
         ConnectedRouterText.Text = "الراوتر: " + host;
         ConnectedVersionText.Text = "RouterOS: " + result.Version;
+        WorkspaceTransportText.Text = tls
+            ? "API-SSL: تم التحقق من الشهادة في الفحص الأخير."
+            : "API العادي: لم يتم التحقق من هوية الراوتر بشهادة.";
         WorkspaceTabs.SelectedIndex = 0;
         LoginForm.Visibility = Visibility.Collapsed;
         ConnectedView.Visibility = Visibility.Visible;
@@ -129,19 +132,29 @@ public partial class MainWindow : Window
 
     private void ReturnLogin_Click(object sender, RoutedEventArgs e) => ReturnToLogin();
 
-    private void WorkspaceSaved_Click(object sender, RoutedEventArgs e)
+    private void WorkspaceSaved_Click(object sender, RoutedEventArgs e) => OpenSavedTools(services: false);
+
+    private void WorkspaceService_Click(object sender, RoutedEventArgs e) => OpenSavedTools(services: true);
+
+    private void OpenSavedTools(bool services)
     {
         if (IsBusy) return;
         ReturnToLogin();
+        SavedConsent.IsChecked = false;
         SavedExpander.IsExpanded = true;
-        SavedExpander.BringIntoView();
+        if (services)
+        {
+            ServiceExpander.IsExpanded = true;
+            ServiceExpander.BringIntoView();
+        }
+        else SavedExpander.BringIntoView();
     }
 
     private void ReturnToLogin()
     {
         if (IsBusy) return;
         ConnectedView.Visibility = Visibility.Collapsed;
-        ConnectedRouterText.Text = ConnectedVersionText.Text = string.Empty;
+        ConnectedRouterText.Text = ConnectedVersionText.Text = WorkspaceTransportText.Text = string.Empty;
         LoginForm.Visibility = CheckButton.Visibility = CancelButton.Visibility = Visibility.Visible;
         SaveButton.Visibility = UseTlsInput.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         ClearDirectPassword();
@@ -559,7 +572,7 @@ public partial class MainWindow : Window
                 "أُغلق اتصال القراءة؛ لم يتم التحقق من هوية الراوتر بشهادة.";
             if (result.SupportedFamily)
             {
-                ShowLoginResult(host, result);
+                ShowLoginResult(host, result, tls);
                 ResultText.Text = tls ? "تم قبول الدخول والتحقق من الشهادة." : "تم قبول الدخول عبر API العادي؛ لا توجد جلسة نشطة الآن.";
             }
         }
