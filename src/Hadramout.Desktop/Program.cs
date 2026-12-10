@@ -374,6 +374,11 @@ internal static class Program
             window.FindName("BatchesCatalogRefresh") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("CreateLocalPlanButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("CreateLocalBatchButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("OpenPlanBatchesButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("ClearBatchesScopeButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("PlansServiceFilter") is not System.Windows.Controls.ComboBox { SelectedIndex: 0 } planFilter || planFilter.Items.Count != 5 ||
+            window.FindName("BatchesServiceFilter") is not System.Windows.Controls.ComboBox { SelectedIndex: 0 } batchFilter || batchFilter.Items.Count != 4 ||
+            window.FindName("SelectedBatchDetails") is not System.Windows.Controls.TextBlock { Text: "لم تُحدد دفعة محلية." } ||
             window.FindName("PlansNext") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("BatchesNext") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("PrepareVoucherNamesButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
