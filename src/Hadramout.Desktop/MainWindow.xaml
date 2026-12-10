@@ -4,7 +4,7 @@
  Title="حضرموت مايكروتيك — تسجيل الدخول" Height="590" Width="760" MinHeight="440" MinWidth="520"
  Language="en-US"
  FlowDirection="RightToLeft" WindowStartupLocation="CenterScreen" FontFamily="Arial" Background="{DynamicResource ShellBackgroundBrush}" Foreground="{DynamicResource InkBrush}"
- Closing="Window_Closing" Loaded="Window_Loaded">
+ Closing="Window_Closing" Loaded="Window_Loaded" Deactivated="Window_Deactivated">
  <Window.Resources>
   <ResourceDictionary>
    <ResourceDictionary.MergedDictionaries>
@@ -45,7 +45,19 @@
      <TextBlock Text="اسم المستخدم"/>
      <TextBox x:Name="UsernameInput" Text="admin" MaxLength="4096" FlowDirection="LeftToRight" Margin="0,4,0,10" AutomationProperties.Name="اسم المستخدم"/>
      <TextBlock Text="كلمة المرور"/>
-     <PasswordBox x:Name="PasswordInput" MaxLength="4096" FlowDirection="LeftToRight" Margin="0,4,0,10" AutomationProperties.Name="كلمة المرور"/>
+     <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4" Background="White" Margin="0,4,0,10">
+      <Grid FlowDirection="LeftToRight">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="42"/></Grid.ColumnDefinitions>
+       <PasswordBox x:Name="PasswordInput" Grid.Column="0" MaxLength="4096" BorderThickness="0" Margin="0" AutomationProperties.Name="كلمة المرور"/>
+       <TextBox x:Name="RevealedPasswordInput" Grid.Column="0" Visibility="Collapsed" IsReadOnly="True" IsUndoEnabled="False" Focusable="False" IsHitTestVisible="False" BorderThickness="0" Margin="0"/>
+       <Button x:Name="PasswordEyeButton" Grid.Column="1" Click="PasswordEye_Click" ToolTip="إظهار كلمة المرور" AutomationProperties.Name="إظهار كلمة المرور" Margin="0" Padding="4" MinWidth="0">
+        <Grid Width="20" Height="16">
+         <Path Data="M 1,8 C 5,0 15,0 19,8 C 15,16 5,16 1,8 Z M 10,5 A 3,3 0 1 0 10,11 A 3,3 0 1 0 10,5" Stroke="#164F91" StrokeThickness="1.5"/>
+         <Path x:Name="PasswordEyeSlash" Data="M 2,15 L 18,1" Stroke="#164F91" StrokeThickness="2" Visibility="Collapsed"/>
+        </Grid>
+       </Button>
+      </Grid>
+     </Border>
      <TextBlock x:Name="RouteHint" Text="استخدم عنوان الراوتر الخاص عبر الشبكة المحلية الموثوقة." Foreground="{StaticResource MutedInkBrush}" TextWrapping="Wrap" FontSize="12"/>
      <CheckBox x:Name="UseTlsInput" Content="API-SSL (اختياري)" Margin="0,8,0,4" IsChecked="False" Click="TransportMode_Click"/>
      <Expander x:Name="SecurityExpander" Header="شهادة API-SSL (اختياري)" IsExpanded="False" Visibility="Collapsed" Margin="0,12,0,5" Background="{StaticResource SurfaceBrush}">
@@ -62,56 +74,14 @@
        <TextBlock Text="تحقق من الشهادة والبصمة من مصدر مستقل. لا يتم تجاوز التحقق أو قبول شهادة مجهولة تلقائياً." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
       </StackPanel>
      </Expander>
-     <Expander x:Name="SaveDetailsExpander" Header="بيانات الحفظ الاختياري" IsExpanded="False" Margin="0,5,0,8" Background="{StaticResource SurfaceBrush}">
-      <Grid Margin="12,8">
-       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-       <StackPanel Grid.Column="0" Margin="0,0,10,0">
-        <TextBlock Text="اسم الموقع"/>
-        <TextBox x:Name="SiteInput" MaxLength="128" Margin="0,3,0,5" AutomationProperties.Name="اسم الموقع"/>
-       </StackPanel>
-       <StackPanel Grid.Column="1">
-        <TextBlock Text="اسم الراوتر"/>
-        <TextBox x:Name="RouterNameInput" MaxLength="128" Margin="0,3,0,5" AutomationProperties.Name="اسم الراوتر"/>
-       </StackPanel>
-      </Grid>
-     </Expander>
-     <CheckBox x:Name="LabConsent" Margin="0,8,0,8">
-      <TextBlock Text="أؤكد أن الراوتر معزول ومصرح بالاتصال للقراءة فقط." TextWrapping="Wrap"/>
-     </CheckBox>
+     <CheckBox x:Name="RememberLoginInput" Content="حفظ بيانات تسجيل الدخول بعد نجاح الاتصال" IsChecked="False" IsEnabled="False" Margin="0,8,0,8"/>
+     <TextBlock Text="اختيار راوتر محفوظ (اختياري)" Margin="0,6,0,4"/>
+     <DockPanel>
+      <Button x:Name="SavedLoginButton" DockPanel.Dock="Right" Content="اتصال بالمحفوظ" Click="SavedLogin_Click" IsEnabled="False"/>
+      <ComboBox x:Name="SavedLoginInput" DisplayMemberPath="DisplayName" AutomationProperties.Name="اختيار راوتر محفوظ" Margin="0,4,0,4"/>
+     </DockPanel>
     </StackPanel>
-    <Expander x:Name="SavedExpander" Header="محفوظات الاتصالات" IsExpanded="False" Margin="0,8,0,0" Background="{StaticResource SurfaceBrush}">
-     <StackPanel x:Name="SavedPanel" IsEnabled="False" Margin="12,8">
-      <TextBlock Text="API-SSL — فحص الاتصالات المشفرة" FontWeight="Bold"/>
-      <ComboBox x:Name="SavedRouterInput" MinHeight="32" Margin="0,4,0,8" DisplayMemberPath="DisplayName"
-                SelectionChanged="SavedRouter_SelectionChanged" AutomationProperties.Name="الراوتر المحفوظ"/>
-      <TextBlock x:Name="SavedListStatus" Text="لا توجد قائمة محملة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
-      <CheckBox x:Name="SavedConsent" Margin="0,8,0,8">
-       <TextBlock Text="أؤكد صلاحية فحص الراوتر المعزول للقراءة فقط." TextWrapping="Wrap"/>
-      </CheckBox>
-      <WrapPanel>
-       <Button x:Name="SavedCheckButton" Content="فحص الاتصال المحفوظ" IsEnabled="False" Click="SavedCheck_Click"/>
-       <Button x:Name="RefreshButton" Content="تحديث القائمة" Click="Refresh_Click"/>
-      </WrapPanel>
-      <Expander x:Name="ServiceExpander" Header="تشخيص الخدمات والحزم" IsExpanded="False" Margin="0,6,0,0">
-       <StackPanel Margin="6">
-        <Button x:Name="InventoryButton" Content="قراءة الحزم" IsEnabled="False" Click="Inventory_Click" HorizontalAlignment="Right"/>
-        <TextBlock Text="اختيار الخدمة (قراءة العدد فقط)" Margin="0,6,0,4"/>
-        <ComboBox x:Name="ServiceInput" SelectedIndex="0" MinHeight="30" Margin="0,0,0,6" AutomationProperties.Name="الخدمة المراد فحصها">
-         <ComboBoxItem Content="Hotspot"/><ComboBoxItem Content="User Manager v6"/>
-         <ComboBoxItem Content="User Manager v7"/><ComboBoxItem Content="PPPoE"/>
-        </ComboBox>
-        <Button x:Name="ServiceButton" Content="فحص قراءة الخدمة" IsEnabled="False" Click="Service_Click" HorizontalAlignment="Right"/>
-       </StackPanel>
-      </Expander>
-      <TextBlock Text="API العادي — محفوظات محلية وفحص الإصدار" Margin="0,10,0,3" FontWeight="Bold"/>
-      <TextBlock x:Name="OrdinarySavedStatus" Text="لا توجد قائمة محملة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
-      <ComboBox x:Name="OrdinarySavedList" DisplayMemberPath="DisplayName" AutomationProperties.Name="راوتر API العادي المحفوظ"/>
-      <Button x:Name="OrdinarySavedCheckButton" Content="فحص إصدار الراوتر عبر API العادي"
-              IsEnabled="False" Click="OrdinarySavedCheck_Click" HorizontalAlignment="Right"/>
-      <TextBlock Text="API العادي غير مشفر. الفحص للقراءة فقط وعلى راوتر مختبري معزول." TextWrapping="Wrap"/>
-      <TextBlock Text="الحفظ لا يعني وجود اتصال نشط؛ يتم الفحص عند الطلب فقط." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="0,6,0,0"/>
-     </StackPanel>
-    </Expander>
+
     </StackPanel>
     <StackPanel x:Name="ConnectedView" Visibility="Collapsed" Margin="0,8,0,0">
      <TextBlock Text="لوحة العمل" FontSize="22" FontWeight="Bold" Foreground="{StaticResource InkBrush}"/>
@@ -265,7 +235,7 @@
          </DataGrid>
          </StackPanel>
         </Border>
-        <Button x:Name="WorkspaceSavedButton" Content="فتح إدارة الاتصالات المحفوظة (شاشة الاتصال)" Click="WorkspaceSaved_Click" HorizontalAlignment="Right" Margin="0,12,0,0"/>
+        <Button x:Name="WorkspaceSavedButton" Content="فتح أدوات الاتصالات المحفوظة" Click="WorkspaceSaved_Click" HorizontalAlignment="Right" Margin="0,12,0,0"/>
        </StackPanel>
       </TabItem>
       <TabItem x:Name="WorkspaceServicesTab" Header="خدمات الراوتر">
@@ -378,6 +348,39 @@
         <TextBlock Text="{Binding Text, ElementName=BuildIdentityText}" FontSize="11" FlowDirection="LeftToRight" TextWrapping="Wrap"/>
         <TextBlock Text="هذه نتائج فحص سابق، وليست مراقبة مباشرة للشبكة." Margin="0,8,0,4" Foreground="{StaticResource MutedInkBrush}" TextWrapping="Wrap"/>
         <Button x:Name="WorkspaceServiceButton" Content="فتح أدوات قراءة الخدمات والحزم" Click="WorkspaceService_Click" HorizontalAlignment="Right" Margin="0,8,0,0"/>
+    <Expander x:Name="SavedExpander" Header="أدوات الاتصالات المحفوظة" IsExpanded="False" Margin="0,8,0,0" Background="{StaticResource SurfaceBrush}">
+     <StackPanel x:Name="SavedPanel" IsEnabled="False" Margin="12,8">
+      <TextBlock Text="API-SSL — فحص الاتصالات المشفرة" FontWeight="Bold"/>
+      <ComboBox x:Name="SavedRouterInput" MinHeight="32" Margin="0,4,0,8" DisplayMemberPath="DisplayName"
+                SelectionChanged="SavedRouter_SelectionChanged" AutomationProperties.Name="الراوتر المحفوظ"/>
+      <TextBlock x:Name="SavedListStatus" Text="لا توجد قائمة محملة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
+      <CheckBox x:Name="SavedConsent" Margin="0,8,0,8">
+       <TextBlock Text="أؤكد صلاحية فحص الراوتر المعزول للقراءة فقط." TextWrapping="Wrap"/>
+      </CheckBox>
+      <WrapPanel>
+       <Button x:Name="SavedCheckButton" Content="فحص الاتصال المحفوظ" IsEnabled="False" Click="SavedCheck_Click"/>
+       <Button x:Name="RefreshButton" Content="تحديث القائمة" Click="Refresh_Click"/>
+      </WrapPanel>
+      <Expander x:Name="ServiceExpander" Header="تشخيص الخدمات والحزم" IsExpanded="False" Margin="0,6,0,0">
+       <StackPanel Margin="6">
+        <Button x:Name="InventoryButton" Content="قراءة الحزم" IsEnabled="False" Click="Inventory_Click" HorizontalAlignment="Right"/>
+        <TextBlock Text="اختيار الخدمة (قراءة العدد فقط)" Margin="0,6,0,4"/>
+        <ComboBox x:Name="ServiceInput" SelectedIndex="0" MinHeight="30" Margin="0,0,0,6" AutomationProperties.Name="الخدمة المراد فحصها">
+         <ComboBoxItem Content="Hotspot"/><ComboBoxItem Content="User Manager v6"/>
+         <ComboBoxItem Content="User Manager v7"/><ComboBoxItem Content="PPPoE"/>
+        </ComboBox>
+        <Button x:Name="ServiceButton" Content="فحص قراءة الخدمة" IsEnabled="False" Click="Service_Click" HorizontalAlignment="Right"/>
+       </StackPanel>
+      </Expander>
+      <TextBlock Text="API العادي — محفوظات محلية وفحص الإصدار" Margin="0,10,0,3" FontWeight="Bold"/>
+      <TextBlock x:Name="OrdinarySavedStatus" Text="لا توجد قائمة محملة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
+      <ComboBox x:Name="OrdinarySavedList" DisplayMemberPath="DisplayName" AutomationProperties.Name="راوتر API العادي المحفوظ"/>
+      <Button x:Name="OrdinarySavedCheckButton" Content="فحص إصدار الراوتر عبر API العادي"
+              IsEnabled="False" Click="OrdinarySavedCheck_Click" HorizontalAlignment="Right"/>
+      <TextBlock Text="API العادي غير مشفر. الفحص للقراءة فقط وعلى راوتر مختبري معزول." TextWrapping="Wrap"/>
+      <TextBlock Text="الحفظ لا يعني وجود اتصال نشط؛ يتم الفحص عند الطلب فقط." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="0,6,0,0"/>
+     </StackPanel>
+    </Expander>
        </StackPanel>
       </TabItem>
      </TabControl>
@@ -393,7 +396,7 @@
      <Button x:Name="CancelButton" Grid.Column="1" Content="إلغاء" IsEnabled="False" Click="Cancel_Click"/>
      <Button x:Name="CloseButton" Grid.Column="2" Content="إغلاق" Click="Close_Click"/>
     </Grid>
-    <Button x:Name="SaveButton" Content="حفظ الاتصال محلياً" IsEnabled="False" Click="Save_Click" HorizontalAlignment="Right"/>
+
     <ScrollViewer MaxHeight="104" VerticalScrollBarVisibility="Auto">
      <TextBlock x:Name="ResultText" Text="أدخل بيانات الراوتر ثم اضغط اتصال." Margin="0,5,0,0" TextWrapping="Wrap" Foreground="{StaticResource InkBrush}" AutomationProperties.LiveSetting="Polite"/>
     </ScrollViewer>

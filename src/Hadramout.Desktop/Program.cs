@@ -96,12 +96,14 @@ internal static class Program
         var window = new MainWindow();
         return window.FlowDirection == FlowDirection.RightToLeft && window.Content is not null
             && window.FindName("SavedRouterInput") is System.Windows.Controls.ComboBox
-            && window.FindName("SaveButton") is System.Windows.Controls.Button { IsEnabled: false }
+            && window.FindName("RememberLoginInput") is System.Windows.Controls.CheckBox { IsEnabled: false, IsChecked: false }
+            && window.FindName("SavedLoginButton") is System.Windows.Controls.Button { IsEnabled: false }
+            && window.FindName("LabConsent") is null && window.FindName("SaveDetailsExpander") is null
             && window.FindName("SavedPanel") is System.Windows.Controls.StackPanel { IsEnabled: false }
             && window.FindName("InventoryButton") is System.Windows.Controls.Button { IsEnabled: false }
             && window.FindName("ServiceButton") is System.Windows.Controls.Button { IsEnabled: false }
             && window.FindName("SecurityExpander") is System.Windows.Controls.Expander { IsExpanded: false }
-            && window.FindName("SaveDetailsExpander") is System.Windows.Controls.Expander { IsExpanded: false }
+
             && window.FindName("SavedExpander") is System.Windows.Controls.Expander { IsExpanded: false }
             && window.FindName("ServiceExpander") is System.Windows.Controls.Expander { IsExpanded: false }
             && window.FindName("ActionFooter") is System.Windows.Controls.Border footer
@@ -111,7 +113,7 @@ internal static class Program
             && window.FindName("PortInput") is System.Windows.Controls.TextBox { Text: "8728" }
             && window.FindName("UseTlsInput") is System.Windows.Controls.CheckBox { IsChecked: false }
             && window.FindName("SecurityExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Collapsed }
-            && window.FindName("SaveDetailsExpander") is System.Windows.Controls.Expander { Visibility: Visibility.Visible }
+
             && window.FindName("OrdinarySavedList") is System.Windows.Controls.ComboBox { SelectedIndex: -1 } ordinary
             && window.FindName("SavedRouterInput") is System.Windows.Controls.ComboBox pinned
             && !ReferenceEquals(ordinary, pinned)
@@ -190,23 +192,23 @@ internal static class Program
             window.FindName("CaPathInput") is not System.Windows.Controls.TextBox ca ||
             window.FindName("PasswordInput") is not System.Windows.Controls.PasswordBox password ||
             window.FindName("UseTlsInput") is not System.Windows.Controls.CheckBox tls ||
-            window.FindName("LabConsent") is not System.Windows.Controls.CheckBox consent ||
+            window.FindName("PasswordEyeButton") is not System.Windows.Controls.Button eye ||
+            window.FindName("RevealedPasswordInput") is not System.Windows.Controls.TextBox reveal ||
             window.FindName("SavedConsent") is not System.Windows.Controls.CheckBox savedConsent ||
             window.FindName("ServiceInput") is not System.Windows.Controls.ComboBox service ||
             window.FindName("ServiceButton") is not System.Windows.Controls.Button serviceButton ||
             window.FindName("CheckButton") is not System.Windows.Controls.Button checkButton ||
             window.FindName("SecurityExpander") is not System.Windows.Controls.Expander security ||
-            window.FindName("SaveDetailsExpander") is not System.Windows.Controls.Expander saveDetails ||
-            window.FindName("SaveButton") is not System.Windows.Controls.Button save ||
+            window.FindName("RememberLoginInput") is not System.Windows.Controls.CheckBox remember ||
             window.FindName("ResultText") is not System.Windows.Controls.TextBlock result)
             return false;
 
         bool EditInvalidates(System.Windows.Controls.TextBox field, string value)
         {
-            consent.IsChecked = true;
+
             result.Text = "synthetic previous result";
             field.Text = value;
-            return consent.IsChecked == false && result.Text != "synthetic previous result";
+            return result.Text != "synthetic previous result";
         }
         void SwitchMode(bool enabled)
         {
@@ -219,27 +221,31 @@ internal static class Program
             !EditInvalidates(user, "synthetic-user"))
             return false;
         // Editing a password after confirming must invalidate the previous evidence.
-        consent.IsChecked = true;
+
         result.Text = "synthetic previous result";
         password.Password = "synthetic";
-        if (consent.IsChecked != false || result.Text == "synthetic previous result")
+        if (result.Text == "synthetic previous result")
             return false;
+        eye.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (reveal.Visibility != Visibility.Visible || reveal.Text != "synthetic" || password.Visibility != Visibility.Collapsed) return false;
+        eye.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (reveal.Visibility != Visibility.Collapsed || reveal.Text.Length != 0 || password.Password != "synthetic") return false;
 
         // A failed local validation clears the password but must retain the useful
         // validation message. Invalid port prevents any network access.
         port.Text = "0";
-        consent.IsChecked = true;
+
         checkButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (password.Password.Length != 0 || result.Text != "أدخل عنوان الراوتر واسم المستخدم ومنفذ الاتصال الصحيح.")
             return false;
 
         port.Text = "8728";
         password.Password = "synthetic";
-        consent.IsChecked = true;
+
         SwitchMode(true);
-        if (port.Text != "8729" || consent.IsChecked != false || password.Password.Length != 0 ||
-            security.Visibility != Visibility.Visible || saveDetails.Visibility != Visibility.Visible ||
-            save.Visibility != Visibility.Visible || save.IsEnabled || security.IsExpanded || saveDetails.IsExpanded)
+        if (port.Text != "8729" || password.Password.Length != 0 ||
+            security.Visibility != Visibility.Visible ||
+            remember.IsEnabled || security.IsExpanded)
             return false;
 
         if (!EditInvalidates(name, "synthetic-name") ||
@@ -247,18 +253,18 @@ internal static class Program
             !EditInvalidates(ca, "synthetic-ca.der"))
             return false;
         password.Password = "synthetic";
-        consent.IsChecked = true;
+
         SwitchMode(false);
-        if (port.Text != "8728" || consent.IsChecked != false || password.Password.Length != 0 ||
-            security.Visibility != Visibility.Collapsed || saveDetails.Visibility != Visibility.Visible ||
-            save.Visibility != Visibility.Visible || save.IsEnabled)
+        if (port.Text != "8728" || password.Password.Length != 0 ||
+            security.Visibility != Visibility.Collapsed ||
+            remember.IsEnabled)
             return false;
 
         // A non-default explicitly entered port must survive mode selection.
         port.Text = "8878";
         SwitchMode(true);
         SwitchMode(false);
-        if (port.Text != "8878" || consent.IsChecked != false)
+        if (port.Text != "8878")
             return false;
 
         // Change the selected service on the real control without a database or
@@ -301,9 +307,9 @@ internal static class Program
             return false;
 
         password.Password = "synthetic";
-        consent.IsChecked = true;
+
         vpn.IsChecked = true;
-        if (consent.IsChecked != false || password.Password.Length != 0 ||
+        if (password.Password.Length != 0 ||
             !hint.Text.Contains("VPN", StringComparison.Ordinal))
             return false;
 
@@ -428,8 +434,9 @@ internal static class Program
         workspace.SelectedItem = connections;
         if (!ReferenceEquals(workspace.SelectedItem, connections)) return false;
         savedShortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-        if (!savedExpander.IsExpanded || login.Visibility != Visibility.Visible ||
-            summary.Visibility != Visibility.Collapsed || sitesCount.Text != "—" || reservedCount.Text != "—") return false;
+        if (!savedExpander.IsExpanded || login.Visibility != Visibility.Collapsed ||
+            summary.Visibility != Visibility.Visible || sitesCount.Text != "1" || reservedCount.Text != "0" ||
+            !ReferenceEquals(workspace.SelectedItem, workspaceDiagnostics)) return false;
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
         if (!ReferenceEquals(workspace.SelectedItem, overview)) return false;
         workspace.SelectedItem = workspaceServices;
@@ -437,7 +444,8 @@ internal static class Program
         savedConsent.IsChecked = true;
         um7Shortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (service.SelectedIndex != 2 || savedConsent.IsChecked != false ||
-            !serviceExpander.IsExpanded || summary.Visibility != Visibility.Collapsed || serviceButton.IsEnabled)
+            !serviceExpander.IsExpanded || summary.Visibility != Visibility.Visible || serviceButton.IsEnabled ||
+            !ReferenceEquals(workspace.SelectedItem, workspaceDiagnostics))
             return false;
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true), tls: true);
         workspace.SelectedItem = workspaceDiagnostics;
@@ -446,12 +454,12 @@ internal static class Program
         savedConsent.IsChecked = true;
         toolsShortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (!serviceExpander.IsExpanded || savedConsent.IsChecked != false ||
-            summary.Visibility != Visibility.Collapsed || transport.Text.Length != 0) return false;
+            summary.Visibility != Visibility.Visible || !transport.Text.Contains("API-SSL", StringComparison.Ordinal)) return false;
         window.ShowLoginResult("127.0.0.1", new RouterConnectionResult("6.49.23 (stable)", true));
         back.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         return login.Visibility == Visibility.Visible && summary.Visibility == Visibility.Collapsed &&
-            checkButton.Visibility == Visibility.Visible && save.Visibility == Visibility.Visible && !save.IsEnabled &&
-            consent.IsChecked == false && password.Password.Length == 0 && version.Text.Length == 0 &&
+            checkButton.Visibility == Visibility.Visible && remember.Visibility == Visibility.Visible && !remember.IsEnabled &&
+            password.Password.Length == 0 && version.Text.Length == 0 &&
             shellRoot.MaxWidth == 680 && window.Width == loginWidth && window.Height == loginHeight &&
             window.Title.Contains("تسجيل الدخول", StringComparison.Ordinal);
     }
