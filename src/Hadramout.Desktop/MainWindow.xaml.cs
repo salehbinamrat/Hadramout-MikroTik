@@ -159,6 +159,7 @@ public partial class MainWindow : Window
         LoginForm.Visibility = Visibility.Collapsed;
         ConnectedView.Visibility = Visibility.Visible;
         LocalInventoryButton.IsEnabled = !IsBusy && database is not null;
+        WorkspaceRefreshProfilesButton.IsEnabled = LocalInventoryButton.IsEnabled;
         PlansCatalogRefresh.IsEnabled = BatchesCatalogRefresh.IsEnabled = LocalInventoryButton.IsEnabled;
         UpdateLocalAdminActions();
         CheckButton.Visibility = SaveButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
@@ -178,6 +179,31 @@ public partial class MainWindow : Window
     {
         if (!IsBusy && ConnectedView.Visibility == Visibility.Visible)
             WorkspaceTabs.SelectedItem = WorkspaceDiagnosticsTab;
+    }
+
+    private void WorkspaceModule_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            sender is not Button { Tag: string module }) return;
+        TabItem? target = module switch
+        {
+            "cards" => ModuleCards,
+            "sessions" => ModuleSessions,
+            "monitoring" => ModuleMonitoring,
+            "hotspot" => ModuleHotspot,
+            "um6" => ModuleUm6,
+            "um7" => ModuleUm7,
+            "pppoe" => ModulePppoe,
+            _ => null
+        };
+        // Navigation alone never invokes a saved-target read or refresh.
+        if (target is not null) WorkspaceTabs.SelectedItem = target;
+    }
+
+    private async void WorkspaceRefreshProfiles_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible || database is null) return;
+        await RefreshProfilesAsync(preserveWorkspaceEvidence: true);
     }
 
     private void WorkspaceSaved_Click(object sender, RoutedEventArgs e) => OpenSavedTools(services: false);
@@ -583,6 +609,7 @@ public partial class MainWindow : Window
     {
         InputPanel.IsEnabled = !busy;
         LocalInventoryButton.IsEnabled = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
+        WorkspaceRefreshProfilesButton.IsEnabled = LocalInventoryButton.IsEnabled;
         PlansCatalogRefresh.IsEnabled = BatchesCatalogRefresh.IsEnabled = LocalInventoryButton.IsEnabled;
         UpdateLocalAdminActions();
         ReturnLoginButton.IsEnabled = !busy;
@@ -643,12 +670,20 @@ public partial class MainWindow : Window
         SavedListStatus.Text = rows.Count == 0 ? "لا توجد راوترات محفوظة." : $"الراوترات المحفوظة: {rows.Count}";
     }
 
-    private async Task RefreshProfilesAsync()
+    private async Task RefreshProfilesAsync(bool preserveWorkspaceEvidence = false)
     {
         if (IsBusy || database is not ManagedDatabaseSession session) return;
+        string? previousResult = preserveWorkspaceEvidence ? ResultText.Text : null;
         localOperation = true;
         SetBusy(true);
-        try { await LoadProfilesAsync(session); }
+        WorkspaceProfilesRefreshStatus.Text = "جارٍ قراءة الاتصالات المحفوظة محلياً...";
+        try
+        {
+            await LoadProfilesAsync(session);
+            WorkspaceProfilesRefreshStatus.Text = "آخر قراءة محلية: " +
+                DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture) +
+                " — لا تثبت إمكانية الوصول إلى الراوتر.";
+        }
         catch (Exception)
         {
             SavedRouterInput.ItemsSource = null;
@@ -656,9 +691,11 @@ public partial class MainWindow : Window
             SavedListStatus.Text = "تعذر قراءة قائمة الراوترات المحفوظة. لم يُجرَ أي اتصال.";
             OrdinarySavedList.ItemsSource = null;
             OrdinarySavedStatus.Text = SavedListStatus.Text;
+            WorkspaceProfilesRefreshStatus.Text = SavedListStatus.Text;
         }
         finally
         {
+            if (previousResult is not null) ResultText.Text = previousResult;
             localOperation = false;
             SetBusy(false);
             if (closeRequested) Close();
