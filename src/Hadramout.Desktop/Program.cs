@@ -332,6 +332,24 @@ internal static class Program
             plansCount.Text != "4" || batchesCount.Text != "5" || reservedCount.Text != "0") return false;
         // Dashboard buttons must select their real workspace page without
         // returning to login, clearing the last read, or starting a read.
+        // Synthetic view evidence only; no network or managed database.
+        var syntheticProfile = new SavedRouterProfile(Guid.NewGuid(), "synthetic-site", "synthetic-router", "127.0.0.1", 8729, true);
+        foreach (var (kind, prefix) in new[] { (BackendKind.Hotspot, "Hotspot"),
+            (BackendKind.UserManager6, "Um6"), (BackendKind.UserManager7, "Um7"), (BackendKind.Pppoe, "Pppoe") })
+        {
+            if (window.FindName(prefix + "ObservedCount") is not System.Windows.Controls.TextBlock observed ||
+                window.FindName(prefix + "ObservedStatus") is not System.Windows.Controls.TextBlock observationStatus ||
+                window.FindName(prefix + "ReadButton") is not System.Windows.Controls.Button { IsEnabled: false })
+                return false;
+            var family = kind == BackendKind.UserManager7 ? RouterOsFamily.V7 : RouterOsFamily.V6;
+            window.ShowServiceObservation(new RouterOsServiceProbe(kind, family, RouterOsServiceProbeState.Readable, 0), syntheticProfile, DateTimeOffset.UtcNow);
+            if (observed.Text != "0" || !observationStatus.Text.Contains("synthetic-router", StringComparison.Ordinal)) return false;
+            window.ShowServiceObservation(new RouterOsServiceProbe(kind, family, RouterOsServiceProbeState.Rejected), syntheticProfile, DateTimeOffset.UtcNow);
+            if (observed.Text != "—" || !observationStatus.Text.Contains("رفض", StringComparison.Ordinal)) return false;
+        }
+        window.ResetServiceObservations();
+        if (window.FindName("HotspotObservedCount") is not System.Windows.Controls.TextBlock { Text: "—" } ||
+            window.FindName("Um7ObservedStatus") is not System.Windows.Controls.TextBlock { Text: "لم تُقرأ الخدمة بعد." }) return false;
         var lastVersion = version.Text;
         var lastTransport = transport.Text;
         var lastResult = result.Text;
