@@ -387,7 +387,20 @@ internal static class Program
             null, null, null, null), syntheticProfile, DateTimeOffset.UtcNow);
         if (cpuBar.Visibility != Visibility.Collapsed || memoryBar.Visibility != Visibility.Collapsed ||
             !resourceStatus.Text.Contains("غير متاحة", StringComparison.Ordinal)) return false;
+        if (window.FindName("HotspotSessionCountText") is not System.Windows.Controls.TextBlock hotspotSessions ||
+            window.FindName("PppoeSessionCountText") is not System.Windows.Controls.TextBlock pppoeSessions ||
+            window.FindName("HotspotSessionReadButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("PppoeSessionReadButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("HotspotSessionStatus") is not System.Windows.Controls.TextBlock sessionStatus)
+            return false;
+        window.ShowSessionCount(new RouterOsSessionCount(BackendKind.Hotspot, RouterOsFamily.V6, RouterOsServiceProbeState.Readable, 0), syntheticProfile, DateTimeOffset.UtcNow);
+        window.ShowSessionCount(new RouterOsSessionCount(BackendKind.Pppoe, RouterOsFamily.V7, RouterOsServiceProbeState.Readable, 15), syntheticProfile, DateTimeOffset.UtcNow);
+        if (hotspotSessions.Text != "Hotspot: 0" || pppoeSessions.Text != "PPPoE: 15" ||
+            !sessionStatus.Text.Contains("synthetic-router", StringComparison.Ordinal)) return false;
+        window.ShowSessionCount(new RouterOsSessionCount(BackendKind.Hotspot, RouterOsFamily.V6, RouterOsServiceProbeState.Rejected), syntheticProfile, DateTimeOffset.UtcNow);
+        if (hotspotSessions.Text != "Hotspot: —" || pppoeSessions.Text != "PPPoE: 15") return false;
         window.ResetServiceObservations();
+        if (hotspotSessions.Text != "Hotspot: —" || pppoeSessions.Text != "PPPoE: —") return false;
         if (cpuText.Text != "المعالج: غير مقاس" || memoryBar.Visibility != Visibility.Collapsed) return false;
         if (packagesGrid.ItemsSource is not null || packagesVersion.Text != "إصدار الحزم: غير مقروء" ||
             packagesStatus.Text != "لم تُقرأ الحزم بعد.") return false;
