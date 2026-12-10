@@ -844,6 +844,10 @@ public partial class MainWindow : Window
         SavedCheckButton.IsEnabled = enabled;
         InventoryButton.IsEnabled = enabled;
         ServiceButton.IsEnabled = enabled;
+        if (ResourceReadButton is not null)
+            ResourceReadButton.IsEnabled = enabled && ConnectedView.Visibility == Visibility.Visible;
+        if (ResourceTargetInput is not null)
+            ResourceTargetInput.IsEnabled = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
         if (RouterPackagesReadButton is not null)
             RouterPackagesReadButton.IsEnabled = enabled && ConnectedView.Visibility == Visibility.Visible;
         if (WorkspacePackageTargetInput is not null)
@@ -1061,6 +1065,58 @@ public partial class MainWindow : Window
             result => FormatResult(result) + Environment.NewLine + "لم يتم توثيق هوية الراوتر بشهادة.", profile);
     }
 
+    private async void ResourceRead_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible || database is null ||
+            SavedRouterInput.SelectedItem is not SavedRouterProfile { HasStoredCredentials: true } profile) return;
+        if (!ConfirmLogin(profile.Host, profile.Port, true)) return;
+        SavedConsent.IsChecked = true;
+        ResetResourceObservation();
+        ResourceStatusText.Text = "جارٍ قراءة أداء الراوتر...";
+        await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.ReadSavedResourcesAsync(
+            session, session.Generation, id, token, progress), result => "RouterOS: " + result.Version +
+                " — انتهى فحص الأداء؛ التفاصيل في المراقبة.",
+            completed: (result, selected) => ShowResourceObservation(result, selected, DateTimeOffset.UtcNow),
+            failed: () => { ResetResourceObservation(); ResourceStatusText.Text = "لم تكتمل قراءة الأداء؛ القياسات غير معروفة."; });
+    }
+
+    internal void ResetResourceObservation()
+    {
+        if (ResourceCpuText is null) return;
+        ResourceCpuText.Text = "المعالج: غير مقاس";
+        ResourceMemoryText.Text = "الذاكرة: غير مقاسة";
+        ResourceUptimeText.Text = "مدة التشغيل: غير مقاسة";
+        ResourceStatusText.Text = "لم يُقرأ أداء الراوتر بعد.";
+        ResourceCpuBar.Value = ResourceMemoryBar.Value = 0;
+        ResourceCpuBar.Visibility = ResourceMemoryBar.Visibility = Visibility.Collapsed;
+    }
+
+    internal void ShowResourceObservation(RouterOsResourceObservation result, SavedRouterProfile profile, DateTimeOffset observedAt)
+    {
+        if (ConnectedView.Visibility != Visibility.Visible) return;
+        ResetResourceObservation();
+        ResourceStatusText.Text = profile.DisplayName + " — " + result.Version + " — " +
+            observedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture);
+        if (result.Family is not (RouterOsFamily.V6 or RouterOsFamily.V7) ||
+            result.CpuPercent is not int cpu || cpu is < 0 or > 100 ||
+            result.TotalMemoryBytes is not ulong total || total == 0 ||
+            result.UsedMemoryBytes is not ulong used || string.IsNullOrWhiteSpace(result.Uptime))
+        {
+            ResourceStatusText.Text += Environment.NewLine + "القياسات غير متاحة أو العائلة غير مدعومة.";
+            return;
+        }
+        double memoryPercent = (double)used / total * 100;
+        ResourceCpuText.Text = "المعالج: " + cpu.ToString(CultureInfo.InvariantCulture) + "%";
+        ResourceMemoryText.Text = "الذاكرة المستخدمة: " +
+            ((decimal)used / 1048576m).ToString("0.##", CultureInfo.InvariantCulture) + " / " +
+            ((decimal)total / 1048576m).ToString("0.##", CultureInfo.InvariantCulture) + " MiB (" +
+            memoryPercent.ToString("0.#", CultureInfo.InvariantCulture) + "%)";
+        ResourceUptimeText.Text = "مدة التشغيل: " + result.Uptime;
+        ResourceCpuBar.Value = cpu;
+        ResourceMemoryBar.Value = memoryPercent;
+        ResourceCpuBar.Visibility = ResourceMemoryBar.Visibility = Visibility.Visible;
+    }
+
     private void WorkspacePackagesPage_Click(object sender, RoutedEventArgs e)
     {
         if (!IsBusy && ConnectedView.Visibility == Visibility.Visible)
@@ -1142,6 +1198,7 @@ public partial class MainWindow : Window
     internal void ResetServiceObservations()
     {
         ResetPackagesObservation();
+        ResetResourceObservation();
         foreach (var kind in new[] { BackendKind.Hotspot, BackendKind.UserManager6, BackendKind.UserManager7, BackendKind.Pppoe })
         {
             var (count, status) = ServiceObservationControls(kind);
