@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     private int plansPage, batchesPage;
     private bool plansHasNext, batchesHasNext;
     private string plansFilter = "", batchesFilter = "";
+    private Guid? batchesPlanScope;
     private (double Width, double Height)? loginSize;
     private readonly ManagedDatabaseSession? database;
 
@@ -45,6 +46,8 @@ public partial class MainWindow : Window
         OrdinarySavedList.SelectionChanged += OrdinarySavedSelectionChanged;
         LocalRouteInput.Checked += RouteChanged;
         VpnRouteInput.Checked += RouteChanged;
+        PlansServiceFilter.SelectionChanged += (_, _) => ResetCatalogPage(false);
+        BatchesServiceFilter.SelectionChanged += (_, _) => ResetCatalogPage(true);
         PlanRouterInput.SelectionChanged += (_, _) => UpdateLocalAdminActions();
         PlanNameInput.TextChanged += (_, _) => UpdateLocalAdminActions();
         VoucherCountInput.TextChanged += (_, _) => UpdateLocalAdminActions();
@@ -315,6 +318,9 @@ public partial class MainWindow : Window
         plansPage = batchesPage = 0;
         plansHasNext = batchesHasNext = false;
         plansFilter = batchesFilter = "";
+        batchesPlanScope = null;
+        PlansServiceFilter.SelectedIndex = BatchesServiceFilter.SelectedIndex = 0;
+        BatchesScopeText.Text = "جميع الباقات المحلية.";
         PlansSearch.Clear();
         BatchesSearch.Clear();
         PlanNameInput.Clear();
@@ -343,6 +349,10 @@ public partial class MainWindow : Window
             !string.IsNullOrWhiteSpace(PlanNameInput.Text);
         CreateLocalBatchButton.IsEnabled = ready &&
             PlansCatalogGrid.SelectedItem is LocalWorkspaceCatalogRow row && row.Backend != nameof(BackendKind.Pppoe);
+        if (OpenPlanBatchesButton is not null)
+            OpenPlanBatchesButton.IsEnabled = ready && PlansCatalogGrid.SelectedItem is LocalWorkspaceCatalogRow selected && selected.Backend != nameof(BackendKind.Pppoe);
+        if (ClearBatchesScopeButton is not null)
+            ClearBatchesScopeButton.IsEnabled = ready && batchesPlanScope.HasValue;
         PlansPrevious.IsEnabled = ready && plansPage > 0;
         BatchesPrevious.IsEnabled = ready && batchesPage > 0;
         PlansNext.IsEnabled = ready && plansHasNext;
@@ -367,6 +377,11 @@ public partial class MainWindow : Window
     {
         if (VoucherProfileInput is not null && VoucherOwnerInput is not null)
             ClearVoucherProfileFields();
+        if (SelectedBatchDetails is not null)
+            SelectedBatchDetails.Text = BatchesCatalogGrid.SelectedItem is LocalWorkspaceCatalogRow row
+                ? row.Site + " / " + row.Router + " / " + row.Backend + " / " + row.Plan +
+                    "\nمعرّف الدفعة: " + row.Batch + " — الأسماء المحجوزة في آخر قراءة: " + row.Count.ToString(CultureInfo.InvariantCulture)
+                : "لم تُحدد دفعة محلية.";
         UpdateLocalAdminActions();
     }
 
@@ -482,6 +497,46 @@ public partial class MainWindow : Window
             WorkspaceTabs.SelectedItem = ModulePlans;
     }
 
+    private void ResetCatalogPage(bool batches)
+    {
+        if (batches)
+        {
+            BatchesCatalogGrid.ItemsSource = null;
+            batchesPage = 0; batchesHasNext = false; batchesFilter = "";
+            BatchesCatalogStatus.Text = "تغير نطاق العرض؛ حدّث القائمة المحلية.";
+        }
+        else
+        {
+            PlansCatalogGrid.ItemsSource = null;
+            plansPage = 0; plansHasNext = false; plansFilter = "";
+            PlansCatalogStatus.Text = "تغير نطاق العرض؛ حدّث القائمة المحلية.";
+        }
+        UpdateLocalAdminActions();
+    }
+
+    private async void OpenPlanBatches_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            database is not ManagedDatabaseSession session ||
+            PlansCatalogGrid.SelectedItem is not LocalWorkspaceCatalogRow row ||
+            row.PlanId == Guid.Empty || row.Backend == nameof(BackendKind.Pppoe)) return;
+        batchesPlanScope = row.PlanId;
+        BatchesServiceFilter.SelectedIndex = 0;
+        BatchesSearch.Clear();
+        BatchesScopeText.Text = "دفعات الباقة المحددة فقط: " + row.Site + " / " + row.Router + " / " + row.Backend + " / " + row.Plan;
+        ResetCatalogPage(true);
+        WorkspaceTabs.SelectedItem = ModuleCards;
+        await LoadWorkspaceCatalogAsync(session, true, 0, "");
+    }
+
+    private void ClearBatchesScope_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
+        batchesPlanScope = null;
+        BatchesScopeText.Text = "جميع الباقات المحلية.";
+        ResetCatalogPage(true);
+    }
+
     private async void WorkspaceCatalog_Click(object sender, RoutedEventArgs e)
     {
         if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
@@ -508,7 +563,10 @@ public partial class MainWindow : Window
         status.Text = "جارٍ القراءة المحلية...";
         try
         {
-            var result = await Task.Run(() => LocalWorkspaceCatalog.ReadPage(session, session.Generation, batches, page, search));
+            string? backendTag = ((batches ? BatchesServiceFilter : PlansServiceFilter).SelectedItem as ComboBoxItem)?.Tag as string;
+            BackendKind? backend = Enum.TryParse<BackendKind>(backendTag, out var parsed) ? parsed : null;
+            Guid? planScope = batches ? batchesPlanScope : null;
+            var result = await Task.Run(() => LocalWorkspaceCatalog.ReadPage(session, session.Generation, batches, page, search, backend, planScope));
             grid.ItemsSource = result.Rows;
             if (batches) { batchesPage = page; batchesFilter = search; batchesHasNext = result.HasNext; }
             else { plansPage = page; plansFilter = search; plansHasNext = result.HasNext; }
@@ -611,6 +669,8 @@ public partial class MainWindow : Window
         LocalInventoryButton.IsEnabled = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
         WorkspaceRefreshProfilesButton.IsEnabled = LocalInventoryButton.IsEnabled;
         PlansCatalogRefresh.IsEnabled = BatchesCatalogRefresh.IsEnabled = LocalInventoryButton.IsEnabled;
+        PlansServiceFilter.IsEnabled = BatchesServiceFilter.IsEnabled = !busy;
+        PlansSearch.IsEnabled = BatchesSearch.IsEnabled = !busy;
         UpdateLocalAdminActions();
         ReturnLoginButton.IsEnabled = !busy;
         SavedPanel.IsEnabled = !busy && database is not null;
