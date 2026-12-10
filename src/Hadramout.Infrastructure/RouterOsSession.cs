@@ -101,6 +101,20 @@ internal sealed class RouterOsSession : IDisposable
         CancellationToken cancellationToken = default) =>
         WithReadSessionAsync(ReadVersionCoreAsync, timeout, cancellationToken);
 
+    internal Task<RouterOsResourceObservation> ReadResourcesAsync(TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default) =>
+        WithReadSessionAsync(ReadResourcesCoreAsync, timeout, cancellationToken);
+
+    internal static async Task<RouterOsResourceObservation> ReadResourcesCoreAsync(Stream stream, CancellationToken token)
+    {
+        var rows = await ReadCommandAsync(stream,
+            ["/system/resource/print"u8.ToArray(), "=.proplist=version,cpu-load,total-memory,free-memory,uptime"u8.ToArray()],
+            RouterOsResourceObservation.Parse, 1, token).ConfigureAwait(false);
+        if (rows.Count != 1)
+            throw new InvalidDataException("RouterOS resource response must contain exactly one row.");
+        return rows[0];
+    }
+
     // Both reads share a session gate and a single deadline. Not an atomic remote snapshot.
     internal Task<RouterOsInventory> DiscoverAsync(TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
