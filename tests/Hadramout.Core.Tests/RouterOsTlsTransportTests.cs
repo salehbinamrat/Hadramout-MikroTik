@@ -1627,6 +1627,66 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         finally { await serve; }
     }
 
+    // The TLS peer is synthetic; this does not qualify a physical RouterOS device.
+    [Theory]
+    [InlineData("6.49.19", BackendKind.Hotspot, "/ip/hotspot/active/print", 0L)]
+    [InlineData("7.21.1", BackendKind.Hotspot, "/ip/hotspot/active/print", 26L)]
+    [InlineData("6.49.19", BackendKind.Pppoe, "/ppp/active/print", 12L)]
+    [InlineData("7.21.1", BackendKind.Pppoe, "/ppp/active/print", 0L)]
+    public async Task ActiveSessionCountUsesOnlyTheScopedAggregate(string version, BackendKind backend, string path, long count)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+        {
+            await PrepareProbePeerAsync(tls, token, version);
+            byte[][] words = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
+            string[] expected = backend == BackendKind.Pppoe
+                ? [path, "=count-only=", "?service=pppoe"]
+                : [path, "=count-only="];
+            Assert.Equal(expected, words.Select(word => Encoding.ASCII.GetString(word)).ToArray());
+            await RouterOsWireCodec.WriteSentenceAsync(tls,
+                ["!done"u8.ToArray(), Encoding.ASCII.GetBytes("=ret=" + count.ToString(System.Globalization.CultureInfo.InvariantCulture))], token);
+        });
+        try
+        {
+            using var session = await ConnectSessionAsync(server, certificates);
+            var result = await session.ReadSessionCountAsync(backend);
+            Assert.Equal(backend, result.Backend);
+            Assert.Equal(RouterOsServiceProbeState.Readable, result.State);
+            Assert.Equal<long?>(count, result.ConfirmedCount);
+        }
+        finally { await serve; }
+    }
+
+    [Theory]
+    [InlineData("!trap", RouterOsServiceProbeState.Rejected)]
+    [InlineData("!fatal", RouterOsServiceProbeState.ConnectionTerminated)]
+    public async Task ActiveSessionCountDoesNotReportZeroAfterRejectedOrTerminatedRead(
+        string status, RouterOsServiceProbeState expectedState)
+    {
+        using var certificates = new Certificates();
+        using var server = new LoopbackServer(certificates.Leaf, certificates.Root, output);
+        Task serve = server.RunAsync(reply: true, handler: async (tls, token) =>
+        {
+            await PrepareProbePeerAsync(tls, token, "7.21.1");
+            byte[][] words = await RouterOsWireCodec.ReadSentenceAsync(tls, token);
+            Assert.Equal(new[] { "/ppp/active/print", "=count-only=", "?service=pppoe" },
+                words.Select(word => Encoding.ASCII.GetString(word)).ToArray());
+            await RouterOsWireCodec.WriteSentenceAsync(tls,
+                [Encoding.ASCII.GetBytes(status), "=message=synthetic-rejection"u8.ToArray()], token);
+        });
+        try
+        {
+            using var session = await ConnectSessionAsync(server, certificates);
+            var result = await session.ReadSessionCountAsync(BackendKind.Pppoe);
+            Assert.Equal(expectedState, result.State);
+            Assert.Null(result.ConfirmedCount);
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => session.ReadVersionAsync());
+        }
+        finally { await serve; }
+    }
+
     [Theory]
     [InlineData("6.49.19", 2, "/tool/user-manager/user/print", 0L)]
     [InlineData("7.21.1", 3, "/user-manager/user/print", 15000L)]
