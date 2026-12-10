@@ -11,6 +11,7 @@ public sealed partial class DatabaseDurabilityTests
     [InlineData(VoucherLoginMode.UsernameOnly, 1_000)]
     [InlineData(VoucherLoginMode.Different, 1_000)]
     [InlineData(VoucherLoginMode.UsernameOnly, 10_000)]
+    [InlineData(VoucherLoginMode.Different, 10_000)]
     [SupportedOSPlatform("windows")]
     public void LocalHotspotBatchAccumulatesThroughBoundedOperations(VoucherLoginMode mode, int total)
     {
