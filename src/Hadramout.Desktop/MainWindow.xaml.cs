@@ -34,6 +34,12 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         BuildIdentityText.Text = DescribeBuildIdentity();
+        PreviewPaperInput.SelectionChanged += (_, _) => UpdatePaperOrientation();
+        PreviewLandscapeInput.Checked += (_, _) => InvalidatePaperPreview();
+        PreviewLandscapeInput.Unchecked += (_, _) => InvalidatePaperPreview();
+        foreach (var input in new[] { PreviewCardWidthInput, PreviewCardHeightInput, PreviewMarginInput, PreviewGapInput })
+            input.TextChanged += (_, _) => InvalidatePaperPreview();
+        UpdatePaperOrientation();
         // Attach only after all named controls have been initialized.
         HostInput.TextChanged += ConnectionIdentityChanged;
         PortInput.TextChanged += ConnectionIdentityChanged;
@@ -318,6 +324,7 @@ public partial class MainWindow : Window
         plansPage = batchesPage = 0;
         plansHasNext = batchesHasNext = false;
         plansFilter = batchesFilter = "";
+        ResetPaperPreview();
         batchesPlanScope = null;
         PlansServiceFilter.SelectedIndex = BatchesServiceFilter.SelectedIndex = 0;
         BatchesScopeText.Text = "جميع الباقات المحلية.";
@@ -489,6 +496,90 @@ public partial class MainWindow : Window
             SetBusy(false);
             if (closeRequested) Close();
         }
+    }
+
+    private void UpdatePaperOrientation()
+    {
+        bool sheet = (PreviewPaperInput.SelectedItem as ComboBoxItem)?.Tag is "A4" or "A5";
+        if (!sheet) PreviewLandscapeInput.IsChecked = false;
+        PreviewLandscapeInput.IsEnabled = sheet;
+        InvalidatePaperPreview();
+    }
+
+    private void InvalidatePaperPreview()
+    {
+        PaperPreviewCanvas.Children.Clear();
+        PaperPreviewStatus.Text = "لم تُحسب المعاينة بعد.";
+    }
+
+    private void ResetPaperPreview_Click(object sender, RoutedEventArgs e) => ResetPaperPreview();
+
+    private void ResetPaperPreview()
+    {
+        PreviewPaperInput.SelectedIndex = 0;
+        PreviewLandscapeInput.IsChecked = false;
+        PreviewCardWidthInput.Text = "48";
+        PreviewCardHeightInput.Text = "30";
+        PreviewMarginInput.Text = PreviewGapInput.Text = "3";
+        InvalidatePaperPreview();
+    }
+
+    private void PreviewPaper_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
+        InvalidatePaperPreview();
+        const NumberStyles numberStyle = NumberStyles.AllowDecimalPoint;
+        if (PreviewPaperInput.SelectedItem is not ComboBoxItem { Tag: string tag } ||
+            !Enum.TryParse<PreviewPaperKind>(tag, out var paper) ||
+            !decimal.TryParse(PreviewCardWidthInput.Text, numberStyle, CultureInfo.InvariantCulture, out var width) ||
+            !decimal.TryParse(PreviewCardHeightInput.Text, numberStyle, CultureInfo.InvariantCulture, out var height) ||
+            !decimal.TryParse(PreviewMarginInput.Text, numberStyle, CultureInfo.InvariantCulture, out var margin) ||
+            !decimal.TryParse(PreviewGapInput.Text, numberStyle, CultureInfo.InvariantCulture, out var gap))
+        {
+            PaperPreviewStatus.Text = "أدخل مقاسات رقمية صحيحة بالنقطة العشرية والأرقام الإنجليزية.";
+            return;
+        }
+
+        VoucherPaperLayout layout;
+        try { layout = VoucherPaperLayout.Calculate(paper, PreviewLandscapeInput.IsChecked == true, width, height, margin, gap); }
+        catch (ArgumentException)
+        {
+            PaperPreviewStatus.Text = "المقاسات أو الهوامش غير صالحة أو لا يتسع الورق للكرت.";
+            return;
+        }
+
+        // Draw the entire nominal page at a fixed mm-to-DIP ratio. No printer,
+        // voucher records, credentials or filesystem writes are involved.
+        const double scale = 3.0;
+        PaperPreviewCanvas.Width = (double)layout.PaperWidth * scale;
+        PaperPreviewCanvas.Height = (double)layout.PaperHeight * scale;
+        for (int row = 0; row < layout.Rows; row++)
+        for (int col = 0; col < layout.Columns; col++)
+        {
+            var cell = new Border
+            {
+                Width = (double)layout.CardWidth * scale,
+                Height = (double)layout.CardHeight * scale,
+                BorderBrush = System.Windows.Media.Brushes.Navy,
+                BorderThickness = new Thickness(1),
+                Background = System.Windows.Media.Brushes.White,
+                ClipToBounds = true,
+                Child = new TextBlock
+                {
+                    Text = "نموذج",
+                    Foreground = System.Windows.Media.Brushes.Navy,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FontSize = 10
+                }
+            };
+            Canvas.SetLeft(cell, (double)(layout.PaperWidth - layout.Margin - layout.CardWidth - col * (layout.CardWidth + layout.Gap)) * scale);
+            Canvas.SetTop(cell, (double)(layout.Margin + row * (layout.CardHeight + layout.Gap)) * scale);
+            PaperPreviewCanvas.Children.Add(cell);
+        }
+        PaperPreviewStatus.Text = layout.Columns.ToString(CultureInfo.InvariantCulture) + " أعمدة × " +
+            layout.Rows.ToString(CultureInfo.InvariantCulture) + " صفوف = " +
+            layout.Capacity.ToString(CultureInfo.InvariantCulture) + " كرتاً تجريبياً لكل صفحة/مقطع.";
     }
 
     private void OpenPlans_Click(object sender, RoutedEventArgs e)
