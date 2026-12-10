@@ -333,10 +333,17 @@ internal static class Program
         {
             ("DashboardConnectionsButton", "WorkspaceConnectionsTab"),
             ("DashboardPlansButton", "ModulePlans"),
-            ("DashboardDiagnosticsButton", "WorkspaceDiagnosticsTab")
+            ("DashboardDiagnosticsButton", "WorkspaceDiagnosticsTab"),
+            ("DashboardCardsButton", "ModuleCards"),
+            ("DashboardSessionsButton", "ModuleSessions"),
+            ("DashboardMonitoringButton", "ModuleMonitoring"),
+            ("ServiceModuleHotspotButton", "ModuleHotspot"),
+            ("ServiceModuleUm6Button", "ModuleUm6"),
+            ("ServiceModuleUm7Button", "ModuleUm7"),
+            ("ServiceModulePppoeButton", "ModulePppoe")
         })
         {
-            workspace.SelectedItem = overview;
+            workspace.SelectedItem = buttonName.StartsWith("ServiceModule", StringComparison.Ordinal) ? workspaceServices : overview;
             if (window.FindName(buttonName) is not System.Windows.Controls.Button shortcut ||
                 window.FindName(tabName) is not System.Windows.Controls.TabItem destination)
                 return false;
@@ -355,6 +362,12 @@ internal static class Program
             workspace.SelectedItem = page;
             if (!ReferenceEquals(workspace.SelectedItem, page)) return false;
         }
+        if (window.FindName("WorkspaceRefreshProfilesButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("WorkspaceTlsProfilesGrid") is not System.Windows.Controls.DataGrid { IsReadOnly: true, CanUserAddRows: false, CanUserDeleteRows: false } tlsGrid ||
+            window.FindName("WorkspaceOrdinaryProfilesGrid") is not System.Windows.Controls.DataGrid { IsReadOnly: true, CanUserAddRows: false, CanUserDeleteRows: false } ordinaryGrid ||
+            ReferenceEquals(tlsGrid, ordinaryGrid) || tlsGrid.Columns.Count != 5 || ordinaryGrid.Columns.Count != 5 ||
+            window.FindName("WorkspaceProfilesRefreshStatus") is not System.Windows.Controls.TextBlock { Text: "لم تُقرأ قائمة الاتصالات بعد." })
+            return false;
         if (window.FindName("PlansCatalogGrid") is not System.Windows.Controls.DataGrid { IsReadOnly: true } ||
             window.FindName("BatchesCatalogGrid") is not System.Windows.Controls.DataGrid { IsReadOnly: true } ||
             window.FindName("PlansCatalogRefresh") is not System.Windows.Controls.Button { IsEnabled: false } ||
