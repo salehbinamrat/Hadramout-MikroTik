@@ -131,6 +131,59 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Equal(0L, Scalar(c, "SELECT count(*) FROM um7_voucher_secrets;"));
     }
 
+    [Theory]
+    [InlineData(BackendKind.Hotspot)]
+    [InlineData(BackendKind.UserManager6)]
+    [InlineData(BackendKind.UserManager7)]
+    [SupportedOSPlatform("windows")]
+    public void ProtectedLocalBatchLateRollbackPreservesPriorPreparation(BackendKind kind)
+    {
+        using var file = new TestFile();
+        using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
+        var path = session.DatabasePath;
+        var (router, _) = SeedLocalAdminRouters(session);
+        var generation = session.Generation;
+        var plan = LocalWorkspaceAdministration.CreatePlan(session, generation, router, kind, "batch-plan");
+        var row = Assert.Single(LocalWorkspaceCatalog.Read(session, generation, false));
+        var batch = LocalWorkspaceAdministration.CreateEmptyBatch(session, generation, router, row.BackendId, plan);
+        EnrollIntentTarget(path, router);
+
+        const int existingCount = 2;
+        const int attemptedCount = 100;
+        var initialOptions = new VoucherGenerationOptions(VoucherLoginMode.Identical, VoucherAlphabet.Digits, 12);
+        Assert.Equal(existingCount, PrepareProtectedTestBatch(session, row, kind, batch, initialOptions, existingCount));
+        (Guid Id, string Username)[] before;
+        var (secretTable, intentTable) = kind switch
+        {
+            BackendKind.Hotspot => ("hotspot_voucher_credentials", "hotspot_create_intents"),
+            BackendKind.UserManager6 => ("um6_voucher_secrets", "um6_create_intents"),
+            BackendKind.UserManager7 => ("um7_voucher_secrets", "um7_create_intents"),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+        using (var c = DatabaseStore.OpenExisting(path))
+        using (var db = Context(c))
+        {
+            before = db.Reservations.AsEnumerable().OrderBy(x => x.Id).Select(x => (x.Id, x.Username)).ToArray();
+            Assert.Equal(existingCount, before.Length);
+            Assert.Equal((long)existingCount, Scalar(c, $"SELECT count(*) FROM {secretTable};"));
+            Assert.Equal((long)existingCount, Scalar(c, $"SELECT count(*) FROM {intentTable};"));
+            Execute(c, $"CREATE TRIGGER synthetic_append_secret_ignore BEFORE INSERT ON {secretTable} WHEN (SELECT COUNT(*) FROM {secretTable}) >= {existingCount + attemptedCount - 1} BEGIN SELECT RAISE(IGNORE); END;");
+        }
+
+        Assert.Throws<InvalidOperationException>(() => PrepareProtectedTestBatch(session, row, kind, batch,
+            new(VoucherLoginMode.Different, VoucherAlphabet.Digits, 12, VoucherAlphabet.UppercaseAlphanumeric, 14), attemptedCount));
+
+        using var check = DatabaseStore.OpenExisting(path);
+        using var current = Context(check);
+        var after = current.Reservations.AsEnumerable().OrderBy(x => x.Id).ToArray();
+        Assert.Equal(before, after.Select(x => (x.Id, x.Username)).ToArray());
+        Assert.All(after, x => Assert.Equal(batch, x.BatchId));
+        Assert.Equal((long)existingCount, Scalar(check, $"SELECT count(*) FROM {secretTable};"));
+        Assert.Equal((long)existingCount, Scalar(check, $"SELECT count(*) FROM {intentTable};"));
+        Assert.Equal(0L, Scalar(check, "SELECT count(*) FROM hotspot_create_claims;"));
+        Assert.Equal(0L, Scalar(check, "SELECT count(*) FROM um7_create_claims;"));
+    }
+
     [SupportedOSPlatform("windows")]
     private static int PrepareProtectedTestBatch(ManagedDatabaseSession session, LocalWorkspaceCatalogRow row,
         BackendKind kind, Guid batch, VoucherGenerationOptions options, int count) =>
