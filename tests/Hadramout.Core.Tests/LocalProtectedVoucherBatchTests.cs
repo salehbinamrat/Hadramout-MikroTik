@@ -132,14 +132,18 @@ public sealed partial class DatabaseDurabilityTests
     }
 
     [Theory]
-    [InlineData(BackendKind.Hotspot)]
-    [InlineData(BackendKind.UserManager6)]
-    [InlineData(BackendKind.UserManager7)]
+    [InlineData(BackendKind.Hotspot, false)]
+    [InlineData(BackendKind.Hotspot, true)]
+    [InlineData(BackendKind.UserManager6, false)]
+    [InlineData(BackendKind.UserManager6, true)]
+    [InlineData(BackendKind.UserManager7, false)]
+    [InlineData(BackendKind.UserManager7, true)]
     [SupportedOSPlatform("windows")]
-    public void ProtectedLocalBatchLateRollbackPreservesPriorPreparation(BackendKind kind)
+    public void ProtectedLocalBatchLateRollbackPreservesPriorPreparation(BackendKind kind, bool reopen)
     {
         using var file = new TestFile();
-        using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
+        var root = Path.GetDirectoryName(file.Path)!;
+        using var session = ManagedDatabase.OpenSession(root);
         var path = session.DatabasePath;
         var (router, _) = SeedLocalAdminRouters(session);
         var generation = session.Generation;
@@ -170,7 +174,14 @@ public sealed partial class DatabaseDurabilityTests
             Execute(c, $"CREATE TRIGGER synthetic_append_secret_ignore BEFORE INSERT ON {secretTable} WHEN (SELECT COUNT(*) FROM {secretTable}) >= {existingCount + attemptedCount - 1} BEGIN SELECT RAISE(ABORT, 'synthetic-final-protected-batch-insert'); END;");
         }
 
-        var failure = Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => PrepareProtectedTestBatch(session, row, kind, batch,
+        if (reopen)
+            session.Dispose();
+        using var reopened = reopen ? ManagedDatabase.OpenSession(root) : null;
+        var appendSession = reopened ?? session;
+        Assert.Equal(generation, appendSession.Generation);
+        var appendRow = Assert.Single(LocalWorkspaceCatalog.Read(appendSession, generation, false));
+
+        var failure = Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => PrepareProtectedTestBatch(appendSession, appendRow, kind, batch,
             new(VoucherLoginMode.Different, VoucherAlphabet.Digits, 12, VoucherAlphabet.UppercaseAlphanumeric, 14), attemptedCount));
         Assert.Equal(1811, failure.SqliteExtendedErrorCode); // SQLITE_CONSTRAINT_TRIGGER
         Assert.Contains("synthetic-final-protected-batch-insert", failure.Message);
@@ -184,6 +195,9 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Equal((long)existingCount, Scalar(check, $"SELECT count(*) FROM {intentTable};"));
         Assert.Equal(0L, Scalar(check, "SELECT count(*) FROM hotspot_create_claims;"));
         Assert.Equal(0L, Scalar(check, "SELECT count(*) FROM um7_create_claims;"));
+        Assert.Equal(kind == BackendKind.UserManager6 ? (long)existingCount : 0L, Scalar(check, "SELECT count(*) FROM um6_create_journal;"));
+        Assert.Equal(0L, Scalar(check,
+            $"SELECT count(*) FROM um6_create_journal WHERE State <> {(int)UserManager6CreateState.Prepared};"));
     }
 
     [SupportedOSPlatform("windows")]
