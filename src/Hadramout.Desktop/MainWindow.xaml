@@ -152,6 +152,9 @@
          <Button x:Name="DashboardConnectionsButton" Content="الاتصالات المحفوظة" Click="DashboardConnections_Click"/>
          <Button x:Name="DashboardPlansButton" Content="الباقات المحلية" Click="OpenPlans_Click"/>
          <Button x:Name="DashboardDiagnosticsButton" Content="أدوات التشخيص" Click="DashboardDiagnostics_Click"/>
+         <Button x:Name="DashboardCardsButton" Content="الكروت والدفعات" Tag="cards" Click="WorkspaceModule_Click"/>
+         <Button x:Name="DashboardSessionsButton" Content="الجلسات والمتصلون" Tag="sessions" Click="WorkspaceModule_Click"/>
+         <Button x:Name="DashboardMonitoringButton" Content="مراقبة الشبكات" Tag="monitoring" Click="WorkspaceModule_Click"/>
         </WrapPanel>
         <TextBlock Text="ملخص قاعدة البيانات المحلية" Style="{StaticResource DashboardSectionTitleStyle}" Margin="3,16,3,6"/>
         <TextBlock Text="تشمل الأعداد جميع المواقع المسجلة في البرنامج، وليست إحصائيات الراوتر الحالي. الحجز لا يعني إنشاء كرت على الراوتر." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
@@ -227,19 +230,55 @@
       </TabItem>
       <TabItem x:Name="WorkspaceConnectionsTab" Header="الشبكات والاتصالات">
        <StackPanel Margin="12">
-        <TextBlock Text="تُعرض اتصالات API-SSL وAPI العادي بشكل منفصل. فتح الصفحة لا يبدأ أي اتصال." TextWrapping="Wrap"/>
-        <TextBlock Text="API-SSL" Margin="0,8,0,3" FontWeight="Bold"/>
-        <TextBlock Text="{Binding Text, ElementName=SavedListStatus}" TextWrapping="Wrap" Margin="0,8,0,4"/>
-        <ItemsControl ItemsSource="{Binding ItemsSource, ElementName=SavedRouterInput}" DisplayMemberPath="DisplayName"/>
-        <TextBlock Text="API العادي — محفوظات محلية فقط" Margin="0,10,0,3" FontWeight="Bold"/>
-        <TextBlock Text="{Binding Text, ElementName=OrdinarySavedStatus}" TextWrapping="Wrap"/>
-        <ItemsControl ItemsSource="{Binding ItemsSource, ElementName=OrdinarySavedList}" DisplayMemberPath="DisplayName"/>
-        <Button x:Name="WorkspaceSavedButton" Content="فتح إدارة الاتصالات المحفوظة" Click="WorkspaceSaved_Click" HorizontalAlignment="Right" Margin="0,12,0,0"/>
+        <TextBlock Text="الشبكات والاتصالات" FontWeight="Bold" FontSize="24" Margin="0,0,0,8"/>
+        <TextBlock Text="هذه سجلات محلية، ولا تعني وجود اتصال نشط أو صحة الاعتماد. فتح الصفحة وتحديثها لا يبدأ أي اتصال بالراوتر." TextWrapping="Wrap"/>
+        <Button x:Name="WorkspaceRefreshProfilesButton" Content="تحديث الاتصالات المحفوظة محلياً" Click="WorkspaceRefreshProfiles_Click" IsEnabled="False" HorizontalAlignment="Right" Margin="0,8,0,4"/>
+        <TextBlock x:Name="WorkspaceProfilesRefreshStatus" Text="لم تُقرأ قائمة الاتصالات بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,8,0,4">
+         <StackPanel>
+          <TextBlock Text="API-SSL — اتصالات محفوظة" FontWeight="Bold" FontSize="16"/>
+          <TextBlock Text="{Binding Text, ElementName=SavedListStatus}" TextWrapping="Wrap" Margin="0,6,0,4"/>
+          <DataGrid x:Name="WorkspaceTlsProfilesGrid" ItemsSource="{Binding ItemsSource, ElementName=SavedRouterInput}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" EnableRowVirtualization="True" MaxHeight="230" MinHeight="85" Margin="0,4,0,8">
+          <DataGrid.Columns>
+           <DataGridTextColumn Header="الموقع" Binding="{Binding SiteName}" Width="*"/>
+           <DataGridTextColumn Header="الراوتر" Binding="{Binding RouterName}" Width="*"/>
+           <DataGridTextColumn Header="العنوان" Binding="{Binding Host}" Width="*"/>
+           <DataGridTextColumn Header="المنفذ" Binding="{Binding Port}" Width="Auto"/>
+           <DataGridCheckBoxColumn Header="اعتماد محفوظ" Binding="{Binding HasStoredCredentials}" Width="Auto"/>
+          </DataGrid.Columns>
+         </DataGrid>
+         </StackPanel>
+        </Border>
+        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,4,0,4">
+         <StackPanel>
+          <TextBlock Text="API العادي — محفوظات محلية فقط" FontWeight="Bold" FontSize="16"/>
+          <TextBlock Text="لا يثبت API العادي هوية الراوتر بشهادة ولا يشفر الاتصال بذاته." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
+          <TextBlock Text="{Binding Text, ElementName=OrdinarySavedStatus}" TextWrapping="Wrap" Margin="0,6,0,4"/>
+          <DataGrid x:Name="WorkspaceOrdinaryProfilesGrid" ItemsSource="{Binding ItemsSource, ElementName=OrdinarySavedList}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" EnableRowVirtualization="True" MaxHeight="230" MinHeight="85" Margin="0,4,0,8">
+          <DataGrid.Columns>
+           <DataGridTextColumn Header="الموقع" Binding="{Binding SiteName}" Width="*"/>
+           <DataGridTextColumn Header="الراوتر" Binding="{Binding RouterName}" Width="*"/>
+           <DataGridTextColumn Header="العنوان" Binding="{Binding Host}" Width="*"/>
+           <DataGridTextColumn Header="المنفذ" Binding="{Binding Port}" Width="Auto"/>
+           <DataGridCheckBoxColumn Header="اعتماد محفوظ" Binding="{Binding HasStoredCredentials}" Width="Auto"/>
+          </DataGrid.Columns>
+         </DataGrid>
+         </StackPanel>
+        </Border>
+        <Button x:Name="WorkspaceSavedButton" Content="فتح إدارة الاتصالات المحفوظة (شاشة الاتصال)" Click="WorkspaceSaved_Click" HorizontalAlignment="Right" Margin="0,12,0,0"/>
        </StackPanel>
       </TabItem>
       <TabItem x:Name="WorkspaceServicesTab" Header="خدمات الراوتر">
        <StackPanel Margin="12">
         <TextBlock Text="خدمات الراوتر" FontWeight="Bold" FontSize="20"/>
+        <TextBlock Text="انتقل إلى صفحة الخدمة داخل مساحة العمل دون اتصال أو استعلام آلي." Margin="0,8,0,4" TextWrapping="Wrap"/>
+        <UniformGrid Columns="2" Margin="0,4,0,10">
+         <Button x:Name="ServiceModuleHotspotButton" Content="صفحة Hotspot" Tag="hotspot" Click="WorkspaceModule_Click"/>
+         <Button x:Name="ServiceModuleUm6Button" Content="صفحة User Manager v6" Tag="um6" Click="WorkspaceModule_Click"/>
+         <Button x:Name="ServiceModuleUm7Button" Content="صفحة User Manager v7" Tag="um7" Click="WorkspaceModule_Click"/>
+         <Button x:Name="ServiceModulePppoeButton" Content="صفحة PPPoE" Tag="pppoe" Click="WorkspaceModule_Click"/>
+        </UniformGrid>
+        <TextBlock Text="أدوات القراءة التشخيصية الصريحة" FontWeight="Bold" FontSize="16"/>
         <TextBlock Text="اختر الخدمة لفتح أداة القراءة الحالية. يلزم اختيار راوتر API-SSL محفوظ وتأكيد الفحص المعزول؛ لا تبدأ القراءة من القائمة." Margin="0,8,0,12" TextWrapping="Wrap"/>
         <Button x:Name="WorkspaceHotspotButton" Content="Hotspot — فحص عدد المستخدمين" Tag="0" Click="WorkspaceServiceChoice_Click" HorizontalContentAlignment="Right"/>
         <Button x:Name="WorkspaceUm6Button" Content="User Manager v6 — فحص الخدمة" Tag="1" Click="WorkspaceServiceChoice_Click" HorizontalContentAlignment="Right"/>
