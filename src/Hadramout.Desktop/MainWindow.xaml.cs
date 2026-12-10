@@ -166,6 +166,20 @@ public partial class MainWindow : Window
 
     private void ReturnLogin_Click(object sender, RoutedEventArgs e) => ReturnToLogin();
 
+    // Dashboard navigation stays inside the workspace. The separate explicit
+    // saved-tool shortcuts retain their existing consent-gated login-form flow.
+    private void DashboardConnections_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsBusy && ConnectedView.Visibility == Visibility.Visible)
+            WorkspaceTabs.SelectedItem = WorkspaceConnectionsTab;
+    }
+
+    private void DashboardDiagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsBusy && ConnectedView.Visibility == Visibility.Visible)
+            WorkspaceTabs.SelectedItem = WorkspaceDiagnosticsTab;
+    }
+
     private void WorkspaceSaved_Click(object sender, RoutedEventArgs e) => OpenSavedTools(services: false);
 
     private void WorkspaceService_Click(object sender, RoutedEventArgs e) => OpenSavedTools(services: true);

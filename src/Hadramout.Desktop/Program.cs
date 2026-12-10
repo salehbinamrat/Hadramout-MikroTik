@@ -324,6 +324,31 @@ internal static class Program
         window.ShowLocalInventory(new LocalWorkspaceSnapshot(1, 2, 3, 4, 5, 0, DateTimeOffset.UtcNow));
         if (sitesCount.Text != "1" || routersCount.Text != "2" || backendsCount.Text != "3" ||
             plansCount.Text != "4" || batchesCount.Text != "5" || reservedCount.Text != "0") return false;
+        // Dashboard buttons must select their real workspace page without
+        // returning to login, clearing the last read, or starting a read.
+        var lastVersion = version.Text;
+        var lastTransport = transport.Text;
+        var lastResult = result.Text;
+        foreach (var (buttonName, tabName) in new[]
+        {
+            ("DashboardConnectionsButton", "WorkspaceConnectionsTab"),
+            ("DashboardPlansButton", "ModulePlans"),
+            ("DashboardDiagnosticsButton", "WorkspaceDiagnosticsTab")
+        })
+        {
+            workspace.SelectedItem = overview;
+            if (window.FindName(buttonName) is not System.Windows.Controls.Button shortcut ||
+                window.FindName(tabName) is not System.Windows.Controls.TabItem destination)
+                return false;
+            shortcut.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if (!ReferenceEquals(workspace.SelectedItem, destination) ||
+                login.Visibility != Visibility.Collapsed || summary.Visibility != Visibility.Visible ||
+                checkButton.Visibility != Visibility.Collapsed || version.Text != lastVersion ||
+                transport.Text != lastTransport || result.Text != lastResult ||
+                sitesCount.Text != "1" || reservedCount.Text != "0" || serviceButton.IsEnabled ||
+                !window.Title.Contains("لوحة العمل", StringComparison.Ordinal))
+                return false;
+        }
         foreach (string pageName in new[] { "ModuleHotspot", "ModuleUm6", "ModuleUm7", "ModulePppoe", "ModulePlans", "ModuleCards", "ModuleSessions", "ModulePrint", "ModuleSales", "ModuleReports", "ModuleMonitoring", "ModuleSettings" })
         {
             if (window.FindName(pageName) is not System.Windows.Controls.TabItem page) return false;
