@@ -170,6 +170,12 @@
         <Button x:Name="LocalInventoryButton" Content="تحديث الملخص المحلي" Click="LocalInventory_Click" IsEnabled="False" HorizontalAlignment="Right" Margin="0,8,0,0"/>
         <TextBlock Text="حالة الراوتر والخدمات" Style="{StaticResource DashboardSectionTitleStyle}" Margin="3,16,3,4"/>
         <TextBlock x:Name="ServiceObservationTarget" Text="لم يُحدد راوتر API-SSL للقراءات." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
+        <Border Style="{StaticResource DashboardCardStyle}"><StackPanel>
+         <TextBlock Text="حزم RouterOS وحالة User Manager" FontWeight="Bold" TextWrapping="Wrap"/>
+         <TextBlock Text="{Binding Text, ElementName=RouterPackagesVersion}" TextWrapping="Wrap"/>
+         <TextBlock Text="{Binding Text, ElementName=RouterPackagesUmState}" TextWrapping="Wrap"/>
+         <Button Content="فتح خدمات الراوتر والحزم" Click="WorkspacePackagesPage_Click"/>
+        </StackPanel></Border>
         <UniformGrid Columns="2">
          <Border Style="{StaticResource DashboardCardStyle}"><StackPanel><TextBlock Text="Hotspot — الحسابات المرئية" TextWrapping="Wrap" FontWeight="Bold"/><TextBlock Text="{Binding Text, ElementName=HotspotObservedCount}" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/><TextBlock Text="{Binding Text, ElementName=HotspotObservedStatus}" TextWrapping="Wrap"/><Button Content="فتح الخدمة" Tag="hotspot" Click="WorkspaceModule_Click"/></StackPanel></Border>
          <Border Style="{StaticResource DashboardCardStyle}"><StackPanel><TextBlock Text="User Manager v6 — الحسابات المرئية" TextWrapping="Wrap" FontWeight="Bold"/><TextBlock Text="{Binding Text, ElementName=Um6ObservedCount}" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/><TextBlock Text="{Binding Text, ElementName=Um6ObservedStatus}" TextWrapping="Wrap"/><Button Content="فتح الخدمة" Tag="um6" Click="WorkspaceModule_Click"/></StackPanel></Border>
@@ -255,6 +261,26 @@
          <Button x:Name="ServiceModuleUm7Button" Content="صفحة User Manager v7" Tag="um7" Click="WorkspaceModule_Click"/>
          <Button x:Name="ServiceModulePppoeButton" Content="صفحة PPPoE" Tag="pppoe" Click="WorkspaceModule_Click"/>
         </UniformGrid>
+        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,4,0,8">
+         <StackPanel>
+          <TextBlock Text="راوتر القراءة" FontWeight="Bold" FontSize="16"/>
+          <ComboBox x:Name="WorkspacePackageTargetInput" ItemsSource="{Binding ItemsSource, ElementName=SavedRouterInput}" SelectedItem="{Binding SelectedItem, ElementName=SavedRouterInput, Mode=TwoWay}" DisplayMemberPath="DisplayName" AutomationProperties.Name="راوتر API-SSL للقراءة" Margin="0,6,0,4"/>
+          <TextBlock Text="اختيار الراوتر لا يبدأ اتصالاً. اضغط تحديث للقراءة بعد التأكيد." TextWrapping="Wrap"/>
+          <Button x:Name="RouterPackagesReadButton" Content="تحديث حزم RouterOS" Click="WorkspacePackagesRead_Click" IsEnabled="False" HorizontalAlignment="Right"/>
+          <TextBlock x:Name="RouterPackagesVersion" Text="إصدار الحزم: غير مقروء" FontWeight="Bold" TextWrapping="Wrap"/>
+          <TextBlock x:Name="RouterPackagesUmState" Text="User Manager: غير مقروء" TextWrapping="Wrap"/>
+          <TextBlock x:Name="RouterPackagesStatus" Text="لم تُقرأ الحزم بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          <DataGrid x:Name="RouterPackagesGrid" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False" AutoGenerateColumns="False" EnableRowVirtualization="True" MinHeight="90" MaxHeight="300" Margin="0,8,0,4">
+           <DataGrid.Columns>
+            <DataGridTextColumn Header="الحزمة" Binding="{Binding Name}" Width="*"/>
+            <DataGridTextColumn Header="الإصدار" Binding="{Binding Version}" Width="*"/>
+            <DataGridTextColumn Header="الحالة" Binding="{Binding State}" Width="*"/>
+            <DataGridTextColumn Header="مجدولة" Binding="{Binding Scheduled}" Width="*"/>
+           </DataGrid.Columns>
+          </DataGrid>
+          <TextBlock Text="حالة الحزمة لا تثبت تشغيل الخدمة أو صلاحيات إدارتها. هذه ليست قائمة باقات المشتركين." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
+         </StackPanel>
+        </Border>
         <TextBlock Text="أدوات القراءة التشخيصية الصريحة" FontWeight="Bold" FontSize="16"/>
         <TextBlock Text="اختر الخدمة لفتح أداة القراءة الحالية. يلزم اختيار راوتر API-SSL محفوظ وتأكيد الفحص المعزول؛ لا تبدأ القراءة من القائمة." Margin="0,8,0,12" TextWrapping="Wrap"/>
         <Button x:Name="WorkspaceHotspotButton" Content="Hotspot — فحص عدد المستخدمين" Tag="0" Click="WorkspaceServiceChoice_Click" HorizontalContentAlignment="Right"/>

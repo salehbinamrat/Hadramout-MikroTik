@@ -347,7 +347,30 @@ internal static class Program
             window.ShowServiceObservation(new RouterOsServiceProbe(kind, family, RouterOsServiceProbeState.Rejected), syntheticProfile, DateTimeOffset.UtcNow);
             if (observed.Text != "—" || !observationStatus.Text.Contains("رفض", StringComparison.Ordinal)) return false;
         }
+        if (window.FindName("RouterPackagesGrid") is not System.Windows.Controls.DataGrid
+            { IsReadOnly: true, CanUserAddRows: false, CanUserDeleteRows: false } packagesGrid ||
+            packagesGrid.Columns.Count != 4 ||
+            window.FindName("RouterPackagesReadButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("RouterPackagesVersion") is not System.Windows.Controls.TextBlock packagesVersion ||
+            window.FindName("RouterPackagesUmState") is not System.Windows.Controls.TextBlock packagesUm ||
+            window.FindName("RouterPackagesStatus") is not System.Windows.Controls.TextBlock packagesStatus)
+            return false;
+        window.ShowPackagesObservation(new RouterOsInventory("6.49.23 (stable)", RouterOsFamily.V6,
+            new RouterOsPackage[] { new("user-manager", "6.49.23", false, null), new("system", "6.49.23", null, "disable") },
+            UserManagerPackageState.InstalledEnabled), syntheticProfile, DateTimeOffset.UtcNow);
+        if (packagesGrid.Items.Count != 2 || !packagesUm.Text.Contains("مفعلة", StringComparison.Ordinal) ||
+            !packagesStatus.Text.Contains("synthetic-router", StringComparison.Ordinal)) return false;
+        window.ShowPackagesObservation(new RouterOsInventory("7.1", RouterOsFamily.V7, Array.Empty<RouterOsPackage>(),
+            UserManagerPackageState.NotListed), syntheticProfile, DateTimeOffset.UtcNow);
+        if (packagesGrid.Items.Count != 0 || !packagesStatus.Text.Contains("0", StringComparison.Ordinal) ||
+            !packagesUm.Text.Contains("لم تظهر", StringComparison.Ordinal)) return false;
+        window.ShowPackagesObservation(new RouterOsInventory("5.0", RouterOsFamily.Unsupported,
+            Array.Empty<RouterOsPackage>(), UserManagerPackageState.Unknown), syntheticProfile, DateTimeOffset.UtcNow);
+        if (packagesGrid.ItemsSource is not null || !packagesStatus.Text.Contains("غير مدعومة", StringComparison.Ordinal) ||
+            packagesUm.Text != "User Manager: غير مقروء") return false;
         window.ResetServiceObservations();
+        if (packagesGrid.ItemsSource is not null || packagesVersion.Text != "إصدار الحزم: غير مقروء" ||
+            packagesStatus.Text != "لم تُقرأ الحزم بعد.") return false;
         if (window.FindName("HotspotObservedCount") is not System.Windows.Controls.TextBlock { Text: "—" } ||
             window.FindName("Um7ObservedStatus") is not System.Windows.Controls.TextBlock { Text: "لم تُقرأ الخدمة بعد." }) return false;
         var lastVersion = version.Text;
