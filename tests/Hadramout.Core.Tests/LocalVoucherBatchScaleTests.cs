@@ -13,7 +13,9 @@ public sealed partial class DatabaseDurabilityTests
     [InlineData(BackendKind.Hotspot, VoucherLoginMode.UsernameOnly, 10_000)]
     [InlineData(BackendKind.Hotspot, VoucherLoginMode.Different, 10_000)]
     [InlineData(BackendKind.UserManager6, VoucherLoginMode.Different, 1_000)]
+    [InlineData(BackendKind.UserManager6, VoucherLoginMode.Different, 10_000)]
     [InlineData(BackendKind.UserManager7, VoucherLoginMode.Different, 1_000)]
+    [InlineData(BackendKind.UserManager7, VoucherLoginMode.Different, 10_000)]
     [SupportedOSPlatform("windows")]
     public void LocalVoucherBatchAccumulatesThroughBoundedOperations(BackendKind kind, VoucherLoginMode mode, int total)
     {
