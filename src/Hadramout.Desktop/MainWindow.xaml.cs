@@ -183,6 +183,9 @@ public partial class MainWindow : Window
         if (!result.SupportedFamily) return;
         ResetWorkspaceCatalogs();
         ResetLocalInventory("لم تُقرأ البيانات المحلية بعد.");
+        ResetServiceObservations();
+        SavedRouterInput.SelectedIndex = -1;
+        SavedConsent.IsChecked = false;
         ConnectedRouterText.Text = "الراوتر: " + host;
         ConnectedVersionText.Text = "RouterOS: " + result.Version;
         WorkspaceTransportText.Text = tls
@@ -203,6 +206,7 @@ public partial class MainWindow : Window
         HeaderSubtitle.Text = "لوحة العمل • RouterOS v6 / v7";
         LoginForm.Visibility = Visibility.Collapsed;
         ConnectedView.Visibility = Visibility.Visible;
+        UpdateSavedActions(IsBusy);
         LocalInventoryButton.IsEnabled = !IsBusy && database is not null;
         WorkspaceRefreshProfilesButton.IsEnabled = LocalInventoryButton.IsEnabled;
         PlansCatalogRefresh.IsEnabled = BatchesCatalogRefresh.IsEnabled = LocalInventoryButton.IsEnabled;
@@ -289,6 +293,8 @@ public partial class MainWindow : Window
     {
         if (IsBusy) return;
         ConnectedView.Visibility = Visibility.Collapsed;
+        ResetServiceObservations();
+        SavedRouterInput.SelectedIndex = -1;
         ResetWorkspaceCatalogs();
         ResetLocalInventory("لم تُقرأ البيانات المحلية بعد.");
         ShellRoot.MaxWidth = 680;
@@ -816,6 +822,7 @@ public partial class MainWindow : Window
     private void SavedRouter_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         SavedConsent.IsChecked = false;
+        if (HotspotObservedCount is not null) ResetServiceObservations();
         UpdateSavedActions(IsBusy);
         ResultText.Text = "اختيار الراوتر لا يعني وجود اتصال نشط.";
     }
@@ -837,6 +844,13 @@ public partial class MainWindow : Window
         SavedCheckButton.IsEnabled = enabled;
         InventoryButton.IsEnabled = enabled;
         ServiceButton.IsEnabled = enabled;
+        if (HotspotReadButton is not null && Um6ReadButton is not null && Um7ReadButton is not null && PppoeReadButton is not null)
+            HotspotReadButton.IsEnabled = Um6ReadButton.IsEnabled = Um7ReadButton.IsEnabled = PppoeReadButton.IsEnabled =
+                enabled && ConnectedView.Visibility == Visibility.Visible;
+        if (ServiceObservationTarget is not null)
+            ServiceObservationTarget.Text = SavedRouterInput.SelectedItem is SavedRouterProfile selected
+                ? "راوتر القراءة المحدد: " + selected.DisplayName + " (API-SSL)"
+                : "لم يُحدد راوتر API-SSL للقراءات.";
         OrdinarySavedCheckButton.IsEnabled = !busy && database is not null &&
             OrdinarySavedList.SelectedItem is SavedRouterProfile { HasStoredCredentials: true };
     }
@@ -1005,6 +1019,7 @@ public partial class MainWindow : Window
             if (result.SupportedFamily)
             {
                 ShowLoginResult(profile.Host, result, choice.Tls);
+                if (choice.Tls) SavedRouterInput.SelectedItem = SavedRouterInput.ItemsSource?.OfType<SavedRouterProfile>().FirstOrDefault(p => p.RouterId == profile.RouterId);
                 entered = true;
             }
         }
@@ -1046,6 +1061,63 @@ public partial class MainWindow : Window
         await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.DiscoverSavedAsync(
             session, session.Generation, id, token, progress), FormatInventory);
 
+    private (TextBlock Count, TextBlock Status) ServiceObservationControls(BackendKind kind) => kind switch
+    {
+        BackendKind.Hotspot => (HotspotObservedCount, HotspotObservedStatus),
+        BackendKind.UserManager6 => (Um6ObservedCount, Um6ObservedStatus),
+        BackendKind.UserManager7 => (Um7ObservedCount, Um7ObservedStatus),
+        BackendKind.Pppoe => (PppoeObservedCount, PppoeObservedStatus),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    internal void ResetServiceObservations()
+    {
+        foreach (var kind in new[] { BackendKind.Hotspot, BackendKind.UserManager6, BackendKind.UserManager7, BackendKind.Pppoe })
+        {
+            var (count, status) = ServiceObservationControls(kind);
+            count.Text = "—";
+            status.Text = "لم تُقرأ الخدمة بعد.";
+        }
+    }
+
+    internal void ShowServiceObservation(RouterOsServiceProbe result, SavedRouterProfile profile, DateTimeOffset observedAt)
+    {
+        if (ConnectedView.Visibility != Visibility.Visible) return;
+        var (count, status) = ServiceObservationControls(result.Backend);
+        count.Text = result.State == RouterOsServiceProbeState.Readable && result.AccountCount is long value && value >= 0
+            ? value.ToString(CultureInfo.InvariantCulture) : "—";
+        status.Text = profile.DisplayName + " — " + observedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)
+            + Environment.NewLine + FormatService(result);
+    }
+
+    private async void WorkspaceServiceRead_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible || database is null ||
+            SavedRouterInput.SelectedItem is not SavedRouterProfile { HasStoredCredentials: true } profile ||
+            sender is not Button { Tag: string tag }) return;
+        BackendKind? kind = tag switch
+        {
+            "0" => BackendKind.Hotspot, "1" => BackendKind.UserManager6,
+            "2" => BackendKind.UserManager7, "3" => BackendKind.Pppoe, _ => null
+        };
+        if (kind is not BackendKind backend || !ConfirmLogin(profile.Host, profile.Port, true)) return;
+        SavedConsent.IsChecked = true;
+        await ReadServiceObservationAsync(backend);
+    }
+
+    private async Task ReadServiceObservationAsync(BackendKind kind)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible || database is null ||
+            SavedConsent.IsChecked != true || SavedRouterInput.SelectedItem is not SavedRouterProfile { HasStoredCredentials: true }) return;
+        var (count, status) = ServiceObservationControls(kind);
+        count.Text = "—";
+        status.Text = "جارٍ قراءة العدد من الراوتر المحدد...";
+        await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.ProbeSavedServiceAsync(
+            session, session.Generation, id, kind, token, progress), FormatService,
+            completed: (result, profile) => ShowServiceObservation(result, profile, DateTimeOffset.UtcNow),
+            failed: () => { count.Text = "—"; status.Text = "لم تكتمل قراءة الخدمة؛ العدد غير معروف."; });
+    }
+
     private async void Service_Click(object sender, RoutedEventArgs e)
     {
         BackendKind? backend = ServiceInput.SelectedIndex switch
@@ -1057,13 +1129,14 @@ public partial class MainWindow : Window
             _ => null
         };
         if (backend is not BackendKind kind) return;
-        await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.ProbeSavedServiceAsync(
-            session, session.Generation, id, kind, token, progress), FormatService);
+        if (SavedConsent.IsChecked != true) { ResultText.Text = "أكد صلاحية الفحص للراوتر المختار."; return; }
+        await ReadServiceObservationAsync(kind);
     }
 
     private async Task RunSavedReadAsync<T>(
         Func<ManagedDatabaseSession, Guid, CancellationToken, IProgress<RouterReadPhase>, Task<T>> read,
-        Func<T, string> format, SavedRouterProfile? confirmedOrdinary = null)
+        Func<T, string> format, SavedRouterProfile? confirmedOrdinary = null,
+        Action<T, SavedRouterProfile>? completed = null, Action? failed = null)
     {
         if (IsBusy || database is not ManagedDatabaseSession session) return;
         bool ordinary = confirmedOrdinary is not null;
@@ -1087,8 +1160,13 @@ public partial class MainWindow : Window
                 cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
             ResultText.Text = profile.DisplayName + Environment.NewLine + format(result);
+            completed?.Invoke(result, profile);
         }
-        catch (Exception ex) { ResultText.Text = ordinary ? DescribeOrdinaryApiError(ex) : DescribeCheckError(ex); }
+        catch (Exception ex)
+        {
+            failed?.Invoke();
+            ResultText.Text = ordinary ? DescribeOrdinaryApiError(ex) : DescribeCheckError(ex);
+        }
         finally
         {
             AppendReadMetrics(observation.Snapshot());
