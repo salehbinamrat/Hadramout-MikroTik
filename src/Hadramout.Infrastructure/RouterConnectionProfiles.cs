@@ -149,6 +149,13 @@ public static class RouterConnectionProfiles
             (target, credential, token) => RouterOsReadRecovery.DiscoverPinnedAsync(target, credential, token, progress),
             cancellationToken);
 
+    public static Task<RouterOsResourceObservation> ReadSavedResourcesAsync(ManagedDatabaseSession session,
+        Guid expectedGeneration, Guid routerId, CancellationToken cancellationToken = default,
+        IProgress<RouterReadPhase>? progress = null) =>
+        ReadSavedAsync<RouterOsResourceObservation>(session, expectedGeneration, routerId,
+            (target, credential, token) => RouterOsReadRecovery.ReadResourcesPinnedAsync(target, credential, token, progress),
+            cancellationToken);
+
     public static Task<RouterOsServiceProbe> ProbeSavedServiceAsync(ManagedDatabaseSession session,
         Guid expectedGeneration, Guid routerId, BackendKind backend, CancellationToken cancellationToken = default,
         IProgress<RouterReadPhase>? progress = null)

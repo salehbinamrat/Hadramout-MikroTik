@@ -368,7 +368,27 @@ internal static class Program
             Array.Empty<RouterOsPackage>(), UserManagerPackageState.Unknown), syntheticProfile, DateTimeOffset.UtcNow);
         if (packagesGrid.ItemsSource is not null || !packagesStatus.Text.Contains("غير مدعومة", StringComparison.Ordinal) ||
             packagesUm.Text != "User Manager: غير مقروء") return false;
+        if (window.FindName("ResourceReadButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("ResourceCpuBar") is not System.Windows.Controls.ProgressBar cpuBar ||
+            window.FindName("ResourceMemoryBar") is not System.Windows.Controls.ProgressBar memoryBar ||
+            window.FindName("ResourceCpuText") is not System.Windows.Controls.TextBlock cpuText ||
+            window.FindName("ResourceMemoryText") is not System.Windows.Controls.TextBlock memoryText ||
+            window.FindName("ResourceStatusText") is not System.Windows.Controls.TextBlock resourceStatus)
+            return false;
+        window.ShowResourceObservation(new RouterOsResourceObservation("6.49.23 (stable)", RouterOsFamily.V6,
+            0, 1048576, 1048576, "1d02:03:04"), syntheticProfile, DateTimeOffset.UtcNow);
+        if (cpuBar.Visibility != Visibility.Visible || memoryBar.Visibility != Visibility.Visible ||
+            cpuBar.Value != 0 || memoryBar.Value != 0 || !cpuText.Text.Contains("0%", StringComparison.Ordinal) ||
+            !resourceStatus.Text.Contains("synthetic-router", StringComparison.Ordinal)) return false;
+        window.ShowResourceObservation(new RouterOsResourceObservation("7.20.1", RouterOsFamily.V7,
+            75, 2097152, 1048576, "1h"), syntheticProfile, DateTimeOffset.UtcNow);
+        if (cpuBar.Value != 75 || memoryBar.Value != 50 || !memoryText.Text.Contains("50%", StringComparison.Ordinal)) return false;
+        window.ShowResourceObservation(new RouterOsResourceObservation("5.0", RouterOsFamily.Unsupported,
+            null, null, null, null), syntheticProfile, DateTimeOffset.UtcNow);
+        if (cpuBar.Visibility != Visibility.Collapsed || memoryBar.Visibility != Visibility.Collapsed ||
+            !resourceStatus.Text.Contains("غير متاحة", StringComparison.Ordinal)) return false;
         window.ResetServiceObservations();
+        if (cpuText.Text != "المعالج: غير مقاس" || memoryBar.Visibility != Visibility.Collapsed) return false;
         if (packagesGrid.ItemsSource is not null || packagesVersion.Text != "إصدار الحزم: غير مقروء" ||
             packagesStatus.Text != "لم تُقرأ الحزم بعد.") return false;
         if (window.FindName("HotspotObservedCount") is not System.Windows.Controls.TextBlock { Text: "—" } ||

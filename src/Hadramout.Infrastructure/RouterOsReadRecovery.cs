@@ -38,6 +38,15 @@ internal static class RouterOsReadRecovery
             cancellationToken, expectedLeafSha256: target.LeafSha256, progress: progress);
 
     [SupportedOSPlatform("windows")]
+    internal static Task<RouterOsResourceObservation> ReadResourcesPinnedAsync(RouterTarget target,
+        RouterCredentialLease credential, CancellationToken cancellationToken,
+        IProgress<RouterReadPhase>? progress = null) =>
+        ReadAsync(target.Host, target.CertificateName, credential.UsernameMemory, credential.PasswordMemory,
+            target.Port, null, target.TrustedRootDer,
+            (session, token) => session.ReadResourcesAsync(cancellationToken: token),
+            cancellationToken, expectedLeafSha256: target.LeafSha256, progress: progress);
+
+    [SupportedOSPlatform("windows")]
     internal static Task<RouterOsServiceProbe> ProbePinnedAsync(BackendKind backend, RouterTarget target,
         RouterCredentialLease credential, CancellationToken cancellationToken,
         IProgress<RouterReadPhase>? progress = null)
