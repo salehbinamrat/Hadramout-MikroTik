@@ -182,12 +182,15 @@
          <Border Style="{StaticResource DashboardCardStyle}"><StackPanel><TextBlock Text="User Manager v7 — الحسابات المرئية" TextWrapping="Wrap" FontWeight="Bold"/><TextBlock Text="{Binding Text, ElementName=Um7ObservedCount}" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/><TextBlock Text="{Binding Text, ElementName=Um7ObservedStatus}" TextWrapping="Wrap"/><Button Content="فتح الخدمة" Tag="um7" Click="WorkspaceModule_Click"/></StackPanel></Border>
          <Border Style="{StaticResource DashboardCardStyle}"><StackPanel><TextBlock Text="PPPoE — الحسابات المرئية" TextWrapping="Wrap" FontWeight="Bold"/><TextBlock Text="{Binding Text, ElementName=PppoeObservedCount}" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/><TextBlock Text="{Binding Text, ElementName=PppoeObservedStatus}" TextWrapping="Wrap"/><Button Content="فتح الخدمة" Tag="pppoe" Click="WorkspaceModule_Click"/></StackPanel></Border>
         </UniformGrid>
-        <TextBlock Text="المتصلون الآن وحالة الكروت الفعلية: غير مقاسة. أداء الراوتر يعرض آخر قراءة عند الطلب." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="3,0,3,6"/>
+        <TextBlock Text="حالة الكروت الفعلية غير مقاسة. الجلسات وأداء الراوتر يعرضان آخر قراءة عند الطلب." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="3,0,3,6"/>
         <UniformGrid Columns="2">
          <Border Style="{StaticResource DashboardCardStyle}">
           <StackPanel>
-           <TextBlock Text="المتصلون الآن" TextWrapping="Wrap" FontWeight="Bold"/>
-           <TextBlock Text="غير مقاس" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="0,4,0,0"/>
+           <TextBlock Text="الجلسات النشطة — آخر قراءة" TextWrapping="Wrap" FontWeight="Bold"/>
+           <TextBlock Text="{Binding Text, ElementName=HotspotSessionCountText}" TextWrapping="Wrap"/>
+           <TextBlock Text="{Binding Text, ElementName=PppoeSessionCountText}" TextWrapping="Wrap"/>
+           <TextBlock Text="الأعداد مستقلة وليست مجموع مشتركين فريدين." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
+           <Button Content="فتح الجلسات" Tag="sessions" Click="WorkspaceModule_Click"/>
           </StackPanel>
          </Border>
          <Border Style="{StaticResource DashboardCardStyle}">
@@ -351,7 +354,31 @@
 </StackPanel>
 <Button x:Name="PrepareVoucherNamesButton" Content="تجهيز الدفعة محلياً" Click="PrepareVoucherNames_Click" IsEnabled="False" Style="{StaticResource PrimaryActionButtonStyle}"/>
 <TextBlock x:Name="VoucherPreparationStatus" Text="لم تُجهز أسماء بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/><WrapPanel><Button Content="اختيار باقة لإنشاء دفعة فارغة" Click="OpenPlans_Click"/><Button Content="استئناف" IsEnabled="False" ToolTip="يتطلب استكمال الوظيفة واختبارها" ToolTipService.ShowOnDisabled="True"/><Button Content="أرشفة" IsEnabled="False" ToolTip="يتطلب استكمال الوظيفة واختبارها" ToolTipService.ShowOnDisabled="True"/></WrapPanel></StackPanel></Border></StackPanel></TabItem>
-      <TabItem x:Name="ModuleSessions" Header="الجلسات والمتصلون"><StackPanel Margin="12"><TextBlock Text="الجلسات والمتصلون" TextWrapping="Wrap" FontSize="20" FontWeight="Bold" Margin="0,0,0,8"/><TextBlock Text="لم تُربط قراءة الجلسات الفعلية بالواجهة بعد." TextWrapping="Wrap" /><Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,6,0,6"><StackPanel><TextBlock Text="الأدوات" TextWrapping="Wrap" FontWeight="Bold" Margin="0,0,0,8"/><WrapPanel><Button Content="تحديث المتصلين" IsEnabled="False" ToolTip="يتطلب استكمال الوظيفة واختبارها" ToolTipService.ShowOnDisabled="True"/><Button Content="بحث" IsEnabled="False" ToolTip="يتطلب استكمال الوظيفة واختبارها" ToolTipService.ShowOnDisabled="True"/><Button Content="وقت الجلسة" IsEnabled="False" ToolTip="يتطلب استكمال الوظيفة واختبارها" ToolTipService.ShowOnDisabled="True"/><Button Content="استهلاك البيانات" IsEnabled="False" ToolTip="يتطلب استكمال الوظيفة واختبارها" ToolTipService.ShowOnDisabled="True"/><Button Content="قطع جلسة" IsEnabled="False" ToolTip="يتطلب استكمال الوظيفة واختبارها" ToolTipService.ShowOnDisabled="True"/></WrapPanel></StackPanel></Border><Button Content="فتح فحص الخدمات المتاح" Click="WorkspaceService_Click"/></StackPanel></TabItem>
+      <TabItem x:Name="ModuleSessions" Header="الجلسات والمتصلون">
+       <StackPanel Margin="12">
+        <TextBlock Text="الجلسات والمتصلون" FontSize="24" FontWeight="Bold" Margin="0,0,0,8"/>
+        <TextBlock Text="قراءة مستقلة لعدد الجلسات النشطة الظاهرة في الراوتر المحدد. لا تمثل عدداً فريداً للمشتركين ولا مراقبة مستمرة." TextWrapping="Wrap"/>
+        <ComboBox x:Name="SessionTargetInput" ItemsSource="{Binding ItemsSource, ElementName=SavedRouterInput}" SelectedItem="{Binding SelectedItem, ElementName=SavedRouterInput, Mode=TwoWay}" DisplayMemberPath="DisplayName" AutomationProperties.Name="راوتر قراءة الجلسات" Margin="0,8,0,4"/>
+        <UniformGrid Columns="2" Margin="0,6,0,8">
+         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="3">
+          <StackPanel><TextBlock Text="Hotspot" FontSize="18" FontWeight="Bold"/>
+           <TextBlock x:Name="HotspotSessionCountText" Text="Hotspot: —" FontSize="22" FontWeight="Bold" TextWrapping="Wrap"/>
+           <TextBlock x:Name="HotspotSessionStatus" Text="لم تُقرأ الجلسات بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+           <Button x:Name="HotspotSessionReadButton" Content="تحديث جلسات Hotspot" Tag="hotspot" Click="SessionCountRead_Click" IsEnabled="False"/>
+          </StackPanel>
+         </Border>
+         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="3">
+          <StackPanel><TextBlock Text="PPPoE" FontSize="18" FontWeight="Bold"/>
+           <TextBlock x:Name="PppoeSessionCountText" Text="PPPoE: —" FontSize="22" FontWeight="Bold" TextWrapping="Wrap"/>
+           <TextBlock x:Name="PppoeSessionStatus" Text="لم تُقرأ الجلسات بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+           <Button x:Name="PppoeSessionReadButton" Content="تحديث جلسات PPPoE" Tag="pppoe" Click="SessionCountRead_Click" IsEnabled="False"/>
+          </StackPanel>
+         </Border>
+        </UniformGrid>
+        <TextBlock Text="User Manager v6 / v7: لا تتوفر قراءة عدد الجلسات المؤهلة في هذا المسار. لا يتم استنتاجها من عدد الحسابات." TextWrapping="Wrap"/>
+        <WrapPanel><Button Content="بحث" IsEnabled="False"/><Button Content="وقت الجلسة" IsEnabled="False"/><Button Content="استهلاك البيانات" IsEnabled="False"/><Button Content="قطع جلسة" IsEnabled="False"/></WrapPanel>
+       </StackPanel>
+      </TabItem>
       <TabItem x:Name="ModulePrint" Header="التصميم والطباعة">
        <StackPanel Margin="12">
         <TextBlock Text="التصميم والطباعة" FontSize="24" FontWeight="Bold" Margin="0,0,0,8"/>

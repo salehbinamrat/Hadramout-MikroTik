@@ -844,6 +844,10 @@ public partial class MainWindow : Window
         SavedCheckButton.IsEnabled = enabled;
         InventoryButton.IsEnabled = enabled;
         ServiceButton.IsEnabled = enabled;
+        if (HotspotSessionReadButton is not null && PppoeSessionReadButton is not null)
+            HotspotSessionReadButton.IsEnabled = PppoeSessionReadButton.IsEnabled = enabled && ConnectedView.Visibility == Visibility.Visible;
+        if (SessionTargetInput is not null)
+            SessionTargetInput.IsEnabled = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
         if (ResourceReadButton is not null)
             ResourceReadButton.IsEnabled = enabled && ConnectedView.Visibility == Visibility.Visible;
         if (ResourceTargetInput is not null)
@@ -1195,10 +1199,63 @@ public partial class MainWindow : Window
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
+    private (TextBlock Count, TextBlock Status, string Label) SessionCountControls(BackendKind backend) => backend switch
+    {
+        BackendKind.Hotspot => (HotspotSessionCountText, HotspotSessionStatus, "Hotspot"),
+        BackendKind.Pppoe => (PppoeSessionCountText, PppoeSessionStatus, "PPPoE"),
+        _ => throw new ArgumentOutOfRangeException(nameof(backend))
+    };
+
+    internal void ResetSessionCounts()
+    {
+        if (HotspotSessionCountText is null || PppoeSessionCountText is null) return;
+        foreach (var backend in new[] { BackendKind.Hotspot, BackendKind.Pppoe })
+        {
+            var (count, status, label) = SessionCountControls(backend);
+            count.Text = label + ": —";
+            status.Text = "لم تُقرأ الجلسات بعد.";
+        }
+    }
+
+    internal void ShowSessionCount(RouterOsSessionCount observation, SavedRouterProfile profile, DateTimeOffset observedAt)
+    {
+        if (ConnectedView.Visibility != Visibility.Visible) return;
+        var (count, status, label) = SessionCountControls(observation.Backend);
+        count.Text = label + ": " + (observation.ConfirmedCount?.ToString(CultureInfo.InvariantCulture) ?? "—");
+        string state = observation.ConfirmedCount is not null ? "اكتملت قراءة عدد الجلسات." :
+            observation.State switch
+            {
+                RouterOsServiceProbeState.NotApplicable => "عائلة غير مدعومة.",
+                RouterOsServiceProbeState.Rejected => "رُفضت قراءة الجلسات.",
+                RouterOsServiceProbeState.ConnectionTerminated => "انقطع اتصال القراءة.",
+                _ => "العدد غير مؤكد."
+            };
+        status.Text = profile.DisplayName + " — " + observedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture) +
+            Environment.NewLine + state;
+    }
+
+    private async void SessionCountRead_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible || database is null ||
+            SavedRouterInput.SelectedItem is not SavedRouterProfile { HasStoredCredentials: true } profile ||
+            sender is not Button { Tag: string tag }) return;
+        BackendKind? kind = tag switch { "hotspot" => BackendKind.Hotspot, "pppoe" => BackendKind.Pppoe, _ => null };
+        if (kind is not BackendKind backend || !ConfirmLogin(profile.Host, profile.Port, true)) return;
+        SavedConsent.IsChecked = true;
+        var (count, status, label) = SessionCountControls(backend);
+        count.Text = label + ": —";
+        status.Text = "جارٍ قراءة عدد الجلسات...";
+        await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.ReadSavedSessionCountAsync(
+            session, session.Generation, id, backend, token, progress), result => "انتهت محاولة قراءة عدد الجلسات؛ التفاصيل في صفحة الجلسات.",
+            completed: (result, selected) => ShowSessionCount(result, selected, DateTimeOffset.UtcNow),
+            failed: () => { count.Text = label + ": —"; status.Text = "لم تكتمل القراءة؛ العدد غير معروف."; });
+    }
+
     internal void ResetServiceObservations()
     {
         ResetPackagesObservation();
         ResetResourceObservation();
+        ResetSessionCounts();
         foreach (var kind in new[] { BackendKind.Hotspot, BackendKind.UserManager6, BackendKind.UserManager7, BackendKind.Pppoe })
         {
             var (count, status) = ServiceObservationControls(kind);

@@ -187,6 +187,34 @@ internal sealed class RouterOsSession : IDisposable
         }, timeout, cancellationToken);
     }
 
+    // Count-only session observation. No subscriber fields are collected.
+    internal Task<RouterOsSessionCount> ReadSessionCountAsync(BackendKind backend,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        if (backend is not (BackendKind.Hotspot or BackendKind.Pppoe))
+            throw new ArgumentOutOfRangeException(nameof(backend));
+        return WithReadSessionAsync(async (stream, token) =>
+        {
+            string version = await ReadVersionCoreAsync(stream, token).ConfigureAwait(false);
+            var family = RouterOsInventory.ClassifyVersion(version);
+            if (family == RouterOsFamily.Unsupported)
+                return new RouterOsSessionCount(backend, family, RouterOsServiceProbeState.NotApplicable);
+            ReadOnlyMemory<byte>[] command = backend == BackendKind.Hotspot
+                ? ["/ip/hotspot/active/print"u8.ToArray(), "=count-only="u8.ToArray()]
+                : ["/ppp/active/print"u8.ToArray(), "=count-only="u8.ToArray(), "?service=pppoe"u8.ToArray()];
+            await RouterOsWireCodec.WriteSentenceAsync(stream, command, token).ConfigureAwait(false);
+            var reply = await RouterOsReplyReader.ReadAsync(stream, _ => 0, 1, token, countOnly: true)
+                .ConfigureAwait(false);
+            if (reply.Outcome == RouterOsReplyOutcome.Completed)
+                return new RouterOsSessionCount(backend, family, RouterOsServiceProbeState.Readable,
+                    reply.CompletionCount ?? throw new InvalidDataException("Missing RouterOS session count."));
+            Dispose();
+            return new RouterOsSessionCount(backend, family,
+                reply.Outcome == RouterOsReplyOutcome.Rejected ? RouterOsServiceProbeState.Rejected :
+                RouterOsServiceProbeState.ConnectionTerminated);
+        }, timeout, cancellationToken);
+    }
+
     // P19a: independent read-only qualification. The session wrapper enforces
     // authenticated exclusive TLS and the existing bounded command deadline.
     internal Task<PppoeLocalAccount?> ReadPppoeLocalAccountAsync(string username,
