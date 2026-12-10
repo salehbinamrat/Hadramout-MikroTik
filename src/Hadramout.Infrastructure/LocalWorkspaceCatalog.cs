@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using Microsoft.Data.Sqlite;
+using Hadramout.Core;
 
 namespace Hadramout.Infrastructure;
 
@@ -20,15 +21,19 @@ public static class LocalWorkspaceCatalog
         => ReadPageCore(session, expectedGeneration, batches, 0, 500, "", true).Rows;
 
     public static LocalCatalogPage ReadPage(ManagedDatabaseSession session, Guid expectedGeneration,
-        bool batches, int page, string search) => ReadPageCore(session, expectedGeneration, batches, page, 100, search, false);
+        bool batches, int page, string search, BackendKind? backend = null, Guid? planId = null) =>
+        ReadPageCore(session, expectedGeneration, batches, page, 100, search, false, backend, planId);
 
     private static LocalCatalogPage ReadPageCore(ManagedDatabaseSession session, Guid expectedGeneration,
-        bool batches, int page, int size, string search, bool requireComplete)
+        bool batches, int page, int size, string search, bool requireComplete,
+        BackendKind? backend = null, Guid? planId = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(search);
         if (page is < 0 or > 100000) throw new ArgumentOutOfRangeException(nameof(page));
         if (search.Length > 128) throw new ArgumentException("Search too long.", nameof(search));
+        if (backend is { } kindFilter && !Enum.IsDefined(kindFilter)) throw new ArgumentOutOfRangeException(nameof(backend));
+        if (planId.HasValue && (!batches || planId.Value == Guid.Empty)) throw new ArgumentException("Exact batch plan required.", nameof(planId));
         using var gate = session.AcquireQualificationOperation(expectedGeneration);
         using var connection = DatabaseBackup.OpenRaw(session.DatabasePath, SqliteOpenMode.ReadOnly);
         DatabaseBackup.RequireIdentity(connection);
@@ -38,16 +43,20 @@ public static class LocalWorkspaceCatalog
                 (SELECT COUNT(*) FROM voucher_reservations n WHERE n.BackendId=b.Id AND n.BatchId=v.Id),r.Id,b.Id,p.Id
             FROM voucher_batches v JOIN plans p ON p.Id=v.PlanId AND p.BackendId=v.BackendId
             JOIN backends b ON b.Id=p.BackendId JOIN routers r ON r.Id=b.RouterId JOIN sites s ON s.Id=r.SiteId
-            WHERE $search='' OR instr(s.Name,$search)>0 OR instr(r.Name,$search)>0 OR instr(p.Name,$search)>0 OR instr(CAST(v.Id AS TEXT),$search)>0
+            WHERE ($backend IS NULL OR b.Kind=$backend) AND ($plan IS NULL OR p.Id=$plan)
+                AND ($search='' OR instr(s.Name,$search)>0 OR instr(r.Name,$search)>0 OR instr(p.Name,$search)>0 OR instr(CAST(v.Id AS TEXT),$search)>0)
             ORDER BY s.Name,r.Name,b.Kind,p.Name,v.Id LIMIT $limit OFFSET $offset;
             """ : """
             SELECT s.Name,r.Name,b.Kind,p.Name,'',
                 (SELECT COUNT(*) FROM voucher_batches v WHERE v.BackendId=b.Id AND v.PlanId=p.Id),r.Id,b.Id,p.Id
             FROM plans p JOIN backends b ON b.Id=p.BackendId JOIN routers r ON r.Id=b.RouterId JOIN sites s ON s.Id=r.SiteId
-            WHERE $search='' OR instr(s.Name,$search)>0 OR instr(r.Name,$search)>0 OR instr(p.Name,$search)>0
+            WHERE ($backend IS NULL OR b.Kind=$backend)
+                AND ($search='' OR instr(s.Name,$search)>0 OR instr(r.Name,$search)>0 OR instr(p.Name,$search)>0)
             ORDER BY s.Name,r.Name,b.Kind,p.Name,p.Id LIMIT $limit OFFSET $offset;
             """;
         cmd.Parameters.AddWithValue("$search", search);
+        cmd.Parameters.AddWithValue("$backend", backend.HasValue ? (object)(int)backend.Value : DBNull.Value);
+        if (batches) cmd.Parameters.AddWithValue("$plan", planId.HasValue ? (object)planId.Value : DBNull.Value);
         cmd.Parameters.AddWithValue("$limit", size + 1);
         cmd.Parameters.AddWithValue("$offset", (long)page * size);
         using var reader = cmd.ExecuteReader();
