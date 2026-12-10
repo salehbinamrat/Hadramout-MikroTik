@@ -5559,7 +5559,7 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
         private readonly TcpListener listener = new(IPAddress.Loopback, 0);
         private readonly SslStreamCertificateContext context;
         private readonly ITestOutputHelper output;
-        private readonly CancellationTokenSource deadline = new(TimeSpan.FromSeconds(20));
+        private readonly CancellationTokenSource deadline = new();
         public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
         public bool HasPendingConnection => listener.Pending();
 
@@ -5588,6 +5588,9 @@ public sealed class RouterOsTlsTransportTests(ITestOutputHelper output)
 
         public async Task RunAsync(bool reply, Func<SslStream, CancellationToken, Task>? handler = null)
         {
+            // The listener is created before database and credential setup so its port can
+            // be enrolled. Bound only the actual server operation, not fixture preparation.
+            deadline.CancelAfter(TimeSpan.FromSeconds(20));
             using var peer = await listener.AcceptTcpClientAsync(deadline.Token);
             using var tls = new SslStream(peer.GetStream(), leaveInnerStreamOpen: false);
             try
