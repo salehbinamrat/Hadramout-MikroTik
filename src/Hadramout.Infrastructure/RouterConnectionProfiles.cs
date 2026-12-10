@@ -156,6 +156,17 @@ public static class RouterConnectionProfiles
             (target, credential, token) => RouterOsReadRecovery.ReadResourcesPinnedAsync(target, credential, token, progress),
             cancellationToken);
 
+    public static Task<RouterOsSessionCount> ReadSavedSessionCountAsync(ManagedDatabaseSession session,
+        Guid expectedGeneration, Guid routerId, BackendKind backend, CancellationToken cancellationToken = default,
+        IProgress<RouterReadPhase>? progress = null)
+    {
+        if (backend is not (BackendKind.Hotspot or BackendKind.Pppoe))
+            throw new ArgumentOutOfRangeException(nameof(backend));
+        return ReadSavedAsync(session, expectedGeneration, routerId,
+            (target, credential, token) => RouterOsReadRecovery.ReadSessionCountPinnedAsync(backend, target, credential, token, progress),
+            cancellationToken);
+    }
+
     public static Task<RouterOsServiceProbe> ProbeSavedServiceAsync(ManagedDatabaseSession session,
         Guid expectedGeneration, Guid routerId, BackendKind backend, CancellationToken cancellationToken = default,
         IProgress<RouterReadPhase>? progress = null)
