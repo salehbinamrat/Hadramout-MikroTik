@@ -368,6 +368,35 @@ internal static class Program
             ReferenceEquals(tlsGrid, ordinaryGrid) || tlsGrid.Columns.Count != 5 || ordinaryGrid.Columns.Count != 5 ||
             window.FindName("WorkspaceProfilesRefreshStatus") is not System.Windows.Controls.TextBlock { Text: "لم تُقرأ قائمة الاتصالات بعد." })
             return false;
+        if (window.FindName("ModulePrint") is not System.Windows.Controls.TabItem printTab ||
+            window.FindName("PreviewPaperInput") is not System.Windows.Controls.ComboBox { SelectedIndex: 0 } paper ||
+            window.FindName("PreviewLandscapeInput") is not System.Windows.Controls.CheckBox orientation ||
+            window.FindName("PreviewCardWidthInput") is not System.Windows.Controls.TextBox cardWidth ||
+            window.FindName("PreviewPaperButton") is not System.Windows.Controls.Button preview ||
+            window.FindName("ResetPaperPreviewButton") is not System.Windows.Controls.Button resetPreview ||
+            window.FindName("PaperPreviewCanvas") is not System.Windows.Controls.Canvas canvas ||
+            window.FindName("PaperPreviewStatus") is not System.Windows.Controls.TextBlock paperStatus ||
+            window.FindName("ActualPrintButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("PrintPdfButton") is not System.Windows.Controls.Button { IsEnabled: false })
+            return false;
+        workspace.SelectedItem = printTab;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 32 || canvas.Width != 630 || canvas.Height != 891 ||
+            !paperStatus.Text.Contains("32", StringComparison.Ordinal)) return false;
+        orientation.IsChecked = true;
+        if (canvas.Children.Count != 0) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 30 || canvas.Width != 891 || canvas.Height != 630) return false;
+        paper.SelectedIndex = 2;
+        if (orientation.IsEnabled || orientation.IsChecked != false || canvas.Children.Count != 0) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 3 || canvas.Width != 174 || canvas.Height != 360) return false;
+        cardWidth.Text = "60";
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 0 || paperStatus.Text == "لم تُحسب المعاينة بعد.") return false;
+        resetPreview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (cardWidth.Text != "48" || paper.SelectedIndex != 0 || !orientation.IsEnabled ||
+            canvas.Children.Count != 0 || paperStatus.Text != "لم تُحسب المعاينة بعد.") return false;
         if (window.FindName("PlansCatalogGrid") is not System.Windows.Controls.DataGrid { IsReadOnly: true } ||
             window.FindName("BatchesCatalogGrid") is not System.Windows.Controls.DataGrid { IsReadOnly: true } ||
             window.FindName("PlansCatalogRefresh") is not System.Windows.Controls.Button { IsEnabled: false } ||
