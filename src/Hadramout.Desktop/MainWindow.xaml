@@ -182,7 +182,7 @@
          <Border Style="{StaticResource DashboardCardStyle}"><StackPanel><TextBlock Text="User Manager v7 — الحسابات المرئية" TextWrapping="Wrap" FontWeight="Bold"/><TextBlock Text="{Binding Text, ElementName=Um7ObservedCount}" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/><TextBlock Text="{Binding Text, ElementName=Um7ObservedStatus}" TextWrapping="Wrap"/><Button Content="فتح الخدمة" Tag="um7" Click="WorkspaceModule_Click"/></StackPanel></Border>
          <Border Style="{StaticResource DashboardCardStyle}"><StackPanel><TextBlock Text="PPPoE — الحسابات المرئية" TextWrapping="Wrap" FontWeight="Bold"/><TextBlock Text="{Binding Text, ElementName=PppoeObservedCount}" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/><TextBlock Text="{Binding Text, ElementName=PppoeObservedStatus}" TextWrapping="Wrap"/><Button Content="فتح الخدمة" Tag="pppoe" Click="WorkspaceModule_Click"/></StackPanel></Border>
         </UniformGrid>
-        <TextBlock Text="المتصلون الآن واستهلاك المعالج والذاكرة وحالة الكروت الفعلية: غير مقاسة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="3,0,3,6"/>
+        <TextBlock Text="المتصلون الآن وحالة الكروت الفعلية: غير مقاسة. أداء الراوتر يعرض آخر قراءة عند الطلب." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="3,0,3,6"/>
         <UniformGrid Columns="2">
          <Border Style="{StaticResource DashboardCardStyle}">
           <StackPanel>
