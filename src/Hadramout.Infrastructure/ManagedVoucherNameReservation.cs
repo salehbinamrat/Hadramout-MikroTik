@@ -268,7 +268,7 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
     [SupportedOSPlatform("windows")]
     internal int PrepareProtectedBatch(Guid expectedGeneration, VoucherNameScope scope, int count,
         VoucherGenerationOptions options, string profile, string? group, string? customer,
-        string? owner, CancellationToken cancellationToken)
+        string? owner, CancellationToken cancellationToken, Action<int>? afterPreparedRow = null)
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(options);
@@ -300,13 +300,13 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
                 break;
             default: throw new ArgumentException("Unsupported voucher service.");
         }
-        return PrepareBatch(expectedGeneration, scope, count, options, prepare, cancellationToken);
+        return PrepareBatch(expectedGeneration, scope, count, options, prepare, cancellationToken, afterPreparedRow);
     }
 
     private int PrepareBatch(Guid expectedGeneration, VoucherNameScope scope, int count,
         VoucherGenerationOptions options,
         Action<SqliteConnection, SqliteTransaction, Guid, GeneratedVoucher>? prepare,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, Action<int>? afterPreparedRow = null)
     {
         if (scope.RouterId == Guid.Empty || scope.BackendId == Guid.Empty ||
             scope.PlanId == Guid.Empty || scope.BatchId == Guid.Empty ||
@@ -328,6 +328,9 @@ internal sealed class ManagedVoucherNameReservation(ManagedDatabaseSession sessi
                 cancellationToken);
             if (result.State != VoucherNameReservationState.Reserved)
                 throw new InvalidOperationException("Local batch preparation could not reserve every name.");
+            // Internal test seam: observes a completed row inside the uncommitted transaction.
+            // Public local preparation never supplies this callback.
+            afterPreparedRow?.Invoke(i + 1);
         }
         cancellationToken.ThrowIfCancellationRequested();
         tx.Commit();
