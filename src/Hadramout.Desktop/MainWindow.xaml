@@ -121,44 +121,72 @@
                  ItemContainerStyle="{StaticResource WorkspaceNavigationItemStyle}"
                  AutomationProperties.Name="القائمة الجانبية للوحة العمل">
       <TabItem x:Name="WorkspaceOverviewTab" Header="الرئيسية">
+       <TabItem.Resources>
+        <!-- UI-01: native dashboard foundation from the approved v1.0 reference. -->
+        <Style x:Key="DashboardCardStyle" TargetType="Border">
+         <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+         <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}"/>
+         <Setter Property="BorderThickness" Value="1,1,1,3"/>
+         <Setter Property="CornerRadius" Value="9"/>
+         <Setter Property="Padding" Value="12"/>
+         <Setter Property="Margin" Value="3"/>
+        </Style>
+        <Style x:Key="DashboardSectionTitleStyle" TargetType="TextBlock">
+         <Setter Property="FontSize" Value="18"/>
+         <Setter Property="FontWeight" Value="Bold"/>
+         <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+         <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+       </TabItem.Resources>
        <StackPanel Margin="12">
+        <TextBlock Text="الرئيسية" FontSize="24" FontWeight="Bold" Margin="3,0,3,8"/>
+        <Border Style="{StaticResource DashboardCardStyle}" BorderBrush="#397FC4">
+         <StackPanel>
+          <TextBlock Text="آخر تحقق من الاتصال" Style="{StaticResource DashboardSectionTitleStyle}"/>
         <TextBlock x:Name="ConnectedRouterText" Margin="0,2,0,6" FontSize="16" TextWrapping="Wrap"/>
         <TextBlock x:Name="ConnectedVersionText" FlowDirection="LeftToRight" FontSize="18" FontWeight="Bold" Margin="0,4,0,8" TextWrapping="Wrap"/>
         <TextBlock Text="هذه نتيجة التحقق الأخير من الراوتر. لا تعرض اللوحة قياسات أو جلسات مباشرة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
-        <TextBlock Text="ملخص قاعدة البيانات المحلية" FontSize="18" FontWeight="Bold" Margin="0,16,0,6"/>
+         </StackPanel>
+        </Border>
+        <WrapPanel Margin="3,8,3,0">
+         <Button Content="الاتصالات المحفوظة" Click="WorkspaceSaved_Click"/>
+         <Button Content="الباقات المحلية" Click="OpenPlans_Click"/>
+         <Button Content="أدوات التشخيص" Click="WorkspaceService_Click"/>
+        </WrapPanel>
+        <TextBlock Text="ملخص قاعدة البيانات المحلية" Style="{StaticResource DashboardSectionTitleStyle}" Margin="3,16,3,6"/>
         <TextBlock Text="تشمل الأعداد جميع المواقع المسجلة في البرنامج، وليست إحصائيات الراوتر الحالي. الحجز لا يعني إنشاء كرت على الراوتر." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
         <UniformGrid Columns="2" Margin="0,8,0,6">
-         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="3" Background="{StaticResource SurfaceBrush}">
+         <Border Style="{StaticResource DashboardCardStyle}">
           <StackPanel>
            <TextBlock Text="المواقع المحلية" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
            <TextBlock x:Name="LocalSitesCount" Text="—" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/>
           </StackPanel>
          </Border>
-         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="3" Background="{StaticResource SurfaceBrush}">
+         <Border Style="{StaticResource DashboardCardStyle}">
           <StackPanel>
            <TextBlock Text="الراوترات المسجلة" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
            <TextBlock x:Name="LocalRoutersCount" Text="—" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/>
           </StackPanel>
          </Border>
-         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="3" Background="{StaticResource SurfaceBrush}">
+         <Border Style="{StaticResource DashboardCardStyle}">
           <StackPanel>
            <TextBlock Text="الخدمات المسجلة" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
            <TextBlock x:Name="LocalBackendsCount" Text="—" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/>
           </StackPanel>
          </Border>
-         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="3" Background="{StaticResource SurfaceBrush}">
+         <Border Style="{StaticResource DashboardCardStyle}">
           <StackPanel>
            <TextBlock Text="الباقات المحلية" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
            <TextBlock x:Name="LocalPlansCount" Text="—" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/>
           </StackPanel>
          </Border>
-         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="3" Background="{StaticResource SurfaceBrush}">
+         <Border Style="{StaticResource DashboardCardStyle}">
           <StackPanel>
            <TextBlock Text="الدفعات المحلية" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
            <TextBlock x:Name="LocalBatchesCount" Text="—" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/>
           </StackPanel>
          </Border>
-         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="3" Background="{StaticResource SurfaceBrush}">
+         <Border Style="{StaticResource DashboardCardStyle}">
           <StackPanel>
            <TextBlock Text="الأسماء المحجوزة محلياً" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
            <TextBlock x:Name="LocalReservedCount" Text="—" FontSize="24" FontWeight="Bold" FlowDirection="LeftToRight" TextAlignment="Right"/>
@@ -167,7 +195,34 @@
         </UniformGrid>
         <TextBlock x:Name="LocalInventoryStatus" Text="لم تُقرأ البيانات المحلية بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
         <Button x:Name="LocalInventoryButton" Content="تحديث الملخص المحلي" Click="LocalInventory_Click" IsEnabled="False" HorizontalAlignment="Right" Margin="0,8,0,0"/>
-        <TextBlock Text="المتصلون الآن واستهلاك المعالج والذاكرة وحالة الكروت الفعلية: غير مقاسة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="0,8,0,0"/>
+        <TextBlock Text="حالة الراوتر والخدمات" Style="{StaticResource DashboardSectionTitleStyle}" Margin="3,16,3,4"/>
+        <TextBlock Text="المتصلون الآن واستهلاك المعالج والذاكرة وحالة الكروت الفعلية: غير مقاسة." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="3,0,3,6"/>
+        <UniformGrid Columns="2">
+         <Border Style="{StaticResource DashboardCardStyle}">
+          <StackPanel>
+           <TextBlock Text="المتصلون الآن" TextWrapping="Wrap" FontWeight="Bold"/>
+           <TextBlock Text="غير مقاس" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="0,4,0,0"/>
+          </StackPanel>
+         </Border>
+         <Border Style="{StaticResource DashboardCardStyle}">
+          <StackPanel>
+           <TextBlock Text="أداء الراوتر" TextWrapping="Wrap" FontWeight="Bold"/>
+           <TextBlock Text="المعالج والذاكرة: غير مقاس" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="0,4,0,0"/>
+          </StackPanel>
+         </Border>
+         <Border Style="{StaticResource DashboardCardStyle}">
+          <StackPanel>
+           <TextBlock Text="حالة الكروت الفعلية" TextWrapping="Wrap" FontWeight="Bold"/>
+           <TextBlock Text="غير مقاسة" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="0,4,0,0"/>
+          </StackPanel>
+         </Border>
+         <Border Style="{StaticResource DashboardCardStyle}">
+          <StackPanel>
+           <TextBlock Text="أكثر الباقات استخداماً" TextWrapping="Wrap" FontWeight="Bold"/>
+           <TextBlock Text="لا توجد قراءة مؤكدة" TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}" Margin="0,4,0,0"/>
+          </StackPanel>
+         </Border>
+        </UniformGrid>
        </StackPanel>
       </TabItem>
       <TabItem x:Name="WorkspaceConnectionsTab" Header="الشبكات والاتصالات">
