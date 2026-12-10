@@ -1000,7 +1000,8 @@ public partial class MainWindow : Window
                 : await RouterConnectionProfiles.CheckSavedOrdinaryAsync(session, session.Generation, profile.RouterId,
                     profile.Host, profile.Port, cancellation.Token, observation);
             cancellation.Token.ThrowIfCancellationRequested();
-            ResultText.Text = FormatResult(result);
+            ResultText.Text = choice.Tls ? FormatResult(result) :
+                "اكتمل فحص API العادي. RouterOS: " + result.Version + "؛ لم يتم التحقق من هوية الراوتر بشهادة.";
             if (result.SupportedFamily)
             {
                 ShowLoginResult(profile.Host, result, choice.Tls);
@@ -1266,7 +1267,11 @@ public partial class MainWindow : Window
                 "أُغلق اتصال القراءة؛ لم يتم التحقق من هوية الراوتر بشهادة.";
             if (result.SupportedFamily)
             {
+                // The authenticated read is complete. Local persistence is atomic and
+                // no longer cancellable mid-commit; closing still waits for cleanup.
+                CancelButton.IsEnabled = false;
                 string saved = remember ? await RememberSuccessfulLoginAsync(host, port, tls, name, pin, ca, username, password, vpn) : "";
+                if (closeRequested) return;
                 ShowLoginResult(host, result, tls);
                 entered = true;
                 ResultText.Text = (tls ? "تم قبول الدخول والتحقق من الشهادة." : "تم قبول الدخول عبر API العادي؛ لا توجد جلسة نشطة الآن.") + saved;
@@ -1308,6 +1313,11 @@ public partial class MainWindow : Window
             SetBusy(false);
             if (closeRequested) Close();
         }
+        // These are separate bounded local reads, not a snapshot of live router data.
+        if (closeRequested || ConnectedView.Visibility != Visibility.Visible || IsBusy) return;
+        await LoadWorkspaceCatalogAsync(session, false, 0, "");
+        if (closeRequested || ConnectedView.Visibility != Visibility.Visible || IsBusy) return;
+        await LoadWorkspaceCatalogAsync(session, true, 0, "");
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e)
@@ -1325,7 +1335,8 @@ public partial class MainWindow : Window
         activeCheck?.Cancel();
     }
 
-    // No immutable plaintext password string; clear both temporary buffers.
+    // The authentication encoder avoids immutable plaintext copies; the optional
+    // explicit reveal control is a separate UI path. Clear both temporary buffers.
     private static byte[] EncodeSecret(SecureString secret)
     {
         char[] chars = new char[secret.Length];
