@@ -844,6 +844,10 @@ public partial class MainWindow : Window
         SavedCheckButton.IsEnabled = enabled;
         InventoryButton.IsEnabled = enabled;
         ServiceButton.IsEnabled = enabled;
+        if (RouterPackagesReadButton is not null)
+            RouterPackagesReadButton.IsEnabled = enabled && ConnectedView.Visibility == Visibility.Visible;
+        if (WorkspacePackageTargetInput is not null)
+            WorkspacePackageTargetInput.IsEnabled = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
         if (HotspotReadButton is not null && Um6ReadButton is not null && Um7ReadButton is not null && PppoeReadButton is not null)
             HotspotReadButton.IsEnabled = Um6ReadButton.IsEnabled = Um7ReadButton.IsEnabled = PppoeReadButton.IsEnabled =
                 enabled && ConnectedView.Visibility == Visibility.Visible;
@@ -1057,9 +1061,74 @@ public partial class MainWindow : Window
             result => FormatResult(result) + Environment.NewLine + "لم يتم توثيق هوية الراوتر بشهادة.", profile);
     }
 
-    private async void Inventory_Click(object sender, RoutedEventArgs e) =>
+    private void WorkspacePackagesPage_Click(object sender, RoutedEventArgs e)
+    {
+        if (!IsBusy && ConnectedView.Visibility == Visibility.Visible)
+            WorkspaceTabs.SelectedItem = WorkspaceServicesTab;
+    }
+
+    private async void WorkspacePackagesRead_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible || database is null ||
+            SavedRouterInput.SelectedItem is not SavedRouterProfile { HasStoredCredentials: true } profile) return;
+        if (!ConfirmLogin(profile.Host, profile.Port, true)) return;
+        SavedConsent.IsChecked = true;
+        await ReadPackagesObservationAsync();
+    }
+
+    private async void Inventory_Click(object sender, RoutedEventArgs e)
+    {
+        if (SavedConsent.IsChecked != true) { ResultText.Text = "أكد صلاحية الفحص للراوتر المختار."; return; }
+        await ReadPackagesObservationAsync();
+    }
+
+    private async Task ReadPackagesObservationAsync()
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible || database is null ||
+            SavedConsent.IsChecked != true || SavedRouterInput.SelectedItem is not SavedRouterProfile { HasStoredCredentials: true }) return;
+        ResetPackagesObservation();
+        RouterPackagesStatus.Text = "جارٍ قراءة الحزم من الراوتر المحدد...";
         await RunSavedReadAsync((session, id, token, progress) => RouterConnectionProfiles.DiscoverSavedAsync(
-            session, session.Generation, id, token, progress), FormatInventory);
+            session, session.Generation, id, token, progress), FormatInventory,
+            completed: (result, profile) => ShowPackagesObservation(result, profile, DateTimeOffset.UtcNow),
+            failed: () => { ResetPackagesObservation(); RouterPackagesStatus.Text = "لم تكتمل قراءة الحزم؛ الحالة غير معروفة."; });
+    }
+
+    private sealed record PackageDisplayRow(string Name, string Version, string State, string Scheduled);
+
+    internal void ResetPackagesObservation()
+    {
+        if (RouterPackagesGrid is null) return;
+        RouterPackagesGrid.ItemsSource = null;
+        RouterPackagesVersion.Text = "إصدار الحزم: غير مقروء";
+        RouterPackagesUmState.Text = "User Manager: غير مقروء";
+        RouterPackagesStatus.Text = "لم تُقرأ الحزم بعد.";
+    }
+
+    internal void ShowPackagesObservation(RouterOsInventory result, SavedRouterProfile profile, DateTimeOffset observedAt)
+    {
+        if (ConnectedView.Visibility != Visibility.Visible) return;
+        ResetPackagesObservation();
+        RouterPackagesVersion.Text = "RouterOS: " + result.Version;
+        RouterPackagesStatus.Text = profile.DisplayName + " — " +
+            observedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture);
+        if (result.Family == RouterOsFamily.Unsupported)
+        {
+            RouterPackagesStatus.Text += Environment.NewLine + "عائلة غير مدعومة؛ لم تُقرأ الحزم.";
+            return;
+        }
+        RouterPackagesUmState.Text = result.UserManagerPackage switch
+        {
+            UserManagerPackageState.InstalledEnabled => "User Manager: حزمة متطابقة ومفعلة حسب القراءة.",
+            UserManagerPackageState.DisabledOrAvailable => "User Manager: الحزمة معطلة أو متاحة فقط حسب القراءة.",
+            UserManagerPackageState.NotListed => "User Manager: لم تظهر الحزمة في القراءة.",
+            _ => "User Manager: حالة الحزمة غير مؤكدة."
+        };
+        RouterPackagesGrid.ItemsSource = result.Packages.Select(p => new PackageDisplayRow(
+            p.Name, p.Version ?? "—", p.Disabled switch { true => "معطلة", false => "غير معطلة", _ => "غير معروف" },
+            string.IsNullOrEmpty(p.Scheduled) ? "—" : p.Scheduled)).ToArray();
+        RouterPackagesStatus.Text += Environment.NewLine + "الحزم المرئية: " + result.Packages.Count.ToString(CultureInfo.InvariantCulture);
+    }
 
     private (TextBlock Count, TextBlock Status) ServiceObservationControls(BackendKind kind) => kind switch
     {
@@ -1072,6 +1141,7 @@ public partial class MainWindow : Window
 
     internal void ResetServiceObservations()
     {
+        ResetPackagesObservation();
         foreach (var kind in new[] { BackendKind.Hotspot, BackendKind.UserManager6, BackendKind.UserManager7, BackendKind.Pppoe })
         {
             var (count, status) = ServiceObservationControls(kind);
