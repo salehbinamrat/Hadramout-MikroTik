@@ -8,10 +8,11 @@ namespace Hadramout.Core.Tests;
 public sealed partial class DatabaseDurabilityTests
 {
     [Theory]
-    [InlineData(VoucherLoginMode.UsernameOnly)]
-    [InlineData(VoucherLoginMode.Different)]
+    [InlineData(VoucherLoginMode.UsernameOnly, 1_000)]
+    [InlineData(VoucherLoginMode.Different, 1_000)]
+    [InlineData(VoucherLoginMode.UsernameOnly, 10_000)]
     [SupportedOSPlatform("windows")]
-    public void LocalHotspotBatchAccumulatesThousandThroughBoundedOperations(VoucherLoginMode mode)
+    public void LocalHotspotBatchAccumulatesThroughBoundedOperations(VoucherLoginMode mode, int total)
     {
         using var file = new TestFile();
         using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
@@ -26,7 +27,6 @@ public sealed partial class DatabaseDurabilityTests
             EnrollIntentTarget(session.DatabasePath, router);
 
         const int perOperation = 100;
-        const int total = 1000;
         for (int committed = 0; committed < total; committed += perOperation)
         {
             int prepared = protectedMode
