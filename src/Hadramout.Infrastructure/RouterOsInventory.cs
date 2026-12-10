@@ -11,6 +11,16 @@ public enum RouterOsServiceProbeState { NotApplicable, Readable, Rejected, Conne
 public sealed record RouterOsServiceProbe(BackendKind Backend, RouterOsFamily Family,
     RouterOsServiceProbeState State, long? AccountCount = null, int? TrapCategory = null);
 
+// Separate aggregate session observation; not an account count or unique subscriber count.
+public sealed record RouterOsSessionCount(BackendKind Backend, RouterOsFamily Family,
+    RouterOsServiceProbeState State, long? SessionCount = null)
+{
+    public long? ConfirmedCount => Family is RouterOsFamily.V6 or RouterOsFamily.V7 &&
+        Backend is BackendKind.Hotspot or BackendKind.Pppoe &&
+        State == RouterOsServiceProbeState.Readable && SessionCount is long count && count >= 0
+        ? count : null;
+}
+
 // Package evidence is not proof of service availability, license or command permissions.
 public sealed record RouterOsInventory(string Version, RouterOsFamily Family,
     IReadOnlyList<RouterOsPackage> Packages, UserManagerPackageState UserManagerPackage)
