@@ -149,9 +149,9 @@
          </StackPanel>
         </Border>
         <WrapPanel Margin="3,8,3,0">
-         <Button Content="الاتصالات المحفوظة" Click="WorkspaceSaved_Click"/>
-         <Button Content="الباقات المحلية" Click="OpenPlans_Click"/>
-         <Button Content="أدوات التشخيص" Click="WorkspaceService_Click"/>
+         <Button x:Name="DashboardConnectionsButton" Content="الاتصالات المحفوظة" Click="DashboardConnections_Click"/>
+         <Button x:Name="DashboardPlansButton" Content="الباقات المحلية" Click="OpenPlans_Click"/>
+         <Button x:Name="DashboardDiagnosticsButton" Content="أدوات التشخيص" Click="DashboardDiagnostics_Click"/>
         </WrapPanel>
         <TextBlock Text="ملخص قاعدة البيانات المحلية" Style="{StaticResource DashboardSectionTitleStyle}" Margin="3,16,3,6"/>
         <TextBlock Text="تشمل الأعداد جميع المواقع المسجلة في البرنامج، وليست إحصائيات الراوتر الحالي. الحجز لا يعني إنشاء كرت على الراوتر." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
