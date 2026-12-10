@@ -48,6 +48,7 @@ public partial class MainWindow : Window
         PinInput.TextChanged += ConnectionIdentityChanged;
         CaPathInput.TextChanged += ConnectionIdentityChanged;
         PasswordInput.PasswordChanged += DirectPasswordChanged;
+        SavedLoginInput.SelectionChanged += (_, _) => UpdateSavedLoginAction();
         ServiceInput.SelectionChanged += SavedServiceChanged;
         OrdinarySavedList.SelectionChanged += OrdinarySavedSelectionChanged;
         LocalRouteInput.Checked += RouteChanged;
@@ -92,10 +93,10 @@ public partial class MainWindow : Window
     // a subsequently edited target. Do not keep an earlier success visible.
     private void ConnectionIdentityChanged(object sender, TextChangedEventArgs e)
     {
-        LabConsent.IsChecked = false;
+
         DiagnosticMetricsText.Text = string.Empty;
         if (!IsBusy)
-            ResultText.Text = "تغيرت بيانات الاتصال. أكد صلاحية الفحص من جديد؛ لا يوجد اتصال نشط.";
+            ResultText.Text = "تغيرت بيانات الاتصال؛ لا يوجد اتصال نشط.";
     }
 
     // Ignore programmatic password clearing during an operation so that an
@@ -103,17 +104,52 @@ public partial class MainWindow : Window
     private void DirectPasswordChanged(object sender, RoutedEventArgs e)
     {
         if (IsBusy || clearingDirectPassword) return;
-        LabConsent.IsChecked = false;
+        HidePassword();
+
         DiagnosticMetricsText.Text = string.Empty;
-        ResultText.Text = "تغيرت بيانات الدخول. أكد صلاحية الفحص من جديد؛ لا يوجد اتصال نشط.";
+        ResultText.Text = "تغيرت بيانات الدخول؛ لا يوجد اتصال نشط.";
     }
 
     private void ClearDirectPassword()
     {
         clearingDirectPassword = true;
-        try { PasswordInput.Clear(); }
+        try { HidePassword(); PasswordInput.Clear(); }
         finally { clearingDirectPassword = false; }
     }
+
+    private void HidePassword()
+    {
+        RevealedPasswordInput.Clear();
+        RevealedPasswordInput.Visibility = Visibility.Collapsed;
+        PasswordInput.Visibility = Visibility.Visible;
+        PasswordEyeSlash.Visibility = Visibility.Collapsed;
+        PasswordEyeButton.ToolTip = "إظهار كلمة المرور";
+        System.Windows.Automation.AutomationProperties.SetName(PasswordEyeButton, "إظهار كلمة المرور");
+    }
+
+    private void PasswordEye_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy) return;
+        if (RevealedPasswordInput.Visibility == Visibility.Visible) { HidePassword(); return; }
+        // Explicit user-requested visual disclosure only. WPF uses a managed
+        // string for text display; clear the control on hide/deactivation/use.
+        RevealedPasswordInput.Text = PasswordInput.Password;
+        PasswordInput.Visibility = Visibility.Collapsed;
+        RevealedPasswordInput.Visibility = Visibility.Visible;
+        PasswordEyeSlash.Visibility = Visibility.Visible;
+        PasswordEyeButton.ToolTip = "إخفاء كلمة المرور";
+        System.Windows.Automation.AutomationProperties.SetName(PasswordEyeButton, "إخفاء كلمة المرور");
+    }
+
+    private void Window_Deactivated(object? sender, EventArgs e) => HidePassword();
+
+    private sealed record SavedLoginChoice(SavedRouterProfile Profile, bool Tls)
+    {
+        public string DisplayName => (Tls ? "API-SSL — " : "API — ") + Profile.DisplayName;
+    }
+
+    private void UpdateSavedLoginAction() => SavedLoginButton.IsEnabled =
+        !IsBusy && database is not null && SavedLoginInput.SelectedItem is SavedLoginChoice { Profile.HasStoredCredentials: true };
 
     private void SavedServiceChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -126,20 +162,20 @@ public partial class MainWindow : Window
     {
         database = session ?? throw new ArgumentNullException(nameof(session));
         SavedPanel.IsEnabled = true;
-        SaveButton.IsEnabled = true;
+        RememberLoginInput.IsEnabled = true;
     }
 
     private bool IsBusy => activeCheck is not null || localOperation;
 
     private void RouteChanged(object sender, RoutedEventArgs e)
     {
-        LabConsent.IsChecked = false;
+
         ClearDirectPassword();
         RouteHint.Text = VpnRouteInput.IsChecked == true
             ? "استخدم عنوان الراوتر الخاص عبر VPN مشفر متصل مسبقاً؛ البرنامج لا ينشئ النفق."
             : "استخدم عنوان الراوتر الخاص عبر الشبكة المحلية الموثوقة.";
         DiagnosticMetricsText.Text = string.Empty;
-        ResultText.Text = "أدخل بيانات الاتصال وأكد صلاحية القراءة.";
+        ResultText.Text = "أدخل بيانات الاتصال.";
     }
 
     internal void ShowLoginResult(string host, RouterConnectionResult result, bool tls = false)
@@ -171,7 +207,8 @@ public partial class MainWindow : Window
         WorkspaceRefreshProfilesButton.IsEnabled = LocalInventoryButton.IsEnabled;
         PlansCatalogRefresh.IsEnabled = BatchesCatalogRefresh.IsEnabled = LocalInventoryButton.IsEnabled;
         UpdateLocalAdminActions();
-        CheckButton.Visibility = SaveButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
+        CheckButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
+        HidePassword();
     }
 
     private void ReturnLogin_Click(object sender, RoutedEventArgs e) => ReturnToLogin();
@@ -236,7 +273,8 @@ public partial class MainWindow : Window
     private void OpenSavedTools(bool services)
     {
         if (IsBusy) return;
-        ReturnToLogin();
+        if (ConnectedView.Visibility != Visibility.Visible) return;
+        WorkspaceTabs.SelectedItem = WorkspaceDiagnosticsTab;
         SavedConsent.IsChecked = false;
         SavedExpander.IsExpanded = true;
         if (services)
@@ -264,9 +302,11 @@ public partial class MainWindow : Window
         HeaderSubtitle.Text = "تسجيل الدخول إلى الراوتر • RouterOS v6 / v7";
         ConnectedRouterText.Text = ConnectedVersionText.Text = WorkspaceTransportText.Text = string.Empty;
         LoginForm.Visibility = CheckButton.Visibility = CancelButton.Visibility = Visibility.Visible;
-        SaveButton.Visibility = Visibility.Visible;
+        RememberLoginInput.IsChecked = false;
+        SavedLoginInput.SelectedIndex = -1;
+        SavedExpander.IsExpanded = ServiceExpander.IsExpanded = false;
         ClearDirectPassword();
-        LabConsent.IsChecked = false;
+
         DiagnosticMetricsText.Text = string.Empty;
         DiagnosticsExpander.IsExpanded = false;
         ResultText.Text = "أدخل بيانات الراوتر ثم اضغط اتصال.";
@@ -766,7 +806,9 @@ public partial class MainWindow : Window
         ReturnLoginButton.IsEnabled = !busy;
         SavedPanel.IsEnabled = !busy && database is not null;
         CheckButton.IsEnabled = !busy;
-        SaveButton.IsEnabled = !busy && database is not null;
+        RememberLoginInput.IsEnabled = !busy && database is not null;
+        UpdateSavedLoginAction();
+        CancelButton.Visibility = ConnectedView.Visibility == Visibility.Visible && !cancellable ? Visibility.Collapsed : Visibility.Visible;
         UpdateSavedActions(busy);
         CancelButton.IsEnabled = busy && cancellable;
     }
@@ -811,6 +853,10 @@ public partial class MainWindow : Window
         var lists = await Task.Run(() => (Tls: RouterConnectionProfiles.List(session, session.Generation),
             Ordinary: RouterConnectionProfiles.ListOrdinary(session, session.Generation)));
         var rows = lists.Tls;
+        SavedLoginInput.ItemsSource = rows.Select(p => new SavedLoginChoice(p, true))
+            .Concat(lists.Ordinary.Select(p => new SavedLoginChoice(p, false))).ToArray();
+        SavedLoginInput.SelectedIndex = -1;
+        UpdateSavedLoginAction();
         PlanRouterInput.ItemsSource = rows.Concat(lists.Ordinary).DistinctBy(x => x.RouterId).ToArray();
         PlanRouterInput.SelectedIndex = -1;
         OrdinarySavedList.ItemsSource = lists.Ordinary;
@@ -838,6 +884,7 @@ public partial class MainWindow : Window
         catch (Exception)
         {
             SavedRouterInput.ItemsSource = null;
+            SavedLoginInput.ItemsSource = null;
             PlanRouterInput.ItemsSource = null;
             SavedListStatus.Text = "تعذر قراءة قائمة الراوترات المحفوظة. لم يُجرَ أي اتصال.";
             OrdinarySavedList.ItemsSource = null;
@@ -862,16 +909,16 @@ public partial class MainWindow : Window
         bool tls = UseTlsInput.IsChecked == true;
         if (PortInput.Text == (tls ? "8728" : "8729")) PortInput.Text = tls ? "8729" : "8728";
         SecurityExpander.IsExpanded = false;
-        SaveDetailsExpander.IsExpanded = false;
+
         SecurityExpander.Visibility = tls ? Visibility.Visible : Visibility.Collapsed;
-        LabConsent.IsChecked = false;
+
         ClearDirectPassword();
         ResultText.Text = tls ? "اختر بيانات الشهادة للاتصال المشفر." :
             "API العادي: قراءة فقط عبر شبكة محلية موثوقة أو VPN قائم. لا يتطلب شهادة.";
         SetBusy(false);
     }
 
-    private bool TryReadEndpoint(bool forSave, out int port)
+    private bool TryReadEndpoint(out int port)
     {
         port = 0;
         if (string.IsNullOrWhiteSpace(HostInput.Text) || string.IsNullOrWhiteSpace(UsernameInput.Text) ||
@@ -893,98 +940,82 @@ public partial class MainWindow : Window
             ResultText.Text = "أكمل إعدادات الأمان لأول اتصال: شهادة CA وبصمة متحقق منها. اسم الشهادة اختياري إذا طابق العنوان.";
             return false;
         }
-        if (forSave && (string.IsNullOrWhiteSpace(SiteInput.Text) || string.IsNullOrWhiteSpace(RouterNameInput.Text)))
-        {
-            SaveDetailsExpander.IsExpanded = true;
-            ResultText.Text = "أدخل اسم الموقع واسم الراوتر للحفظ فقط.";
-            return false;
-        }
-        if (LabConsent.IsChecked != true)
-        {
-            ResultText.Text = "أكد أن الراوتر معزول ومصرح بفحصه للقراءة فقط.";
-            return false;
-        }
         return true;
     }
 
-    private async void Save_Click(object sender, RoutedEventArgs e)
+    private bool ConfirmLogin(string host, int port, bool tls) => MessageBox.Show(this,
+        "اتصال بـ " + host + ":" + port.ToString(CultureInfo.InvariantCulture) +
+        "؟ أكد أن الراوتر مصرح لك بفحصه ومعزول وعلى مسار موثوق." +
+        (tls ? "" : "\nAPI العادي لا يشفّر الاتصال."),
+        "تأكيد الاتصال", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+        MessageBoxResult.No) == MessageBoxResult.Yes;
+
+    // Save only after successful supported-family authentication. Never replace
+    // previously stored trust or credentials; select existing record separately.
+    private async Task<string> RememberSuccessfulLoginAsync(string host, int port, bool tls, string name,
+        string pin, byte[]? ca, byte[] username, byte[] password, bool vpn)
     {
-        if (IsBusy || database is not ManagedDatabaseSession session) return;
-        ResultText.Text = "لم تُحفظ بيانات جديدة.";
-        if (!TryReadEndpoint(forSave: true, out int port))
-        {
-            ClearDirectPassword();
-            return;
-        }
-        bool tls = UseTlsInput.IsChecked == true;
-        string consent = tls
-            ? "حفظ بيانات هذا الراوتر الجديد محلياً وتشفير بيانات الاعتماد لحساب Windows الحالي؟ الحفظ لا يتصل بالراوتر ولا يستبدل سجلاً قائماً."
-            : "حفظ بيانات هذا الراوتر الجديد محلياً؟ تُشفّر بيانات الاعتماد على الجهاز فقط. API العادي لا يشفّر الاتصال نفسه؛ استخدمه على شبكة موثوقة أو عبر VPN قائم. الحفظ لا يتصل بالراوتر.";
-        if (MessageBox.Show(this, consent,
-            "تأكيد الحفظ المحلي", MessageBoxButton.YesNo, MessageBoxImage.Question,
-            MessageBoxResult.No) != MessageBoxResult.Yes)
-        {
-            ClearDirectPassword();
-            LabConsent.IsChecked = false;
-            return;
-        }
-        string site = SiteInput.Text, router = RouterNameInput.Text, host = HostInput.Text;
-        string name = CertificateName, pin = PinInput.Text, path = CaPathInput.Text;
-        byte[] username = Encoding.UTF8.GetBytes(UsernameInput.Text), password = [];
-        localOperation = true;
-        SetBusy(true);
-        bool committed = false;
+        if (database is not ManagedDatabaseSession session) return " تعذر الحفظ المحلي.";
         try
         {
-            using (SecureString secret = PasswordInput.SecurePassword)
-                password = EncodeSecret(secret);
-            ClearDirectPassword();
             Guid generation = session.Generation;
-            Guid id;
-            if (tls)
-            {
-                byte[] ca = await Task.Run(() => ReadCaAsync(path, CancellationToken.None));
-                id = await Task.Run(() => RouterConnectionProfiles.SaveNew(session, generation,
-                    site, router, host, port, name, pin, ca, username, password));
-            }
-            else
-            {
-                id = await Task.Run(() => RouterConnectionProfiles.SaveNewOrdinary(session, generation,
-                    site, router, host, port, username, password));
-            }
-            committed = true;
-            CryptographicOperations.ZeroMemory(username);
-            CryptographicOperations.ZeroMemory(password);
-            await LoadProfilesAsync(session, id);
-            SavedExpander.IsExpanded = true;
-            ResultText.Text = tls
-                ? "تم الحفظ المحلي المشفر. لم يحدث أي اتصال بالراوتر؛ اختر فحصه بشكل مستقل."
-                : "تم حفظ عنوان API العادي وبياناته محلياً. لم يحدث أي اتصال بالراوتر.";
+            var existing = await Task.Run(() => tls ? RouterConnectionProfiles.List(session, generation) :
+                RouterConnectionProfiles.ListOrdinary(session, generation));
+            if (existing.Any(p => string.Equals(p.Host, host, StringComparison.OrdinalIgnoreCase) && p.Port == port))
+                return " يوجد اتصال محفوظ لهذا العنوان والمنفذ؛ لم تُستبدل بياناته.";
+            string site = vpn ? "اتصالات VPN" : "اتصالات محلية";
+            string router = host.Length <= 128 ? host : "راوتر محفوظ";
+            if (tls && ca is not null)
+                await Task.Run(() => RouterConnectionProfiles.SaveNew(session, generation, site, router,
+                    host, port, name, pin, ca, username, password));
+            else if (!tls)
+                await Task.Run(() => RouterConnectionProfiles.SaveNewOrdinary(session, generation, site, router,
+                    host, port, username, password));
+            else return " لم تُحفظ بيانات الاتصال.";
         }
-        catch (Exception ex)
+        catch (Exception) { return " نجح الدخول لكن تعذر تأكيد الحفظ المحلي؛ تحقق من السجلات قبل التكرار."; }
+        try { await LoadProfilesAsync(session); }
+        catch (Exception) { return " تم الحفظ، لكن تعذر تحديث القائمة المحلية."; }
+        return " تم حفظ بيانات الدخول محلياً.";
+    }
+
+    private async void SavedLogin_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || database is not ManagedDatabaseSession session ||
+            SavedLoginInput.SelectedItem is not SavedLoginChoice { Profile.HasStoredCredentials: true } choice)
+            return;
+        var profile = choice.Profile;
+        if (!ConfirmLogin(profile.Host, profile.Port, choice.Tls)) return;
+        ClearDirectPassword();
+        using var cancellation = new CancellationTokenSource();
+        activeCheck = cancellation;
+        SetBusy(true, cancellable: true);
+        ResultText.Text = "جارٍ التحقق من الاتصال المحفوظ...";
+        var observation = new RouterReadObservation(CreateReadProgress(cancellation, choice.Tls));
+        bool entered = false;
+        try
         {
-            if (committed)
+            var result = choice.Tls
+                ? await RouterConnectionProfiles.CheckSavedAsync(session, session.Generation, profile.RouterId, cancellation.Token, observation)
+                : await RouterConnectionProfiles.CheckSavedOrdinaryAsync(session, session.Generation, profile.RouterId,
+                    profile.Host, profile.Port, cancellation.Token, observation);
+            cancellation.Token.ThrowIfCancellationRequested();
+            ResultText.Text = FormatResult(result);
+            if (result.SupportedFamily)
             {
-                SavedRouterInput.ItemsSource = null;
-                SavedListStatus.Text = "تم الحفظ ولكن تعذر تحديث القائمة. استخدم تحديث القائمة.";
-                OrdinarySavedList.ItemsSource = null;
-                OrdinarySavedStatus.Text = SavedListStatus.Text;
-                ResultText.Text = "تم الحفظ بالفعل. لا تكرر التسجيل؛ حدث القائمة.";
+                ShowLoginResult(profile.Host, result, choice.Tls);
+                entered = true;
             }
-            else ResultText.Text = ex is SqliteException { SqliteErrorCode: 19 }
-                ? "رُفض الحفظ بسبب تعارض البيانات أو قيد سلامة. لم يُستبدل أي راوتر."
-                : "تعذر حفظ البيانات المحلية بأمان. لم يتم تأكيد الحفظ.";
         }
+        catch (Exception ex) { ResultText.Text = choice.Tls ? DescribeCheckError(ex) : DescribeOrdinaryApiError(ex); }
         finally
         {
-            CryptographicOperations.ZeroMemory(username);
-            CryptographicOperations.ZeroMemory(password);
-            ClearDirectPassword();
-            LabConsent.IsChecked = false;
-            localOperation = false;
+            AppendReadMetrics(observation.Snapshot());
+            activeCheck = null;
             SetBusy(false);
             if (closeRequested) Close();
         }
+        if (entered && !closeRequested) await LoadInitialLocalDataAsync();
     }
 
     private async void SavedCheck_Click(object sender, RoutedEventArgs e) =>
@@ -1190,7 +1221,7 @@ public partial class MainWindow : Window
         if (IsBusy) return;
         DiagnosticMetricsText.Text = string.Empty;
         ResultText.Text = "لم يُنفذ فحص صالح بعد.";
-        if (!TryReadEndpoint(forSave: false, out int port))
+        if (!TryReadEndpoint(out int port))
         {
             ClearDirectPassword();
             return;
@@ -1198,6 +1229,11 @@ public partial class MainWindow : Window
 
         bool tls = UseTlsInput.IsChecked == true;
         string host = HostInput.Text;
+        if (!ConfirmLogin(host, port, tls)) { ClearDirectPassword(); return; }
+        bool remember = RememberLoginInput.IsChecked == true;
+        bool vpn = VpnRouteInput.IsChecked == true;
+        bool entered = false;
+        byte[]? ca = null;
         string name = CertificateName;
         string pin = PinInput.Text;
         string path = CaPathInput.Text;
@@ -1216,7 +1252,7 @@ public partial class MainWindow : Window
             RouterConnectionResult result;
             if (tls)
             {
-                byte[] ca = await Task.Run(() => ReadCaAsync(path, cancellation.Token), cancellation.Token);
+                ca = await Task.Run(() => ReadCaAsync(path, cancellation.Token), cancellation.Token);
                 result = await RouterConnectionCheck.CheckAsync(host, port, name, pin, ca,
                     username, password, cancellation.Token, observation);
             }
@@ -1230,8 +1266,10 @@ public partial class MainWindow : Window
                 "أُغلق اتصال القراءة؛ لم يتم التحقق من هوية الراوتر بشهادة.";
             if (result.SupportedFamily)
             {
+                string saved = remember ? await RememberSuccessfulLoginAsync(host, port, tls, name, pin, ca, username, password, vpn) : "";
                 ShowLoginResult(host, result, tls);
-                ResultText.Text = tls ? "تم قبول الدخول والتحقق من الشهادة." : "تم قبول الدخول عبر API العادي؛ لا توجد جلسة نشطة الآن.";
+                entered = true;
+                ResultText.Text = (tls ? "تم قبول الدخول والتحقق من الشهادة." : "تم قبول الدخول عبر API العادي؛ لا توجد جلسة نشطة الآن.") + saved;
             }
         }
         catch (Exception ex)
@@ -1243,9 +1281,30 @@ public partial class MainWindow : Window
             CryptographicOperations.ZeroMemory(username);
             CryptographicOperations.ZeroMemory(password);
             ClearDirectPassword();
-            LabConsent.IsChecked = false;
+
             AppendReadMetrics(observation.Snapshot());
             activeCheck = null;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+        if (entered && !closeRequested) await LoadInitialLocalDataAsync();
+    }
+
+    private async Task LoadInitialLocalDataAsync()
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible || database is not ManagedDatabaseSession session) return;
+        localOperation = true;
+        SetBusy(true);
+        ResetLocalInventory("جارٍ قراءة الملخص المحلي...");
+        try
+        {
+            var snapshot = await Task.Run(() => LocalWorkspaceInventory.Read(session, session.Generation));
+            ShowLocalInventory(snapshot);
+        }
+        catch (Exception) { ResetLocalInventory("تعذرت قراءة الملخص المحلي. الأعداد غير معروفة."); }
+        finally
+        {
+            localOperation = false;
             SetBusy(false);
             if (closeRequested) Close();
         }
