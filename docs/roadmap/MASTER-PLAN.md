@@ -655,3 +655,9 @@ Complete local preparation mode selection for Hotspot, UM6 and UM7: username-onl
 Verified local preview only: A4/A5 portrait and landscape, and 58/80 mm nominal rolls using a fixed 120 mm sample segment. Decimal card dimensions, margins and spacing determine capacity; invalid geometry is rejected. Native WPF lays out synthetic non-usable samples right to left, clears stale previews on edits and resets to defaults. This does not qualify a printer's actual printable area or cut length.
 
 Eight new xUnit cases plus packaged WPF smoke. No template persistence, QR, confirmed voucher data, printing or export. P26–P30 remain open; no advancement of P24 or isolated RouterOS LAN/VPN gates. Next local slice: separate reusable template state from sample data and test persistence before real printer or export integration. See [verified Windows runs](../testing/STATUS.md#2026-12-10--p26p29-ui-11-paper-preview-evidence).
+
+## 2026-12-10 — Native login, service counts and package observations (PRs #237–#239)
+
+The native WPF login allows explicit password reveal and locally protected opt-in saving after a successful supported login. It loads bounded local summary and catalog pages, not live router metrics. The service workspace now displays last completed scoped account counts for Hotspot, User Manager v6/v7 and PPPoE, plus RouterOS package inventory for a selected saved API-SSL target. No automatic connection. The account and inventory reads reuse existing bounded probes and explicit authorization.
+
+A failed, unsupported or unknown result is not zero, and a listed User Manager package is not proof of service functionality. Clear observations on target or login change. No field acceptance, subscriber writes or release approval is inferred. See [the testing status](../testing/STATUS.md) for exact Windows evidence. Qualify actual Windows behavior and separately gated RouterOS LAN/VPN reads before claiming field readiness.

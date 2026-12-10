@@ -292,3 +292,13 @@ Zero failures/skips for the listed runs; each Release reported 56 smoke passes a
 [PR #235](https://github.com/salehbinamrat/Hadramout-MikroTik/pull/235) exact head `fc1ca48511d1bddd8e35e3e2af75a07834d8af7b`: [Windows Core](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48598852273) and [Windows Release](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48598852146). Squash merged `4c36c06871049eff7f860bceca46986e17dba2a3` with identical Git tree. Exact post-merge [Windows Core](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48604323890) and [Windows Release](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48604323899).
 
 Each of the four runs reported 2,613 passed, 0 failed and 0 skipped. Both Release runs verified 56 smoke checkpoints and raw SHA-256 digests of the separate x86/x64 Portable and Setup artifacts with `SHA256SUMS.txt`. The packaged WPF scenario covers A4 orientation, nominal thermal preview, invalid input, stale preview clearing, reset and disabled print/PDF actions. This is synthetic UI/packaging evidence, not a printed sample, exact physical printer geometry or RouterOS acceptance.
+
+## 2026-12-10 — Login and scoped service read presentation (PRs #237–#239)
+
+| PR | Verified main SHA | Windows Core | Windows Release |
+| --- | --- | --- | --- |
+| [#237](https://github.com/salehbinamrat/Hadramout-MikroTik/pull/237) | `eeb262f184c567c88871faf2540e6ba0a80cd795` | [48623552726](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48623552726) | [48623552927](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48623552927) |
+| [#238](https://github.com/salehbinamrat/Hadramout-MikroTik/pull/238) | `45cecc275e7fdab83060c8e9677d8a5d80b86a71` | [48628262701](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48628262701) | [48628262765](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48628262765) |
+| [#239](https://github.com/salehbinamrat/Hadramout-MikroTik/pull/239) | `a83ce3c8b7493be721e398980a978ca06c5a1a50` | [48634190256](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48634190256) | [48634190222](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48634190222) |
+
+Each main run reported 2,613 passed, zero failed and zero skipped. Each Release reported 56 smoke checkpoints and verified raw SHA-256 for four independent x86/x64 Portable and Setup artifacts and `SHA256SUMS.txt`. The WPF smoke uses synthetic evidence for the login UI, zero versus unknown service counts, and package table populated/empty/unsupported/reset states. No manual login on Windows with an actual router, live account validation or physical field acceptance is recorded here.
