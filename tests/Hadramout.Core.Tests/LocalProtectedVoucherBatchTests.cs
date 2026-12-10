@@ -167,11 +167,13 @@ public sealed partial class DatabaseDurabilityTests
             Assert.Equal(existingCount, before.Length);
             Assert.Equal((long)existingCount, Scalar(c, $"SELECT count(*) FROM {secretTable};"));
             Assert.Equal((long)existingCount, Scalar(c, $"SELECT count(*) FROM {intentTable};"));
-            Execute(c, $"CREATE TRIGGER synthetic_append_secret_ignore BEFORE INSERT ON {secretTable} WHEN (SELECT COUNT(*) FROM {secretTable}) >= {existingCount + attemptedCount - 1} BEGIN SELECT RAISE(IGNORE); END;");
+            Execute(c, $"CREATE TRIGGER synthetic_append_secret_ignore BEFORE INSERT ON {secretTable} WHEN (SELECT COUNT(*) FROM {secretTable}) >= {existingCount + attemptedCount - 1} BEGIN SELECT RAISE(ABORT, 'synthetic-final-protected-batch-insert'); END;");
         }
 
-        Assert.Throws<InvalidOperationException>(() => PrepareProtectedTestBatch(session, row, kind, batch,
+        var failure = Assert.Throws<Microsoft.Data.Sqlite.SqliteException>(() => PrepareProtectedTestBatch(session, row, kind, batch,
             new(VoucherLoginMode.Different, VoucherAlphabet.Digits, 12, VoucherAlphabet.UppercaseAlphanumeric, 14), attemptedCount));
+        Assert.Equal(1811, failure.SqliteExtendedErrorCode); // SQLITE_CONSTRAINT_TRIGGER
+        Assert.Contains("synthetic-final-protected-batch-insert", failure.Message);
 
         using var check = DatabaseStore.OpenExisting(path);
         using var current = Context(check);
