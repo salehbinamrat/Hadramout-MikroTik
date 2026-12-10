@@ -64,4 +64,59 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Equal(0L, Scalar(c, "SELECT count(*) FROM hotspot_create_claims;"));
         Assert.Equal(0L, Scalar(c, "SELECT count(*) FROM um7_create_claims;"));
     }
+
+    [Theory]
+    [InlineData(BackendKind.Hotspot)]
+    [InlineData(BackendKind.UserManager6)]
+    [InlineData(BackendKind.UserManager7)]
+    [SupportedOSPlatform("windows")]
+    public void ProtectedLocalBatchCanAppendAfterReopening(BackendKind kind)
+    {
+        using var file = new TestFile();
+        var root = Path.GetDirectoryName(file.Path)!;
+        var options = new VoucherGenerationOptions(VoucherLoginMode.Different, VoucherAlphabet.Digits, 12,
+            VoucherAlphabet.UppercaseAlphanumeric, 14);
+        const int perOperation = 100;
+        Guid generation;
+        Guid batch;
+        Dictionary<Guid, string> committed;
+        using (var first = ManagedDatabase.OpenSession(root))
+        {
+            var (router, _) = SeedLocalAdminRouters(first);
+            generation = first.Generation;
+            var plan = LocalWorkspaceAdministration.CreatePlan(first, generation, router, kind, "reopen-plan");
+            var row = Assert.Single(LocalWorkspaceCatalog.Read(first, generation, false));
+            batch = LocalWorkspaceAdministration.CreateEmptyBatch(first, generation, router, row.BackendId, plan);
+            EnrollIntentTarget(first.DatabasePath, router);
+
+            Assert.Equal(perOperation, PrepareProtectedTestBatch(first, row, kind, batch, options, perOperation));
+            using var connection = DatabaseStore.OpenExisting(first.DatabasePath);
+            using var db = Context(connection);
+            committed = db.Reservations.ToDictionary(x => x.Id, x => x.Username);
+            Assert.Equal(perOperation, committed.Count);
+        }
+
+        using var reopened = ManagedDatabase.OpenSession(root);
+        Assert.Equal(generation, reopened.Generation);
+        Assert.Equal((long)perOperation, LocalWorkspaceInventory.Read(reopened, generation).ReservedNames);
+        var reopenedRow = Assert.Single(LocalWorkspaceCatalog.Read(reopened, generation, false));
+        Assert.Equal(perOperation, PrepareProtectedTestBatch(reopened, reopenedRow, kind, batch, options, perOperation));
+
+        using var check = DatabaseStore.OpenExisting(reopened.DatabasePath);
+        using var finalDb = Context(check);
+        var reservations = finalDb.Reservations.ToArray();
+        Assert.Equal(2 * perOperation, reservations.Length);
+        Assert.All(reservations, x => Assert.Equal(batch, x.BatchId));
+        Assert.Equal(reservations.Length, reservations.Select(x => x.Username).Distinct(StringComparer.Ordinal).Count());
+        var finalNames = reservations.ToDictionary(x => x.Id, x => x.Username);
+        foreach (var (id, name) in committed)
+        {
+            Assert.True(finalNames.TryGetValue(id, out var actual));
+            Assert.Equal(name, actual);
+        }
+        Assert.Equal(0L, Scalar(check, "SELECT count(*) FROM hotspot_create_claims;"));
+        Assert.Equal(0L, Scalar(check, "SELECT count(*) FROM um7_create_claims;"));
+        Assert.Equal(0L, Scalar(check,
+            $"SELECT count(*) FROM um6_create_journal WHERE State <> {(int)UserManager6CreateState.Prepared};"));
+    }
 }
