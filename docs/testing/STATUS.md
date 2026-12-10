@@ -286,3 +286,9 @@ Zero failures or skips per listed path; Release reported 56 smoke passes, the fo
 | #228 | `37c50ce4f31634cc24e332b3c223a967115e2b5a` | [48535440281](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48535440281) | [48535440024](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48535440024) | 2600 |
 
 Zero failures/skips for the listed runs; each Release reported 56 smoke passes and raw SHA-256 verification of all four Windows packages. The code still admits up to 100 items per invocation. Clean reopen and a controlled SQLite rollback do not prove abrupt termination, durable progress tracking or automatic resume of a user-requested 10,000-item operation, or real RouterOS eligibility/activation. Do not use this evidence to close P24 or the separate HotSpot/UM field gates.
+
+## 2026-12-10 — P26/P29 UI-11 paper preview evidence
+
+[PR #235](https://github.com/salehbinamrat/Hadramout-MikroTik/pull/235) exact head `fc1ca48511d1bddd8e35e3e2af75a07834d8af7b`: [Windows Core](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48598852273) and [Windows Release](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48598852146). Squash merged `4c36c06871049eff7f860bceca46986e17dba2a3` with identical Git tree. Exact post-merge [Windows Core](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48604323890) and [Windows Release](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48604323899).
+
+Each of the four runs reported 2,613 passed, 0 failed and 0 skipped. Both Release runs verified 56 smoke checkpoints and raw SHA-256 digests of the separate x86/x64 Portable and Setup artifacts with `SHA256SUMS.txt`. The packaged WPF scenario covers A4 orientation, nominal thermal preview, invalid input, stale preview clearing, reset and disabled print/PDF actions. This is synthetic UI/packaging evidence, not a printed sample, exact physical printer geometry or RouterOS acceptance.
