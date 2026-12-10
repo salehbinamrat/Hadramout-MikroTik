@@ -2,10 +2,16 @@
 
 Owner request: design all application screens using all approved references and establish the designs as the primary structural reference. This is a design baseline for future independent native WPF/XAML/MVVM implementation, not an operational feature release or change of technical architecture. Continue the existing approved roadmap, field qualification and exact-head CI gates.
 
+## Owner approval — 2026-12-10 (Asia/Aden)
+
+The owner reviewed the delivered models and explicitly approved retaining them as the primary structural reference for Hadramout MikroTik: “ممتاز… احفظها كمرجعية لهيكل البرنامج واي تعديلات سنتخذها عند اي ملاحظات عند المعاينة والفعلية…”.
+
+**Status: owner-approved design baseline v1.0.** Use the complete seventeen-screen reference and both visual themes as the starting point for every native WPF page and component. Preserve the existing approved nine reference families and feature-level traceability. Do not replace this baseline with arbitrary alternative designs. Revise individual layouts or controls when actual Windows/device preview and operator feedback reveal issues, documenting the observed issue, affected UI-ID, reason, approved change and visual regression evidence. Preserve original v1.0 in Git history and keep subsequent reference versions synchronized with accepted changes. This approval concerns visual structure and design, not untested production functionality, field acceptance, remote mutations or a change of application architecture. Follow existing roadmap and exact-head CI gates.
+
 ## Visual source and evidence
 
 - [Interactive offline visual reference](Hadramout-MikroTik-UI-Reference.html): 16 workspace pages plus login; light and dark themes, collapsed rail, demo navigation and literal demo table search. All actions are demonstrative, no networking, credentials, persistence or application writes. Open locally in a browser; never embed the prototype as the production application.
-- Exact HTML Git blob `169f61cf516e2d8a7dce4c37cb918d6fd1188b58`, SHA-256 `1b240d515df8cf07e61052765e92f81c46c94999c5792dbc4d216a8863d6ab2d`. PDF visual review (18 pages, including night theme) provided to owner separately, SHA-256 `3e57a8b9d90a4d73a1c86f22589d67190efcd3ba99ad34feca0192248146e4f8`; PDF is not stored in this PR.
+- Exact HTML Git blob `169f61cf516e2d8a7dce4c37cb918d6fd1188b58`, SHA-256 `1b240d515df8cf07e61052765e92f81c46c94999c5792dbc4d216a8863d6ab2d`. PDF visual review (18 pages, including night theme) and overview image provided separately and retained in the user's file library as `Hadramout-MikroTik-UI-Designs.pdf` and `Hadramout-MikroTik-UI-Overview.jpg`. Current delivered container copies on approval date: PDF SHA-256 `e4ca409a7dc2fc38e526a310ba88be76f9a0174af9b350b2f809d561636b6ce6`, overview JPEG SHA-256 `3c32b0bfae15ff900fa4dc42d4f4cb89f6177dabd4555dc3836170031d909d29`. PDF/JPEG are review derivatives, not committed to this PR. The original interactive HTML is the canonical versioned design source; its local Git blob matches the stored blob exactly.
 - Browser-rendered all 17 screens, inspected contact sheet and home screen, verified dark theme toggle, sample row search and navigation at 393×870. Desktop screenshots rendered at width 1440; heights vary to include full content. No actual WPF visual/DPI tests performed. All synthetic values and actions are design examples, not measured data or production capability. Colors, grouping and dimensions below are design choices subject to refinement while preserving the owner's visual identity.
 
 ## Shared design system
