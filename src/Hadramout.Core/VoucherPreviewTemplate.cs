@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Hadramout.Core;
 
-// Reusable geometry only. A preview sample, account, secret, asset or printer never belongs here.
+// Reusable preview geometry and optional appearance. No sample text, account, secret, asset or printer.
 public sealed record VoucherPreviewTemplate(PreviewPaperKind Paper, bool Landscape,
     decimal CardWidth, decimal CardHeight, decimal Margin, decimal Gap)
 {
