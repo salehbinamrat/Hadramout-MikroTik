@@ -565,8 +565,35 @@ internal static class Program
         catch (InvalidDataException) { }
         if (artworkCanvas.Children[0] is not System.Windows.Controls.Image retained || !ReferenceEquals(retained.Source, artwork))
             return false;
+        // The image remains attached to the synthetic card when paper geometry changes.
+        orientation.IsChecked = true;
+        if (canvas.Children.Count != 0) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 30 || canvas.Width != 891 || canvas.Height != 630 ||
+            !MatchesArtworkCard(canvas.Children[0], artwork, 144, 72, 9)) return false;
+        paper.SelectedIndex = 2;
+        cardWidth.Text = "40";
+        if (orientation.IsEnabled || orientation.IsChecked != false || canvas.Children.Count != 0) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 3 || canvas.Width != 174 || canvas.Height != 360 ||
+            !MatchesArtworkCard(canvas.Children[0], artwork, 120, 60, 15) ||
+            canvas.Children[1] is not System.Windows.Controls.Border
+            { Child: System.Windows.Controls.TextBlock { Text: "نموذج" } }) return false;
+
+        static bool MatchesArtworkCard(UIElement cell, System.Windows.Media.Imaging.BitmapSource expected,
+            double width, double height, double top) =>
+            cell is System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas { ClipToBounds: true } card } &&
+            card.Children.Count == 3 &&
+            card.Children[0] is System.Windows.Controls.Image background &&
+            ReferenceEquals(background.Source, expected) && background.Width == width && background.Height == height &&
+            System.Windows.Controls.Canvas.GetLeft(background) == 0 &&
+            System.Windows.Controls.Canvas.GetTop(background) == top &&
+            card.Children[1] is System.Windows.Controls.TextBlock { Text: "مستخدم" } &&
+            card.Children[2] is System.Windows.Controls.TextBlock { Text: "مرور" };
+
         window.ClearPreviewArtwork();
         if (canvas.Children.Count != 0) return false;
+        window.ApplyPreviewTemplate(fullPreset!);
         nameRight.Text = "19";
         if (window.TryReadDesignTemplate(out _)) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
