@@ -212,6 +212,7 @@ public partial class MainWindow : Window
         PlansCatalogRefresh.IsEnabled = BatchesCatalogRefresh.IsEnabled = LocalInventoryButton.IsEnabled;
         UpdateLocalAdminActions();
         CheckButton.Visibility = CancelButton.Visibility = Visibility.Collapsed;
+        UpdatePreviewPresetActions(IsBusy);
         HidePassword();
     }
 
@@ -568,12 +569,24 @@ public partial class MainWindow : Window
         PreviewCardHeightInput.Text = "30";
         PreviewMarginInput.Text = PreviewGapInput.Text = "3";
         InvalidatePaperPreview();
+        PreviewPresetStatus.Text = "المقاسات الافتراضية؛ لم يتغير القالب المحفوظ.";
+        UpdatePreviewPresetActions(IsBusy);
     }
 
-    private void PreviewPaper_Click(object sender, RoutedEventArgs e)
+    private void UpdatePreviewPresetActions(bool busy)
     {
-        if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
-        InvalidatePaperPreview();
+        bool ready = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
+        SavePreviewPresetButton.IsEnabled = LoadPreviewPresetButton.IsEnabled = ready;
+        PreviewPaperButton.IsEnabled = ResetPaperPreviewButton.IsEnabled = !busy;
+        PreviewPaperInput.IsEnabled = !busy;
+        PreviewLandscapeInput.IsEnabled = !busy && PreviewPaperInput.SelectedItem is ComboBoxItem { Tag: "A4" or "A5" };
+        foreach (var input in new[] { PreviewCardWidthInput, PreviewCardHeightInput, PreviewMarginInput, PreviewGapInput })
+            input.IsEnabled = !busy;
+    }
+
+    internal bool TryReadPreviewTemplate(out VoucherPreviewTemplate? template)
+    {
+        template = null;
         const NumberStyles numberStyle = NumberStyles.AllowDecimalPoint;
         if (PreviewPaperInput.SelectedItem is not ComboBoxItem { Tag: string tag } ||
             !Enum.TryParse<PreviewPaperKind>(tag, out var paper) ||
@@ -581,18 +594,92 @@ public partial class MainWindow : Window
             !decimal.TryParse(PreviewCardHeightInput.Text, numberStyle, CultureInfo.InvariantCulture, out var height) ||
             !decimal.TryParse(PreviewMarginInput.Text, numberStyle, CultureInfo.InvariantCulture, out var margin) ||
             !decimal.TryParse(PreviewGapInput.Text, numberStyle, CultureInfo.InvariantCulture, out var gap))
-        {
-            PaperPreviewStatus.Text = "أدخل مقاسات رقمية صحيحة بالنقطة العشرية والأرقام الإنجليزية.";
-            return;
-        }
+            return false;
+        var candidate = new VoucherPreviewTemplate(paper, PreviewLandscapeInput.IsChecked == true, width, height, margin, gap);
+        try { _ = candidate.CalculateLayout(); }
+        catch (ArgumentException) { return false; }
+        template = candidate;
+        return true;
+    }
 
-        VoucherPaperLayout layout;
-        try { layout = VoucherPaperLayout.Calculate(paper, PreviewLandscapeInput.IsChecked == true, width, height, margin, gap); }
-        catch (ArgumentException)
+    internal void ApplyPreviewTemplate(VoucherPreviewTemplate template)
+    {
+        _ = template.CalculateLayout();
+        PreviewPaperInput.SelectedItem = PreviewPaperInput.Items.OfType<ComboBoxItem>()
+            .Single(item => Equals(item.Tag, template.Paper.ToString()));
+        PreviewLandscapeInput.IsChecked = template.Landscape;
+        static string Format(decimal value) => value.ToString("0.############################", CultureInfo.InvariantCulture);
+        PreviewCardWidthInput.Text = Format(template.CardWidth);
+        PreviewCardHeightInput.Text = Format(template.CardHeight);
+        PreviewMarginInput.Text = Format(template.Margin);
+        PreviewGapInput.Text = Format(template.Gap);
+        InvalidatePaperPreview();
+    }
+
+    private async void SavePreviewPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || database is not ManagedDatabaseSession session || ConnectedView.Visibility != Visibility.Visible) return;
+        if (!TryReadPreviewTemplate(out var template) || template is null)
         {
-            PaperPreviewStatus.Text = "المقاسات أو الهوامش غير صالحة أو لا يتسع الورق للكرت.";
+            PreviewPresetStatus.Text = "المقاسات غير صالحة؛ لم يتغير القالب المحفوظ.";
             return;
         }
+        localOperation = true;
+        SetBusy(true);
+        try
+        {
+            var directory = Path.GetDirectoryName(session.DatabasePath) ?? throw new InvalidOperationException();
+            await Task.Run(() => new LocalVoucherPreviewTemplateStore(directory).Save(template));
+            PreviewPresetStatus.Text = "تم حفظ قالب المقاسات محلياً.";
+        }
+        catch (Exception) { PreviewPresetStatus.Text = "تعذر تأكيد حفظ القالب المحلي."; }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+    }
+
+    private async void LoadPreviewPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || database is not ManagedDatabaseSession session || ConnectedView.Visibility != Visibility.Visible) return;
+        localOperation = true;
+        SetBusy(true);
+        bool applied = false;
+        try
+        {
+            var directory = Path.GetDirectoryName(session.DatabasePath) ?? throw new InvalidOperationException();
+            var loaded = await Task.Run(() => new LocalVoucherPreviewTemplateStore(directory).Load());
+            if (loaded.State == VoucherPreviewTemplateLoadState.Loaded && loaded.Template is { } template)
+            {
+                ApplyPreviewTemplate(template);
+                applied = true;
+                PreviewPresetStatus.Text = "تم استعادة قالب المقاسات المحلي.";
+            }
+            else PreviewPresetStatus.Text = loaded.State == VoucherPreviewTemplateLoadState.Missing
+                ? "لا يوجد قالب محفوظ؛ لم تتغير المقاسات." : "القالب المحفوظ غير صالح؛ لم تتغير المقاسات.";
+        }
+        catch (Exception) { PreviewPresetStatus.Text = "تعذر قراءة القالب المحلي."; }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+        if (applied && !closeRequested) PreviewPaper_Click(sender, e);
+    }
+
+    private void PreviewPaper_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
+        InvalidatePaperPreview();
+        if (!TryReadPreviewTemplate(out var template) || template is null)
+        {
+            PaperPreviewStatus.Text = "المقاسات أو الهوامش غير صالحة؛ استخدم الأرقام الإنجليزية والنقطة العشرية.";
+            return;
+        }
+        VoucherPaperLayout layout = template.CalculateLayout();
 
         // Draw the entire nominal page at a fixed mm-to-DIP ratio. No printer,
         // voucher records, credentials or filesystem writes are involved.
@@ -803,6 +890,7 @@ public partial class MainWindow : Window
     private void SetBusy(bool busy, bool cancellable = false)
     {
         InputPanel.IsEnabled = !busy;
+        UpdatePreviewPresetActions(busy);
         LocalInventoryButton.IsEnabled = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
         WorkspaceRefreshProfilesButton.IsEnabled = LocalInventoryButton.IsEnabled;
         PlansCatalogRefresh.IsEnabled = BatchesCatalogRefresh.IsEnabled = LocalInventoryButton.IsEnabled;
