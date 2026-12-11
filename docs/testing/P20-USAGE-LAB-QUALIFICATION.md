@@ -2,6 +2,12 @@
 
 **Status: NOT RUN.** P20a and P20b compare supplied counter observations in local tests. They do not establish what any RouterOS field counts, bind an adapter, or qualify device-derived usage. This worksheet defines the read-only evidence needed to review a counter mapping. It does not authorize production access, deployment, or changes to a router or account. It does not accept P15–P19 or authorize quotas or billing.
 
+## Related evidence: scoped active-session counts
+
+[#242](https://github.com/salehbinamrat/Hadramout-MikroTik/pull/242) introduced a read-only aggregate for active HotSpot and PPPoE sessions. [#243](https://github.com/salehbinamrat/Hadramout-MikroTik/pull/243) verified the scoped requests using a synthetic TLS peer: only the count is requested, the PPP result is filtered to PPPoE, and rejected or terminated reads do not produce a confirmed zero. The post-merge [Windows Core](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48672441759) and [Windows Release](https://github.com/salehbinamrat/Hadramout-MikroTik/actions/runs/48672441864) runs each passed 2,639 tests at commit `9c105e7a5d2004dbd32528f464e14e415025abf2`.
+
+The session count is a point-in-time aggregate, not a byte counter, usage interval, subscriber count or proof of complete accounting. It is not a measurement for User Manager. Physical verification of the scope and filtering remains **NOT RUN**; synthetic evidence does not satisfy P18, P19 or any P20 row below.
+
 ## Scope and prerequisites
 
 - Use an independently identified isolated lab device or compatible disposable CHR, an existing read-only access path, and preconfigured synthetic accounts and traffic. No customer records, production access, credential material, or changes to router configuration. If a fixture or authorized read path is unavailable, leave the case NOT RUN. An event requiring an unapproved change stays BLOCKED.
