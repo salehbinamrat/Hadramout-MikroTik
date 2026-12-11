@@ -487,6 +487,21 @@ internal static class Program
             System.Windows.Controls.Canvas.GetTop(passwordField) != 45 ||
             canvas.Children[1] is not System.Windows.Controls.Border
             { Child: System.Windows.Controls.TextBlock { Text: "نموذج" } }) return false;
+        if (window.FindName("PreviewPaletteInput") is not System.Windows.Controls.ComboBox palette ||
+            window.FindName("PreviewFontSizeInput") is not System.Windows.Controls.ComboBox fontSize ||
+            window.FindName("PreviewBoldInput") is not System.Windows.Controls.CheckBox bold) return false;
+        palette.SelectedIndex = 1;
+        fontSize.SelectedIndex = 2;
+        bold.IsChecked = true;
+        if (canvas.Children.Count != 0) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 32 ||
+            canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas styled } styledCard ||
+            styledCard.Background != System.Windows.Media.Brushes.Navy ||
+            styled.Children.Count != 2 ||
+            styled.Children[0] is not System.Windows.Controls.TextBlock styledField ||
+            styledField.Foreground != System.Windows.Media.Brushes.White || styledField.FontSize != 12 ||
+            styledField.FontWeight != FontWeights.Bold) return false;
         nameRight.Text = "9";
         nameTop.Text = "6";
         passwordRight.Text = "10";
@@ -505,7 +520,7 @@ internal static class Program
         if (canvas.Children.Count != 0 || !paperStatus.Text.Contains("مواضع", StringComparison.Ordinal)) return false;
         window.ApplyPreviewTemplate(syntheticPreset);
         if (new[] { nameRight, nameTop, passwordRight, passwordTop }.Any(input => input.Text.Length != 0) ||
-            canvas.Children.Count != 0) return false;
+            canvas.Children.Count != 0 || palette.SelectedIndex != 0 || fontSize.SelectedIndex != 1 || bold.IsChecked != false) return false;
         resetPreview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         orientation.IsChecked = true;
         if (canvas.Children.Count != 0) return false;
