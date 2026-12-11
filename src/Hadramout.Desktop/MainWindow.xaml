@@ -401,7 +401,7 @@
           </UniformGrid>
           <Expander Header="مواضع الحقول التجريبية" Margin="0,4,0,4">
            <StackPanel>
-            <TextBlock Text="المسافة بالملّيمتر من يمين الكرت وأعلاه. اترك الخانة فارغة للوضع التلقائي. هذه المواضع لا تُحفظ مع قالب المقاسات." TextWrapping="Wrap"/>
+            <TextBlock Text="المسافة بالملّيمتر من يمين الكرت وأعلاه. اترك الخانة فارغة للوضع التلقائي. تُحفظ المواضع مع قالب التصميم." TextWrapping="Wrap"/>
             <UniformGrid Columns="2">
              <StackPanel Margin="3"><TextBlock Text="مستخدم: من اليمين"/><TextBox x:Name="PreviewNameRightInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع المستخدم من اليمين"/></StackPanel>
              <StackPanel Margin="3"><TextBlock Text="مستخدم: من الأعلى"/><TextBox x:Name="PreviewNameTopInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع المستخدم من الأعلى"/></StackPanel>
@@ -412,7 +412,7 @@
           </Expander>
           <Expander Header="ألوان وخط المعاينة" Margin="0,4,0,4">
            <StackPanel>
-            <TextBlock Text="خيارات تجريبية للمظهر فقط، لا تُحفظ مع قالب المقاسات." TextWrapping="Wrap"/>
+            <TextBlock Text="تُحفظ خيارات المظهر مع قالب التصميم المحلي." TextWrapping="Wrap"/>
             <UniformGrid Columns="2">
              <StackPanel Margin="3"><TextBlock Text="ألوان الكرت"/><ComboBox x:Name="PreviewPaletteInput" SelectedIndex="0" AutomationProperties.Name="ألوان الكرت">
               <ComboBoxItem Content="أبيض وأزرق داكن"/><ComboBoxItem Content="أزرق داكن وأبيض"/><ComboBoxItem Content="عاجي وأسود"/>
@@ -439,10 +439,10 @@
         </Border>
         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,4,0,4">
          <StackPanel>
-          <TextBlock Text="قالب المقاسات المحلي" FontWeight="Bold"/>
-          <WrapPanel><Button x:Name="SavePreviewPresetButton" Content="حفظ المقاسات" Click="SavePreviewPreset_Click" IsEnabled="False"/><Button x:Name="LoadPreviewPresetButton" Content="استعادة المقاسات المحفوظة" Click="LoadPreviewPreset_Click" IsEnabled="False"/></WrapPanel>
+          <TextBlock Text="قالب التصميم المحلي" FontWeight="Bold"/>
+          <WrapPanel><Button x:Name="SavePreviewPresetButton" Content="حفظ التصميم" Click="SavePreviewPreset_Click" IsEnabled="False"/><Button x:Name="LoadPreviewPresetButton" Content="استعادة التصميم المحفوظ" Click="LoadPreviewPreset_Click" IsEnabled="False"/></WrapPanel>
           <TextBlock x:Name="PreviewPresetStatus" Text="لم يُقرأ القالب المحلي بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-          <TextBlock Text="يحفظ البرنامج قالب مقاسات واحداً على هذا الجهاز، ولا يحفظ بيانات الكروت. الحفظ يستبدل القالب السابق." TextWrapping="Wrap"/>
+          <TextBlock Text="يحفظ البرنامج قالب تصميم واحداً (المقاسات والمواضع والألوان والخط) على هذا الجهاز دون بيانات الكروت. الحفظ يستبدل القالب السابق. القوالب القديمة تُفتح بالمظهر الافتراضي." TextWrapping="Wrap"/>
           <TextBlock Text="التصميم والإخراج — قيد التطوير" FontWeight="Bold" Margin="0,8,0,0"/>
           <WrapPanel>
            <Button Content="قوالب متعددة" IsEnabled="False"/><Button Content="صورة خلفية" IsEnabled="False"/><Button Content="خطوط مخصصة" IsEnabled="False"/><Button Content="QR" IsEnabled="False"/>
