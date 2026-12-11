@@ -13,7 +13,7 @@ public sealed record VoucherPreviewTemplate(PreviewPaperKind Paper, bool Landsca
 public static class VoucherPreviewTemplateFormat
 {
     private const int Version = 1;
-    private const int MaxBytes = 1024;
+    public const int MaxEncodedBytes = 1024;
 
     public static byte[] Serialize(VoucherPreviewTemplate template)
     {
@@ -30,7 +30,7 @@ public static class VoucherPreviewTemplateFormat
     public static bool TryDeserialize(ReadOnlyMemory<byte> bytes, out VoucherPreviewTemplate? template)
     {
         template = null;
-        if (bytes.IsEmpty || bytes.Length > MaxBytes)
+        if (bytes.IsEmpty || bytes.Length > MaxEncodedBytes)
             return false;
 
         try
