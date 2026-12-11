@@ -39,6 +39,10 @@ public partial class MainWindow : Window
         PreviewLandscapeInput.Unchecked += (_, _) => InvalidatePaperPreview();
         foreach (var input in PreviewNumericInputs())
             input.TextChanged += (_, _) => InvalidatePaperPreview();
+        PreviewPaletteInput.SelectionChanged += (_, _) => InvalidatePaperPreview();
+        PreviewFontSizeInput.SelectionChanged += (_, _) => InvalidatePaperPreview();
+        PreviewBoldInput.Checked += (_, _) => InvalidatePaperPreview();
+        PreviewBoldInput.Unchecked += (_, _) => InvalidatePaperPreview();
         UpdatePaperOrientation();
         // Attach only after all named controls have been initialized.
         HostInput.TextChanged += ConnectionIdentityChanged;
@@ -579,6 +583,7 @@ public partial class MainWindow : Window
         PreviewCardHeightInput.Text = "30";
         PreviewMarginInput.Text = PreviewGapInput.Text = "3";
         ClearPreviewFieldOverrides();
+        ResetPreviewStyle();
         InvalidatePaperPreview();
         PreviewPresetStatus.Text = "المقاسات الافتراضية؛ لم يتغير القالب المحفوظ.";
         UpdatePreviewPresetActions(IsBusy);
@@ -590,6 +595,7 @@ public partial class MainWindow : Window
         SavePreviewPresetButton.IsEnabled = LoadPreviewPresetButton.IsEnabled = ready;
         PreviewPaperButton.IsEnabled = ResetPaperPreviewButton.IsEnabled = !busy;
         PreviewPaperInput.IsEnabled = !busy;
+        PreviewPaletteInput.IsEnabled = PreviewFontSizeInput.IsEnabled = PreviewBoldInput.IsEnabled = !busy;
         PreviewLandscapeInput.IsEnabled = !busy && PreviewPaperInput.SelectedItem is ComboBoxItem { Tag: "A4" or "A5" };
         foreach (var input in PreviewNumericInputs())
             input.IsEnabled = !busy;
@@ -625,6 +631,7 @@ public partial class MainWindow : Window
         PreviewMarginInput.Text = Format(template.Margin);
         PreviewGapInput.Text = Format(template.Gap);
         ClearPreviewFieldOverrides();
+        ResetPreviewStyle();
         InvalidatePaperPreview();
     }
 
@@ -698,6 +705,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        var style = ReadPreviewStyle();
         // Draw the entire nominal page at a fixed mm-to-DIP ratio. No printer,
         // voucher records, credentials or filesystem writes are involved.
         const double scale = 3.0;
@@ -710,14 +718,14 @@ public partial class MainWindow : Window
             {
                 Width = (double)layout.CardWidth * scale,
                 Height = (double)layout.CardHeight * scale,
-                BorderBrush = System.Windows.Media.Brushes.Navy,
+                BorderBrush = style.Border,
                 BorderThickness = new Thickness(1),
-                Background = System.Windows.Media.Brushes.White,
+                Background = style.Card,
                 ClipToBounds = true,
-                Child = row == 0 && col == 0 ? CreateSyntheticFieldPreview(nameBounds, passwordBounds, scale) : new TextBlock
+                Child = row == 0 && col == 0 ? CreateSyntheticFieldPreview(nameBounds, passwordBounds, scale, style) : new TextBlock
                 {
                     Text = "نموذج",
-                    Foreground = System.Windows.Media.Brushes.Navy,
+                    Foreground = style.Ink,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                     FontSize = 10
@@ -763,8 +771,34 @@ public partial class MainWindow : Window
         }
     }
 
+    private sealed record PreviewStyle(System.Windows.Media.Brush Card, System.Windows.Media.Brush Ink,
+        System.Windows.Media.Brush Field, System.Windows.Media.Brush Border, double FontSize, FontWeight Weight);
+
+    private void ResetPreviewStyle()
+    {
+        PreviewPaletteInput.SelectedIndex = 0;
+        PreviewFontSizeInput.SelectedIndex = 1;
+        PreviewBoldInput.IsChecked = false;
+    }
+
+    private PreviewStyle ReadPreviewStyle()
+    {
+        var brushes = PreviewPaletteInput.SelectedIndex switch
+        {
+            1 => (System.Windows.Media.Brushes.Navy, System.Windows.Media.Brushes.White,
+                System.Windows.Media.Brushes.DarkBlue, System.Windows.Media.Brushes.Navy),
+            2 => (System.Windows.Media.Brushes.Ivory, System.Windows.Media.Brushes.Black,
+                System.Windows.Media.Brushes.Beige, System.Windows.Media.Brushes.Black),
+            _ => (System.Windows.Media.Brushes.White, System.Windows.Media.Brushes.Navy,
+                System.Windows.Media.Brushes.AliceBlue, System.Windows.Media.Brushes.Navy)
+        };
+        double fontSize = PreviewFontSizeInput.SelectedIndex switch { 0 => 8, 2 => 12, _ => 10 };
+        return new PreviewStyle(brushes.Item1, brushes.Item2, brushes.Item3, brushes.Item4, fontSize,
+            PreviewBoldInput.IsChecked == true ? FontWeights.Bold : FontWeights.Normal);
+    }
+
     private static Canvas CreateSyntheticFieldPreview(VoucherFieldBounds nameBounds,
-        VoucherFieldBounds passwordBounds, double scale)
+        VoucherFieldBounds passwordBounds, double scale, PreviewStyle style)
     {
         // Only the first sample is detailed. Keep the remaining paper preview lightweight.
         var sample = new Canvas { FlowDirection = FlowDirection.LeftToRight, ClipToBounds = true };
@@ -781,9 +815,10 @@ public partial class MainWindow : Window
                 Height = (double)bounds.Height * scale,
                 FlowDirection = FlowDirection.RightToLeft,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Background = System.Windows.Media.Brushes.AliceBlue,
-                Foreground = System.Windows.Media.Brushes.Navy,
-                FontSize = 10
+                Background = style.Field,
+                Foreground = style.Ink,
+                FontSize = style.FontSize,
+                FontWeight = style.Weight
             };
             Canvas.SetLeft(field, (double)bounds.Left * scale);
             Canvas.SetTop(field, (double)bounds.Top * scale);
