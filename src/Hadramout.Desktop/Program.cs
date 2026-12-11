@@ -565,6 +565,28 @@ internal static class Program
         catch (InvalidDataException) { }
         if (artworkCanvas.Children[0] is not System.Windows.Controls.Image retained || !ReferenceEquals(retained.Source, artwork))
             return false;
+        if (!window.TryReadDesignTemplate(out var savedArtworkTemplate) || savedArtworkTemplate is null) return false;
+        var artworkPresetTemp = Directory.CreateTempSubdirectory("hadramout-artwork-preset-");
+        try
+        {
+            var store = new LocalVoucherPreviewTemplateStore(artworkPresetTemp.FullName);
+            var pixels = MainWindow.CaptureArtworkPixels(artwork);
+            store.SaveDesign(savedArtworkTemplate, pixels);
+            var loaded = new LocalVoucherPreviewTemplateStore(artworkPresetTemp.FullName).LoadDesign();
+            if (loaded.State != VoucherPreviewTemplateLoadState.Loaded || loaded.Template != savedArtworkTemplate ||
+                loaded.Artwork is null || !loaded.Artwork.Pixels.SequenceEqual(pixels.Pixels)) return false;
+            window.ClearPreviewArtwork();
+            var restored = MainWindow.RestoreArtworkPixels(loaded.Artwork);
+            window.ApplyPreviewTemplate(loaded.Template!);
+            window.ApplyPreviewArtwork(restored);
+            preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if (canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas restoredCanvas } ||
+                restoredCanvas.Children[0] is not System.Windows.Controls.Image restoredImage ||
+                !ReferenceEquals(restoredImage.Source, restored) ||
+                !MainWindow.CaptureArtworkPixels(restored).Pixels.SequenceEqual(pixels.Pixels)) return false;
+        }
+        finally { artworkPresetTemp.Delete(recursive: true); }
+        window.ApplyPreviewArtwork(artwork);
         // The image remains attached to the synthetic card when paper geometry changes.
         orientation.IsChecked = true;
         if (canvas.Children.Count != 0) return false;
