@@ -750,12 +750,13 @@ public partial class MainWindow : Window
         var dialog = new OpenFileDialog { Filter = "PNG (*.png)|*.png", CheckFileExists = true,
             Multiselect = false, RestoreDirectory = true, Title = "اختيار صورة خلفية محلية" };
         if (dialog.ShowDialog(this) != true) return;
+        string selectedPath = dialog.FileName;
         localOperation = true;
         SetBusy(true);
         bool applied = false;
         try
         {
-            var candidate = await Task.Run(() => PreviewArtwork.Load(dialog.FileName));
+            var candidate = await Task.Run(() => PreviewArtwork.Load(selectedPath));
             ApplyPreviewArtwork(candidate);
             applied = true;
         }
