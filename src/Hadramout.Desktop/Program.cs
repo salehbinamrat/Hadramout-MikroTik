@@ -544,6 +544,16 @@ internal static class Program
         var truncated = png.ToArray()[..^12];
         try { _ = PreviewArtwork.Decode(truncated); return false; }
         catch (InvalidDataException) { }
+        var oversized = png.ToArray();
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(oversized.AsSpan(16, 4), 2049);
+        try { _ = PreviewArtwork.Decode(oversized); return false; }
+        catch (InvalidDataException) { }
+        var badChecksum = png.ToArray();
+        badChecksum[29] ^= 1;
+        try { _ = PreviewArtwork.Decode(badChecksum); return false; }
+        catch (InvalidDataException) { }
+        if (artworkCanvas.Children[0] is not System.Windows.Controls.Image retained || !ReferenceEquals(retained.Source, artwork))
+            return false;
         window.ClearPreviewArtwork();
         if (canvas.Children.Count != 0) return false;
         nameRight.Text = "19";
