@@ -523,7 +523,7 @@ internal static class Program
         if (!window.TryReadDesignTemplate(out var restoredDesign) || restoredDesign != fullPreset ||
             palette.SelectedIndex != 1 || fontSize.SelectedIndex != 2 || bold.IsChecked != true ||
             canvas.Children.Count != 0) return false;
-        // Synthetic PNG, no file dialog, account data, or user filesystem.
+        // Synthetic PNG, no file dialog or account data. Disk-read smoke uses an isolated temp directory.
         var source = System.Windows.Media.Imaging.BitmapSource.Create(2, 1, 96, 96,
             System.Windows.Media.PixelFormats.Bgra32, null, new byte[] { 0, 0, 255, 255, 255, 0, 0, 255 }, 8);
         var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
@@ -531,6 +531,17 @@ internal static class Program
         using var png = new MemoryStream();
         encoder.Save(png);
         var artwork = PreviewArtwork.Decode(png.ToArray());
+        var artworkTemp = Directory.CreateTempSubdirectory("hadramout-artwork-");
+        try
+        {
+            string artworkPath = Path.Combine(artworkTemp.FullName, "sample.png");
+            File.WriteAllBytes(artworkPath, png.ToArray());
+            var diskArtwork = PreviewArtwork.Load(artworkPath);
+            if (!diskArtwork.IsFrozen || diskArtwork.PixelWidth != 2 || diskArtwork.PixelHeight != 1) return false;
+            try { _ = PreviewArtwork.Load("relative.png"); return false; }
+            catch (InvalidDataException) { }
+        }
+        finally { artworkTemp.Delete(recursive: true); }
         if (!artwork.IsFrozen || artwork.PixelWidth != 2 || artwork.PixelHeight != 1) return false;
         window.ApplyPreviewArtwork(artwork);
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));

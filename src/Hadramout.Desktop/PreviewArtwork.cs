@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Windows.Media.Imaging;
 
 namespace Hadramout.Desktop;
@@ -13,22 +15,83 @@ internal static class PreviewArtwork
 
     internal static BitmapSource Load(string path)
     {
-        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
-            !string.Equals(Path.GetExtension(path), ".png", StringComparison.OrdinalIgnoreCase))
+        string fullPath = Path.GetFullPath(path);
+        string? root = Path.GetPathRoot(fullPath);
+        if (!Path.IsPathFullyQualified(path) || root is null || root.Length != 3 ||
+            !char.IsAsciiLetter(root[0]) || root[1] != ':' || root[2] != '\\' ||
+            fullPath.AsSpan(2).Contains(':') ||
+            !string.Equals(Path.GetExtension(fullPath), ".png", StringComparison.OrdinalIgnoreCase) ||
+            new DriveInfo(root).DriveType is not (DriveType.Fixed or DriveType.Removable))
             throw new InvalidDataException("Only local PNG files are supported.");
-        var root = Path.GetPathRoot(path);
-        if (string.IsNullOrEmpty(root) || new DriveInfo(root).DriveType is not (DriveType.Fixed or DriveType.Removable))
-            throw new InvalidDataException("Only local disk files are supported.");
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        long length = stream.Length;
-        if (length is <= 0 or > MaxBytes)
-            throw new InvalidDataException("Artwork file size exceeds bounds.");
-        byte[] bytes = new byte[(int)length];
-        stream.ReadExactly(bytes);
-        if (stream.ReadByte() != -1)
-            throw new InvalidDataException("Artwork file changed during read.");
+
+        string[] components = fullPath[root.Length..].Split('\\');
+        if (components.Any(p => p.Length == 0 || p.EndsWith('.') || p.EndsWith(' ')))
+            throw new InvalidDataException("Invalid artwork path.");
+
+        byte[] bytes;
+        var directories = new List<SafeFileHandle>();
+        try
+        {
+            // Inspect each component without following it, and hold its handle without
+            // write/delete sharing until the selected file has been read.
+            string current = root;
+            directories.Add(OpenLocalComponent(current, directory: true));
+            for (int index = 0; index < components.Length - 1; index++)
+            {
+                current = Path.Combine(current, components[index]);
+                directories.Add(OpenLocalComponent(current, directory: true));
+            }
+
+            using var file = OpenLocalComponent(Path.Combine(current, components[^1]), directory: false);
+            using var stream = new FileStream(file, FileAccess.Read);
+            long length = stream.Length;
+            if (length is <= 0 or > MaxBytes)
+                throw new InvalidDataException("Artwork file size exceeds bounds.");
+            bytes = new byte[(int)length];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1)
+                throw new InvalidDataException("Artwork file changed during read.");
+        }
+        finally
+        {
+            for (int index = directories.Count - 1; index >= 0; index--)
+                directories[index].Dispose();
+        }
         return Decode(bytes);
     }
+
+    private static SafeFileHandle OpenLocalComponent(string path, bool directory)
+    {
+        const uint ReadAttributes = 0x80, GenericRead = 0x80000000, ShareRead = 1, OpenExisting = 3;
+        const uint OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000;
+        const uint DirectoryAttribute = 0x10, ReparsePointAttribute = 0x400, OfflineAttribute = 0x1000;
+        const int FileAttributeTagInfo = 9;
+        var handle = CreateFile(path, directory ? ReadAttributes : GenericRead,
+            ShareRead, IntPtr.Zero, OpenExisting, OpenReparsePoint | (directory ? BackupSemantics : 0), IntPtr.Zero);
+        if (!handle.IsInvalid &&
+            GetFileInformationByHandleEx(handle, FileAttributeTagInfo, out var information, 8) != 0 &&
+            (information.Attributes & (ReparsePointAttribute | OfflineAttribute)) == 0 &&
+            ((information.Attributes & DirectoryAttribute) != 0) == directory)
+            return handle;
+
+        handle.Dispose();
+        throw new InvalidDataException("Only ordinary local files and directories are supported.");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AttributeTagInformation
+    {
+        public uint Attributes;
+        public uint ReparseTag;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security,
+        uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern int GetFileInformationByHandleEx(SafeFileHandle handle, int infoClass,
+        out AttributeTagInformation information, uint size);
 
     internal static BitmapSource Decode(byte[] bytes)
     {
