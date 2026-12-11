@@ -20,9 +20,10 @@ internal static class PreviewArtwork
         if (string.IsNullOrEmpty(root) || new DriveInfo(root).DriveType is not (DriveType.Fixed or DriveType.Removable))
             throw new InvalidDataException("Only local disk files are supported.");
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length is <= 0 or > MaxBytes)
+        long length = stream.Length;
+        if (length is <= 0 or > MaxBytes)
             throw new InvalidDataException("Artwork file size exceeds bounds.");
-        byte[] bytes = new byte[(int)stream.Length];
+        byte[] bytes = new byte[(int)length];
         stream.ReadExactly(bytes);
         if (stream.ReadByte() != -1)
             throw new InvalidDataException("Artwork file changed during read.");
@@ -51,6 +52,9 @@ internal static class PreviewArtwork
             if (length > (uint)(data.Length - offset - 12))
                 throw new InvalidDataException("Truncated PNG chunk.");
             var type = data.Slice(offset + 4, 4);
+            uint expectedCrc = BinaryPrimitives.ReadUInt32BigEndian(data.Slice(offset + 8 + (int)length, 4));
+            if (ComputeCrc(data.Slice(offset + 4, 4 + (int)length)) != expectedCrc)
+                throw new InvalidDataException("Invalid PNG chunk checksum.");
             if (type.SequenceEqual("acTL"u8) || type.SequenceEqual("fcTL"u8) || type.SequenceEqual("fdAT"u8))
                 throw new InvalidDataException("Animated artwork is unsupported.");
             if (offset != 8 && type.SequenceEqual("IHDR"u8))
@@ -81,5 +85,17 @@ internal static class PreviewArtwork
             System.Windows.Media.PixelFormats.Pbgra32, null, pixels, stride);
         result.Freeze();
         return result;
+    }
+
+    private static uint ComputeCrc(ReadOnlySpan<byte> data)
+    {
+        uint crc = uint.MaxValue;
+        foreach (byte value in data)
+        {
+            crc ^= value;
+            for (int bit = 0; bit < 8; bit++)
+                crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xedb88320u : 0u);
+        }
+        return ~crc;
     }
 }
