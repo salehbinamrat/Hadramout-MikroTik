@@ -619,6 +619,46 @@ public partial class MainWindow : Window
         return true;
     }
 
+    internal bool TryReadDesignTemplate(out VoucherPreviewTemplate? template)
+    {
+        if (!TryReadPreviewTemplate(out var geometry) || geometry is null ||
+            !TryReadPreviewDesign(out var design) || design is null)
+        {
+            template = null;
+            return false;
+        }
+        var candidate = geometry with { Design = design };
+        try { _ = candidate.CalculateLayout(); }
+        catch (ArgumentException) { template = null; return false; }
+        template = candidate;
+        return true;
+    }
+
+    private bool TryReadPreviewDesign(out VoucherPreviewDesign? design)
+    {
+        design = null;
+        if (!ReadOptional(PreviewNameRightInput.Text, out var nameRight) ||
+            !ReadOptional(PreviewNameTopInput.Text, out var nameTop) ||
+            !ReadOptional(PreviewPasswordRightInput.Text, out var passwordRight) ||
+            !ReadOptional(PreviewPasswordTopInput.Text, out var passwordTop) ||
+            PreviewPaletteInput.SelectedIndex is < 0 or > 2 ||
+            PreviewFontSizeInput.SelectedIndex is < 0 or > 2)
+            return false;
+        design = new(nameRight, nameTop, passwordRight, passwordTop,
+            PreviewPaletteInput.SelectedIndex, 8 + 2 * PreviewFontSizeInput.SelectedIndex, PreviewBoldInput.IsChecked == true);
+        return true;
+
+        static bool ReadOptional(string text, out decimal? value)
+        {
+            value = null;
+            if (text.Length == 0) return true;
+            if (!decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsed))
+                return false;
+            value = parsed;
+            return true;
+        }
+    }
+
     internal void ApplyPreviewTemplate(VoucherPreviewTemplate template)
     {
         _ = template.CalculateLayout();
@@ -632,15 +672,25 @@ public partial class MainWindow : Window
         PreviewGapInput.Text = Format(template.Gap);
         ClearPreviewFieldOverrides();
         ResetPreviewStyle();
+        if (template.Design is { } design)
+        {
+            PreviewNameRightInput.Text = design.NameRight is decimal nr ? Format(nr) : "";
+            PreviewNameTopInput.Text = design.NameTop is decimal nt ? Format(nt) : "";
+            PreviewPasswordRightInput.Text = design.PasswordRight is decimal pr ? Format(pr) : "";
+            PreviewPasswordTopInput.Text = design.PasswordTop is decimal pt ? Format(pt) : "";
+            PreviewPaletteInput.SelectedIndex = design.Palette;
+            PreviewFontSizeInput.SelectedIndex = (design.FontSize - 8) / 2;
+            PreviewBoldInput.IsChecked = design.Bold;
+        }
         InvalidatePaperPreview();
     }
 
     private async void SavePreviewPreset_Click(object sender, RoutedEventArgs e)
     {
         if (IsBusy || database is not ManagedDatabaseSession session || ConnectedView.Visibility != Visibility.Visible) return;
-        if (!TryReadPreviewTemplate(out var template) || template is null)
+        if (!TryReadDesignTemplate(out var template) || template is null)
         {
-            PreviewPresetStatus.Text = "المقاسات غير صالحة؛ لم يتغير القالب المحفوظ.";
+            PreviewPresetStatus.Text = "المقاسات أو مواضع الحقول أو المظهر غير صالحة؛ لم يتغير القالب المحفوظ.";
             return;
         }
         localOperation = true;
@@ -649,7 +699,7 @@ public partial class MainWindow : Window
         {
             var directory = Path.GetDirectoryName(session.DatabasePath) ?? throw new InvalidOperationException();
             await Task.Run(() => new LocalVoucherPreviewTemplateStore(directory).Save(template));
-            PreviewPresetStatus.Text = "تم حفظ قالب المقاسات محلياً.";
+            PreviewPresetStatus.Text = "تم حفظ قالب التصميم محلياً.";
         }
         catch (Exception) { PreviewPresetStatus.Text = "تعذر تأكيد حفظ القالب المحلي."; }
         finally
@@ -674,7 +724,7 @@ public partial class MainWindow : Window
             {
                 ApplyPreviewTemplate(template);
                 applied = true;
-                PreviewPresetStatus.Text = "تم استعادة قالب المقاسات المحلي.";
+                PreviewPresetStatus.Text = "تم استعادة قالب التصميم المحلي.";
             }
             else PreviewPresetStatus.Text = loaded.State == VoucherPreviewTemplateLoadState.Missing
                 ? "لا يوجد قالب محفوظ؛ لم تتغير المقاسات." : "القالب المحفوظ غير صالح؛ لم تتغير المقاسات.";
@@ -744,31 +794,13 @@ public partial class MainWindow : Window
         out VoucherFieldBounds nameBounds, out VoucherFieldBounds passwordBounds)
     {
         nameBounds = passwordBounds = default;
-        decimal defaultRight = layout.CardWidth / 8m;
-        if (!TryReadInset(PreviewNameRightInput.Text, defaultRight, out var nameRight) ||
-            !TryReadInset(PreviewNameTopInput.Text, layout.CardHeight / 8m, out var nameTop) ||
-            !TryReadInset(PreviewPasswordRightInput.Text, defaultRight, out var passwordRight) ||
-            !TryReadInset(PreviewPasswordTopInput.Text, layout.CardHeight / 2m, out var passwordTop))
-            return false;
-
+        if (!TryReadPreviewDesign(out var design) || design is null) return false;
         try
         {
-            decimal width = layout.CardWidth * 5m / 8m;
-            decimal height = layout.CardHeight / 4m;
-            nameBounds = VoucherFieldPlacement.Calculate(layout.CardWidth, layout.CardHeight,
-                nameRight, nameTop, width, height);
-            passwordBounds = VoucherFieldPlacement.Calculate(layout.CardWidth, layout.CardHeight,
-                passwordRight, passwordTop, width, height);
+            (nameBounds, passwordBounds) = design.CalculateBounds(layout);
             return true;
         }
         catch (ArgumentException) { return false; }
-
-        static bool TryReadInset(string text, decimal fallback, out decimal value)
-        {
-            value = fallback;
-            return text.Length == 0 ||
-                decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value);
-        }
     }
 
     private sealed record PreviewStyle(System.Windows.Media.Brush Card, System.Windows.Media.Brush Ink,
