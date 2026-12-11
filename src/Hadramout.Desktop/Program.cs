@@ -452,6 +452,10 @@ internal static class Program
             window.FindName("PreviewPaperInput") is not System.Windows.Controls.ComboBox { SelectedIndex: 0 } paper ||
             window.FindName("PreviewLandscapeInput") is not System.Windows.Controls.CheckBox orientation ||
             window.FindName("PreviewCardWidthInput") is not System.Windows.Controls.TextBox cardWidth ||
+            window.FindName("PreviewNameRightInput") is not System.Windows.Controls.TextBox nameRight ||
+            window.FindName("PreviewNameTopInput") is not System.Windows.Controls.TextBox nameTop ||
+            window.FindName("PreviewPasswordRightInput") is not System.Windows.Controls.TextBox passwordRight ||
+            window.FindName("PreviewPasswordTopInput") is not System.Windows.Controls.TextBox passwordTop ||
             window.FindName("PreviewPaperButton") is not System.Windows.Controls.Button preview ||
             window.FindName("ResetPaperPreviewButton") is not System.Windows.Controls.Button resetPreview ||
             window.FindName("PaperPreviewCanvas") is not System.Windows.Controls.Canvas canvas ||
@@ -483,6 +487,26 @@ internal static class Program
             System.Windows.Controls.Canvas.GetTop(passwordField) != 45 ||
             canvas.Children[1] is not System.Windows.Controls.Border
             { Child: System.Windows.Controls.TextBlock { Text: "نموذج" } }) return false;
+        nameRight.Text = "9";
+        nameTop.Text = "6";
+        passwordRight.Text = "10";
+        passwordTop.Text = "17";
+        if (canvas.Children.Count != 0) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 32 ||
+            canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas moved } ||
+            moved.Children.Count != 2 ||
+            System.Windows.Controls.Canvas.GetLeft(moved.Children[0]) != 27 ||
+            System.Windows.Controls.Canvas.GetTop(moved.Children[0]) != 18 ||
+            System.Windows.Controls.Canvas.GetLeft(moved.Children[1]) != 24 ||
+            System.Windows.Controls.Canvas.GetTop(moved.Children[1]) != 51) return false;
+        nameRight.Text = "19";
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 0 || !paperStatus.Text.Contains("مواضع", StringComparison.Ordinal)) return false;
+        window.ApplyPreviewTemplate(syntheticPreset);
+        if (new[] { nameRight, nameTop, passwordRight, passwordTop }.Any(input => input.Text.Length != 0) ||
+            canvas.Children.Count != 0) return false;
+        resetPreview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         orientation.IsChecked = true;
         if (canvas.Children.Count != 0) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
