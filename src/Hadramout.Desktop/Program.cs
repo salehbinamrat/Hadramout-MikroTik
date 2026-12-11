@@ -523,6 +523,29 @@ internal static class Program
         if (!window.TryReadDesignTemplate(out var restoredDesign) || restoredDesign != fullPreset ||
             palette.SelectedIndex != 1 || fontSize.SelectedIndex != 2 || bold.IsChecked != true ||
             canvas.Children.Count != 0) return false;
+        // Synthetic PNG, no file dialog, account data, or user filesystem.
+        var source = System.Windows.Media.Imaging.BitmapSource.Create(2, 1, 96, 96,
+            System.Windows.Media.PixelFormats.Bgra32, null, new byte[] { 0, 0, 255, 255, 255, 0, 0, 255 }, 8);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(source));
+        using var png = new MemoryStream();
+        encoder.Save(png);
+        var artwork = PreviewArtwork.Decode(png.ToArray());
+        if (!artwork.IsFrozen || artwork.PixelWidth != 2 || artwork.PixelHeight != 1) return false;
+        window.ApplyPreviewArtwork(artwork);
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 32 ||
+            canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas artworkCanvas } ||
+            artworkCanvas.Children.Count != 3 ||
+            artworkCanvas.Children[0] is not System.Windows.Controls.Image { Width: 144, Height: 72 } image ||
+            System.Windows.Controls.Canvas.GetTop(image) != 9) return false;
+        try { _ = PreviewArtwork.Decode(new byte[33]); return false; }
+        catch (InvalidDataException) { }
+        var truncated = png.ToArray()[..^12];
+        try { _ = PreviewArtwork.Decode(truncated); return false; }
+        catch (InvalidDataException) { }
+        window.ClearPreviewArtwork();
+        if (canvas.Children.Count != 0) return false;
         nameRight.Text = "19";
         if (window.TryReadDesignTemplate(out _)) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
