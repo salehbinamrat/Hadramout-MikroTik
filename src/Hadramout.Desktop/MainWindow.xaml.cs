@@ -37,7 +37,7 @@ public partial class MainWindow : Window
         PreviewPaperInput.SelectionChanged += (_, _) => UpdatePaperOrientation();
         PreviewLandscapeInput.Checked += (_, _) => InvalidatePaperPreview();
         PreviewLandscapeInput.Unchecked += (_, _) => InvalidatePaperPreview();
-        foreach (var input in new[] { PreviewCardWidthInput, PreviewCardHeightInput, PreviewMarginInput, PreviewGapInput })
+        foreach (var input in PreviewNumericInputs())
             input.TextChanged += (_, _) => InvalidatePaperPreview();
         UpdatePaperOrientation();
         // Attach only after all named controls have been initialized.
@@ -553,6 +553,16 @@ public partial class MainWindow : Window
         InvalidatePaperPreview();
     }
 
+    private TextBox[] PreviewNumericInputs() =>
+        [PreviewCardWidthInput, PreviewCardHeightInput, PreviewMarginInput, PreviewGapInput,
+         PreviewNameRightInput, PreviewNameTopInput, PreviewPasswordRightInput, PreviewPasswordTopInput];
+
+    private void ClearPreviewFieldOverrides()
+    {
+        PreviewNameRightInput.Text = PreviewNameTopInput.Text = "";
+        PreviewPasswordRightInput.Text = PreviewPasswordTopInput.Text = "";
+    }
+
     private void InvalidatePaperPreview()
     {
         PaperPreviewCanvas.Children.Clear();
@@ -568,6 +578,7 @@ public partial class MainWindow : Window
         PreviewCardWidthInput.Text = "48";
         PreviewCardHeightInput.Text = "30";
         PreviewMarginInput.Text = PreviewGapInput.Text = "3";
+        ClearPreviewFieldOverrides();
         InvalidatePaperPreview();
         PreviewPresetStatus.Text = "المقاسات الافتراضية؛ لم يتغير القالب المحفوظ.";
         UpdatePreviewPresetActions(IsBusy);
@@ -580,7 +591,7 @@ public partial class MainWindow : Window
         PreviewPaperButton.IsEnabled = ResetPaperPreviewButton.IsEnabled = !busy;
         PreviewPaperInput.IsEnabled = !busy;
         PreviewLandscapeInput.IsEnabled = !busy && PreviewPaperInput.SelectedItem is ComboBoxItem { Tag: "A4" or "A5" };
-        foreach (var input in new[] { PreviewCardWidthInput, PreviewCardHeightInput, PreviewMarginInput, PreviewGapInput })
+        foreach (var input in PreviewNumericInputs())
             input.IsEnabled = !busy;
     }
 
@@ -613,6 +624,7 @@ public partial class MainWindow : Window
         PreviewCardHeightInput.Text = Format(template.CardHeight);
         PreviewMarginInput.Text = Format(template.Margin);
         PreviewGapInput.Text = Format(template.Gap);
+        ClearPreviewFieldOverrides();
         InvalidatePaperPreview();
     }
 
@@ -680,6 +692,11 @@ public partial class MainWindow : Window
             return;
         }
         VoucherPaperLayout layout = template.CalculateLayout();
+        if (!TryReadSyntheticFieldBounds(layout, out var nameBounds, out var passwordBounds))
+        {
+            PaperPreviewStatus.Text = "مواضع الحقول غير صالحة أو تتجاوز حدود الكرت. استخدم الأرقام الإنجليزية والنقطة العشرية.";
+            return;
+        }
 
         // Draw the entire nominal page at a fixed mm-to-DIP ratio. No printer,
         // voucher records, credentials or filesystem writes are involved.
@@ -697,7 +714,7 @@ public partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 Background = System.Windows.Media.Brushes.White,
                 ClipToBounds = true,
-                Child = row == 0 && col == 0 ? CreateSyntheticFieldPreview(layout, scale) : new TextBlock
+                Child = row == 0 && col == 0 ? CreateSyntheticFieldPreview(nameBounds, passwordBounds, scale) : new TextBlock
                 {
                     Text = "نموذج",
                     Foreground = System.Windows.Media.Brushes.Navy,
@@ -715,18 +732,48 @@ public partial class MainWindow : Window
             layout.Capacity.ToString(CultureInfo.InvariantCulture) + " كرتاً تجريبياً لكل صفحة/مقطع.";
     }
 
-    private static Canvas CreateSyntheticFieldPreview(VoucherPaperLayout layout, double scale)
+    private bool TryReadSyntheticFieldBounds(VoucherPaperLayout layout,
+        out VoucherFieldBounds nameBounds, out VoucherFieldBounds passwordBounds)
+    {
+        nameBounds = passwordBounds = default;
+        decimal defaultRight = layout.CardWidth / 8m;
+        if (!TryReadInset(PreviewNameRightInput.Text, defaultRight, out var nameRight) ||
+            !TryReadInset(PreviewNameTopInput.Text, layout.CardHeight / 8m, out var nameTop) ||
+            !TryReadInset(PreviewPasswordRightInput.Text, defaultRight, out var passwordRight) ||
+            !TryReadInset(PreviewPasswordTopInput.Text, layout.CardHeight / 2m, out var passwordTop))
+            return false;
+
+        try
+        {
+            decimal width = layout.CardWidth * 5m / 8m;
+            decimal height = layout.CardHeight / 4m;
+            nameBounds = VoucherFieldPlacement.Calculate(layout.CardWidth, layout.CardHeight,
+                nameRight, nameTop, width, height);
+            passwordBounds = VoucherFieldPlacement.Calculate(layout.CardWidth, layout.CardHeight,
+                passwordRight, passwordTop, width, height);
+            return true;
+        }
+        catch (ArgumentException) { return false; }
+
+        static bool TryReadInset(string text, decimal fallback, out decimal value)
+        {
+            value = fallback;
+            return text.Length == 0 ||
+                decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value);
+        }
+    }
+
+    private static Canvas CreateSyntheticFieldPreview(VoucherFieldBounds nameBounds,
+        VoucherFieldBounds passwordBounds, double scale)
     {
         // Only the first sample is detailed. Keep the remaining paper preview lightweight.
         var sample = new Canvas { FlowDirection = FlowDirection.LeftToRight, ClipToBounds = true };
-        AddField("مستخدم", layout.CardHeight / 8m);
-        AddField("مرور", layout.CardHeight / 2m);
+        AddField("مستخدم", nameBounds);
+        AddField("مرور", passwordBounds);
         return sample;
 
-        void AddField(string label, decimal topInset)
+        void AddField(string label, VoucherFieldBounds bounds)
         {
-            var bounds = VoucherFieldPlacement.Calculate(layout.CardWidth, layout.CardHeight,
-                layout.CardWidth / 8m, topInset, layout.CardWidth * 5m / 8m, layout.CardHeight / 4m);
             var field = new TextBlock
             {
                 Text = label,

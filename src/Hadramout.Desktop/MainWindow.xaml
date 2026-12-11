@@ -399,6 +399,17 @@
            <StackPanel Margin="3"><TextBlock Text="الهامش (mm)"/><TextBox x:Name="PreviewMarginInput" Text="3" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="الهامش"/></StackPanel>
            <StackPanel Margin="3"><TextBlock Text="التباعد (mm)"/><TextBox x:Name="PreviewGapInput" Text="3" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="التباعد"/></StackPanel>
           </UniformGrid>
+          <Expander Header="مواضع الحقول التجريبية" Margin="0,4,0,4">
+           <StackPanel>
+            <TextBlock Text="المسافة بالملّيمتر من يمين الكرت وأعلاه. اترك الخانة فارغة للوضع التلقائي. هذه المواضع لا تُحفظ مع قالب المقاسات." TextWrapping="Wrap"/>
+            <UniformGrid Columns="2">
+             <StackPanel Margin="3"><TextBlock Text="مستخدم: من اليمين"/><TextBox x:Name="PreviewNameRightInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع المستخدم من اليمين"/></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="مستخدم: من الأعلى"/><TextBox x:Name="PreviewNameTopInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع المستخدم من الأعلى"/></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="مرور: من اليمين"/><TextBox x:Name="PreviewPasswordRightInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع المرور من اليمين"/></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="مرور: من الأعلى"/><TextBox x:Name="PreviewPasswordTopInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع المرور من الأعلى"/></StackPanel>
+            </UniformGrid>
+           </StackPanel>
+          </Expander>
           <WrapPanel><Button x:Name="PreviewPaperButton" Content="معاينة التوزيع" Click="PreviewPaper_Click" Style="{StaticResource PrimaryActionButtonStyle}"/><Button x:Name="ResetPaperPreviewButton" Content="استعادة المقاسات الافتراضية" Click="ResetPaperPreview_Click"/></WrapPanel>
           <TextBlock x:Name="PaperPreviewStatus" Text="لم تُحسب المعاينة بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
          </StackPanel>
