@@ -414,9 +414,13 @@
         </Border>
         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,4,0,4">
          <StackPanel>
-          <TextBlock Text="القوالب والإخراج — قيد التطوير" FontWeight="Bold"/>
+          <TextBlock Text="قالب المقاسات المحلي" FontWeight="Bold"/>
+          <WrapPanel><Button x:Name="SavePreviewPresetButton" Content="حفظ المقاسات" Click="SavePreviewPreset_Click" IsEnabled="False"/><Button x:Name="LoadPreviewPresetButton" Content="استعادة المقاسات المحفوظة" Click="LoadPreviewPreset_Click" IsEnabled="False"/></WrapPanel>
+          <TextBlock x:Name="PreviewPresetStatus" Text="لم يُقرأ القالب المحلي بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock Text="يحفظ البرنامج قالب مقاسات واحداً على هذا الجهاز، ولا يحفظ بيانات الكروت. الحفظ يستبدل القالب السابق." TextWrapping="Wrap"/>
+          <TextBlock Text="التصميم والإخراج — قيد التطوير" FontWeight="Bold" Margin="0,8,0,0"/>
           <WrapPanel>
-           <Button Content="قالب جديد" IsEnabled="False"/><Button Content="فتح قالب" IsEnabled="False"/><Button Content="حفظ" IsEnabled="False"/><Button Content="الخلفية" IsEnabled="False"/><Button Content="الخط" IsEnabled="False"/><Button Content="QR" IsEnabled="False"/>
+           <Button Content="قوالب متعددة" IsEnabled="False"/><Button Content="الخلفية" IsEnabled="False"/><Button Content="الخط" IsEnabled="False"/><Button Content="QR" IsEnabled="False"/>
            <Button x:Name="ActualPrintButton" Content="طباعة" IsEnabled="False"/><Button x:Name="PrintPdfButton" Content="PDF" IsEnabled="False"/><Button Content="Excel" IsEnabled="False"/><Button Content="CSV" IsEnabled="False"/>
           </WrapPanel>
           <TextBlock Text="تتطلب الطباعة والتصدير كروتاً مؤكدة وتأهيلاً منفصلاً. هذه المعاينة لا تُثبت ذلك." TextWrapping="Wrap"/>
