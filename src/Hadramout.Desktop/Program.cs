@@ -459,6 +459,16 @@ internal static class Program
             window.FindName("ActualPrintButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("PrintPdfButton") is not System.Windows.Controls.Button { IsEnabled: false })
             return false;
+        if (window.FindName("SavePreviewPresetButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("LoadPreviewPresetButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("PreviewPresetStatus") is not System.Windows.Controls.TextBlock) return false;
+        var syntheticPreset = new VoucherPreviewTemplate(PreviewPaperKind.A5, true, 48m, 30m, 3m, 3m);
+        window.ApplyPreviewTemplate(syntheticPreset);
+        if (!window.TryReadPreviewTemplate(out var roundTrip) || roundTrip != syntheticPreset ||
+            canvas.Children.Count != 0 || paper.SelectedIndex != 1 || orientation.IsChecked != true) return false;
+        cardWidth.Text = "0";
+        if (window.TryReadPreviewTemplate(out _)) return false;
+        resetPreview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         workspace.SelectedItem = printTab;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (canvas.Children.Count != 32 || canvas.Width != 630 || canvas.Height != 891 ||
