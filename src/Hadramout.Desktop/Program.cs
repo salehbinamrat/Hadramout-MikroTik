@@ -473,6 +473,16 @@ internal static class Program
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (canvas.Children.Count != 32 || canvas.Width != 630 || canvas.Height != 891 ||
             !paperStatus.Text.Contains("32", StringComparison.Ordinal)) return false;
+        if (canvas.Children[0] is not System.Windows.Controls.Border
+            { Child: System.Windows.Controls.Canvas { ClipToBounds: true } sample } ||
+            sample.Children.Count != 2 ||
+            sample.Children[0] is not System.Windows.Controls.TextBlock { Text: "مستخدم", Width: 90, Height: 22.5 } nameField ||
+            sample.Children[1] is not System.Windows.Controls.TextBlock { Text: "مرور" } passwordField ||
+            System.Windows.Controls.Canvas.GetLeft(nameField) != 36 ||
+            System.Windows.Controls.Canvas.GetTop(nameField) != 11.25 ||
+            System.Windows.Controls.Canvas.GetTop(passwordField) != 45 ||
+            canvas.Children[1] is not System.Windows.Controls.Border
+            { Child: System.Windows.Controls.TextBlock { Text: "نموذج" } }) return false;
         orientation.IsChecked = true;
         if (canvas.Children.Count != 0) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
@@ -481,6 +491,14 @@ internal static class Program
         if (orientation.IsEnabled || orientation.IsChecked != false || canvas.Children.Count != 0) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (canvas.Children.Count != 3 || canvas.Width != 174 || canvas.Height != 360) return false;
+        cardWidth.Text = "40";
+        if (canvas.Children.Count != 0) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 3 ||
+            canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas narrowSample } ||
+            narrowSample.Children.Count != 2 ||
+            narrowSample.Children[0] is not System.Windows.Controls.TextBlock { Width: 75 } narrowNameField ||
+            System.Windows.Controls.Canvas.GetLeft(narrowNameField) != 30) return false;
         cardWidth.Text = "60";
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (canvas.Children.Count != 0 || paperStatus.Text == "لم تُحسب المعاينة بعد.") return false;

@@ -697,7 +697,7 @@ public partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 Background = System.Windows.Media.Brushes.White,
                 ClipToBounds = true,
-                Child = new TextBlock
+                Child = row == 0 && col == 0 ? CreateSyntheticFieldPreview(layout, scale) : new TextBlock
                 {
                     Text = "نموذج",
                     Foreground = System.Windows.Media.Brushes.Navy,
@@ -713,6 +713,35 @@ public partial class MainWindow : Window
         PaperPreviewStatus.Text = layout.Columns.ToString(CultureInfo.InvariantCulture) + " أعمدة × " +
             layout.Rows.ToString(CultureInfo.InvariantCulture) + " صفوف = " +
             layout.Capacity.ToString(CultureInfo.InvariantCulture) + " كرتاً تجريبياً لكل صفحة/مقطع.";
+    }
+
+    private static Canvas CreateSyntheticFieldPreview(VoucherPaperLayout layout, double scale)
+    {
+        // Only the first sample is detailed. Keep the remaining paper preview lightweight.
+        var sample = new Canvas { FlowDirection = FlowDirection.LeftToRight, ClipToBounds = true };
+        AddField("مستخدم", layout.CardHeight / 8m);
+        AddField("مرور", layout.CardHeight / 2m);
+        return sample;
+
+        void AddField(string label, decimal topInset)
+        {
+            var bounds = VoucherFieldPlacement.Calculate(layout.CardWidth, layout.CardHeight,
+                layout.CardWidth / 8m, topInset, layout.CardWidth * 5m / 8m, layout.CardHeight / 4m);
+            var field = new TextBlock
+            {
+                Text = label,
+                Width = (double)bounds.Width * scale,
+                Height = (double)bounds.Height * scale,
+                FlowDirection = FlowDirection.RightToLeft,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Background = System.Windows.Media.Brushes.AliceBlue,
+                Foreground = System.Windows.Media.Brushes.Navy,
+                FontSize = 10
+            };
+            Canvas.SetLeft(field, (double)bounds.Left * scale);
+            Canvas.SetTop(field, (double)bounds.Top * scale);
+            sample.Children.Add(field);
+        }
     }
 
     private void OpenPlans_Click(object sender, RoutedEventArgs e)
