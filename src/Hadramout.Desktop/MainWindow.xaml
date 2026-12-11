@@ -424,6 +424,13 @@
             <CheckBox x:Name="PreviewBoldInput" Content="خط عريض" Margin="3"/>
            </StackPanel>
           </Expander>
+          <Expander Header="صورة خلفية مؤقتة" Margin="0,4,0,4">
+           <StackPanel>
+            <TextBlock Text="اختر PNG محلية حتى 4 MiB و2048 × 2048 بكسل. تُعرض دون تمديد، ولا تُحفظ الصورة أو مسارها مع القالب." TextWrapping="Wrap"/>
+            <WrapPanel><Button x:Name="ChoosePreviewArtworkButton" Content="اختيار صورة الخلفية" Click="ChoosePreviewArtwork_Click"/><Button x:Name="ClearPreviewArtworkButton" Content="إزالة الخلفية" Click="ClearPreviewArtwork_Click" IsEnabled="False"/></WrapPanel>
+            <TextBlock x:Name="PreviewArtworkStatus" Text="لا توجد صورة خلفية." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+           </StackPanel>
+          </Expander>
           <WrapPanel><Button x:Name="PreviewPaperButton" Content="معاينة التوزيع" Click="PreviewPaper_Click" Style="{StaticResource PrimaryActionButtonStyle}"/><Button x:Name="ResetPaperPreviewButton" Content="استعادة المقاسات الافتراضية" Click="ResetPaperPreview_Click"/></WrapPanel>
           <TextBlock x:Name="PaperPreviewStatus" Text="لم تُحسب المعاينة بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
          </StackPanel>
@@ -445,7 +452,7 @@
           <TextBlock Text="يحفظ البرنامج قالب تصميم واحداً (المقاسات والمواضع والألوان والخط) على هذا الجهاز دون بيانات الكروت. الحفظ يستبدل القالب السابق. القوالب القديمة تُفتح بالمظهر الافتراضي." TextWrapping="Wrap"/>
           <TextBlock Text="التصميم والإخراج — قيد التطوير" FontWeight="Bold" Margin="0,8,0,0"/>
           <WrapPanel>
-           <Button Content="قوالب متعددة" IsEnabled="False"/><Button Content="صورة خلفية" IsEnabled="False"/><Button Content="خطوط مخصصة" IsEnabled="False"/><Button Content="QR" IsEnabled="False"/>
+           <Button Content="قوالب متعددة" IsEnabled="False"/><Button Content="خطوط مخصصة" IsEnabled="False"/><Button Content="QR" IsEnabled="False"/>
            <Button x:Name="ActualPrintButton" Content="طباعة" IsEnabled="False"/><Button x:Name="PrintPdfButton" Content="PDF" IsEnabled="False"/><Button Content="Excel" IsEnabled="False"/><Button Content="CSV" IsEnabled="False"/>
           </WrapPanel>
           <TextBlock Text="تتطلب الطباعة والتصدير كروتاً مؤكدة وتأهيلاً منفصلاً. هذه المعاينة لا تُثبت ذلك." TextWrapping="Wrap"/>

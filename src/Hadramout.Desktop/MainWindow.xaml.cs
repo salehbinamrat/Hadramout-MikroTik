@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private Guid? batchesPlanScope;
     private (double Width, double Height)? loginSize;
     private readonly ManagedDatabaseSession? database;
+    private System.Windows.Media.Imaging.BitmapSource? previewArtwork;
 
     public MainWindow()
     {
@@ -584,6 +585,7 @@ public partial class MainWindow : Window
         PreviewMarginInput.Text = PreviewGapInput.Text = "3";
         ClearPreviewFieldOverrides();
         ResetPreviewStyle();
+        ClearPreviewArtwork();
         InvalidatePaperPreview();
         PreviewPresetStatus.Text = "المقاسات الافتراضية؛ لم يتغير القالب المحفوظ.";
         UpdatePreviewPresetActions(IsBusy);
@@ -596,6 +598,8 @@ public partial class MainWindow : Window
         PreviewPaperButton.IsEnabled = ResetPaperPreviewButton.IsEnabled = !busy;
         PreviewPaperInput.IsEnabled = !busy;
         PreviewPaletteInput.IsEnabled = PreviewFontSizeInput.IsEnabled = PreviewBoldInput.IsEnabled = !busy;
+        ChoosePreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible;
+        ClearPreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible && previewArtwork is not null;
         PreviewLandscapeInput.IsEnabled = !busy && PreviewPaperInput.SelectedItem is ComboBoxItem { Tag: "A4" or "A5" };
         foreach (var input in PreviewNumericInputs())
             input.IsEnabled = !busy;
@@ -682,6 +686,7 @@ public partial class MainWindow : Window
             PreviewFontSizeInput.SelectedIndex = (design.FontSize - 8) / 2;
             PreviewBoldInput.IsChecked = design.Bold;
         }
+        ClearPreviewArtwork();
         InvalidatePaperPreview();
     }
 
@@ -739,6 +744,63 @@ public partial class MainWindow : Window
         if (applied && !closeRequested) PreviewPaper_Click(sender, e);
     }
 
+    private async void ChoosePreviewArtwork_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
+        var dialog = new OpenFileDialog { Filter = "PNG (*.png)|*.png", CheckFileExists = true,
+            Multiselect = false, RestoreDirectory = true, Title = "اختيار صورة خلفية محلية" };
+        if (dialog.ShowDialog(this) != true) return;
+        string selectedPath = dialog.FileName;
+        localOperation = true;
+        SetBusy(true);
+        bool applied = false;
+        try
+        {
+            var candidate = await Task.Run(() => PreviewArtwork.Load(selectedPath));
+            ApplyPreviewArtwork(candidate);
+            applied = true;
+        }
+        catch (Exception)
+        {
+            PreviewArtworkStatus.Text = "تعذر اعتماد الصورة؛ تحقق من الصيغة والحجم والأبعاد. بقيت الخلفية السابقة دون تغيير.";
+        }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+        if (applied && !closeRequested) PreviewPaper_Click(sender, e);
+    }
+
+    internal void ApplyPreviewArtwork(System.Windows.Media.Imaging.BitmapSource artwork)
+    {
+        ArgumentNullException.ThrowIfNull(artwork);
+        if (!artwork.IsFrozen || artwork.PixelWidth is <= 0 or > PreviewArtwork.MaxDimension ||
+            artwork.PixelHeight is <= 0 or > PreviewArtwork.MaxDimension)
+            throw new ArgumentException("Unvalidated artwork.", nameof(artwork));
+        previewArtwork = artwork;
+        PreviewArtworkStatus.Text = "خلفية مؤقتة: " + artwork.PixelWidth.ToString(CultureInfo.InvariantCulture) +
+            " × " + artwork.PixelHeight.ToString(CultureInfo.InvariantCulture) + " px";
+        InvalidatePaperPreview();
+        UpdatePreviewPresetActions(IsBusy);
+    }
+
+    internal void ClearPreviewArtwork()
+    {
+        previewArtwork = null;
+        PreviewArtworkStatus.Text = "لا توجد صورة خلفية.";
+        ClearPreviewArtworkButton.IsEnabled = false;
+        InvalidatePaperPreview();
+    }
+
+    private void ClearPreviewArtwork_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
+        ClearPreviewArtwork();
+        PreviewPaper_Click(sender, e);
+    }
+
     private void PreviewPaper_Click(object sender, RoutedEventArgs e)
     {
         if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
@@ -772,7 +834,7 @@ public partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 Background = style.Card,
                 ClipToBounds = true,
-                Child = row == 0 && col == 0 ? CreateSyntheticFieldPreview(nameBounds, passwordBounds, scale, style) : new TextBlock
+                Child = row == 0 && col == 0 ? CreateSyntheticFieldPreview(nameBounds, passwordBounds, scale, style, layout, previewArtwork) : new TextBlock
                 {
                     Text = "نموذج",
                     Foreground = style.Ink,
@@ -830,10 +892,25 @@ public partial class MainWindow : Window
     }
 
     private static Canvas CreateSyntheticFieldPreview(VoucherFieldBounds nameBounds,
-        VoucherFieldBounds passwordBounds, double scale, PreviewStyle style)
+        VoucherFieldBounds passwordBounds, double scale, PreviewStyle style, VoucherPaperLayout layout,
+        System.Windows.Media.Imaging.BitmapSource? artwork)
     {
         // Only the first sample is detailed. Keep the remaining paper preview lightweight.
         var sample = new Canvas { FlowDirection = FlowDirection.LeftToRight, ClipToBounds = true };
+        if (artwork is not null)
+        {
+            var fit = VoucherArtworkFit.Contain(layout.CardWidth, layout.CardHeight, artwork.PixelWidth, artwork.PixelHeight);
+            var image = new Image
+            {
+                Source = artwork,
+                Width = (double)fit.Width * scale, Height = (double)fit.Height * scale,
+                Stretch = System.Windows.Media.Stretch.Uniform,
+                IsHitTestVisible = false
+            };
+            Canvas.SetLeft(image, (double)fit.Left * scale);
+            Canvas.SetTop(image, (double)fit.Top * scale);
+            sample.Children.Add(image);
+        }
         AddField("مستخدم", nameBounds);
         AddField("مرور", passwordBounds);
         return sample;
