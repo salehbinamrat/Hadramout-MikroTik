@@ -66,6 +66,8 @@ public static class VoucherPreviewTemplateFormat
             return true;
         }
         catch (JsonException) { return false; }
+        // String token decoding can fail after JsonDocument.Parse, e.g. with invalid Unicode.
+        catch (InvalidOperationException) { return false; }
         catch (ArgumentException) { return false; }
     }
 

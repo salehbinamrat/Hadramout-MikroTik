@@ -54,6 +54,26 @@ public sealed class VoucherPreviewTemplateTests
         Assert.False(VoucherPreviewTemplateFormat.TryDeserialize(Encoding.UTF8.GetBytes(Valid + new string(' ', 1024)), out _));
     }
 
+    [Theory]
+    [InlineData("\"paper\"")]
+    [InlineData("\"Thermal58\"")]
+    public void RejectsUndecodableUtf8NamesAndValues(string token)
+    {
+        var bytes = Encoding.UTF8.GetBytes(Valid);
+        int firstContentByte = Valid.IndexOf(token, StringComparison.Ordinal) + 1;
+        bytes[firstContentByte] = 0xff;
+        Assert.False(VoucherPreviewTemplateFormat.TryDeserialize(bytes, out var restored));
+        Assert.Null(restored);
+    }
+
+    [Fact]
+    public void RejectsUnpairedEscapedSurrogate()
+    {
+        var bytes = Encoding.UTF8.GetBytes(Valid.Replace("Thermal58", @"\uD800", StringComparison.Ordinal));
+        Assert.False(VoucherPreviewTemplateFormat.TryDeserialize(bytes, out var restored));
+        Assert.Null(restored);
+    }
+
     [Fact]
     public void InvalidGeometryCannotBeSerialized()
     {
