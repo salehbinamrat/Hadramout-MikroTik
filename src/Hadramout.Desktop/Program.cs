@@ -515,7 +515,16 @@ internal static class Program
             System.Windows.Controls.Canvas.GetTop(moved.Children[0]) != 18 ||
             System.Windows.Controls.Canvas.GetLeft(moved.Children[1]) != 24 ||
             System.Windows.Controls.Canvas.GetTop(moved.Children[1]) != 51) return false;
+        if (!window.TryReadDesignTemplate(out var fullPreset) ||
+            fullPreset?.Design != new VoucherPreviewDesign(9m, 6m, 10m, 17m, 1, 12, true))
+            return false;
+        window.ApplyPreviewTemplate(syntheticPreset);
+        window.ApplyPreviewTemplate(fullPreset!);
+        if (!window.TryReadDesignTemplate(out var restoredDesign) || restoredDesign != fullPreset ||
+            palette.SelectedIndex != 1 || fontSize.SelectedIndex != 2 || bold.IsChecked != true ||
+            canvas.Children.Count != 0) return false;
         nameRight.Text = "19";
+        if (window.TryReadDesignTemplate(out _)) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (canvas.Children.Count != 0 || !paperStatus.Text.Contains("مواضع", StringComparison.Ordinal)) return false;
         window.ApplyPreviewTemplate(syntheticPreset);
