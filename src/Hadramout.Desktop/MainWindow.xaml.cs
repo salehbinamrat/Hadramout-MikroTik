@@ -698,12 +698,14 @@ public partial class MainWindow : Window
             PreviewPresetStatus.Text = "المقاسات أو مواضع الحقول أو المظهر غير صالحة؛ لم يتغير القالب المحفوظ.";
             return;
         }
+        var artwork = previewArtwork;
         localOperation = true;
         SetBusy(true);
         try
         {
             var directory = Path.GetDirectoryName(session.DatabasePath) ?? throw new InvalidOperationException();
-            await Task.Run(() => new LocalVoucherPreviewTemplateStore(directory).Save(template));
+            await Task.Run(() => new LocalVoucherPreviewTemplateStore(directory).SaveDesign(template,
+                artwork is null ? null : CaptureArtworkPixels(artwork)));
             PreviewPresetStatus.Text = "تم حفظ قالب التصميم محلياً.";
         }
         catch (Exception) { PreviewPresetStatus.Text = "تعذر تأكيد حفظ القالب المحلي."; }
@@ -724,10 +726,12 @@ public partial class MainWindow : Window
         try
         {
             var directory = Path.GetDirectoryName(session.DatabasePath) ?? throw new InvalidOperationException();
-            var loaded = await Task.Run(() => new LocalVoucherPreviewTemplateStore(directory).Load());
+            var loaded = await Task.Run(() => new LocalVoucherPreviewTemplateStore(directory).LoadDesign());
             if (loaded.State == VoucherPreviewTemplateLoadState.Loaded && loaded.Template is { } template)
             {
+                var artwork = loaded.Artwork is null ? null : RestoreArtworkPixels(loaded.Artwork);
                 ApplyPreviewTemplate(template);
+                if (artwork is not null) ApplyPreviewArtwork(artwork);
                 applied = true;
                 PreviewPresetStatus.Text = "تم استعادة قالب التصميم المحلي.";
             }
@@ -773,6 +777,27 @@ public partial class MainWindow : Window
         if (applied && !closeRequested) PreviewPaper_Click(sender, e);
     }
 
+    internal static VoucherPreviewArtworkPixels CaptureArtworkPixels(System.Windows.Media.Imaging.BitmapSource artwork)
+    {
+        if (!artwork.IsFrozen || artwork.Format != System.Windows.Media.PixelFormats.Pbgra32 ||
+            artwork.PixelWidth is <= 0 or > VoucherPreviewArtworkPixels.MaxDimension ||
+            artwork.PixelHeight is <= 0 or > VoucherPreviewArtworkPixels.MaxDimension)
+            throw new ArgumentException("Invalid normalized artwork.", nameof(artwork));
+        int stride = checked(artwork.PixelWidth * 4);
+        var pixels = new byte[checked(stride * artwork.PixelHeight)];
+        artwork.CopyPixels(pixels, stride, 0);
+        return new(artwork.PixelWidth, artwork.PixelHeight, pixels);
+    }
+
+    internal static System.Windows.Media.Imaging.BitmapSource RestoreArtworkPixels(VoucherPreviewArtworkPixels artwork)
+    {
+        if (!artwork.IsValid) throw new ArgumentException("Invalid persisted artwork.", nameof(artwork));
+        var result = System.Windows.Media.Imaging.BitmapSource.Create(artwork.Width, artwork.Height, 96, 96,
+            System.Windows.Media.PixelFormats.Pbgra32, null, artwork.Pixels, checked(artwork.Width * 4));
+        result.Freeze();
+        return result;
+    }
+
     internal void ApplyPreviewArtwork(System.Windows.Media.Imaging.BitmapSource artwork)
     {
         ArgumentNullException.ThrowIfNull(artwork);
@@ -780,7 +805,7 @@ public partial class MainWindow : Window
             artwork.PixelHeight is <= 0 or > PreviewArtwork.MaxDimension)
             throw new ArgumentException("Unvalidated artwork.", nameof(artwork));
         previewArtwork = artwork;
-        PreviewArtworkStatus.Text = "خلفية مؤقتة: " + artwork.PixelWidth.ToString(CultureInfo.InvariantCulture) +
+        PreviewArtworkStatus.Text = "خلفية المعاينة: " + artwork.PixelWidth.ToString(CultureInfo.InvariantCulture) +
             " × " + artwork.PixelHeight.ToString(CultureInfo.InvariantCulture) + " px";
         InvalidatePaperPreview();
         UpdatePreviewPresetActions(IsBusy);
