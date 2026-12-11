@@ -34,14 +34,14 @@ public sealed class VoucherPreviewDesignPresetTests : IDisposable
     }
 
     [Theory]
-    [InlineData(""palette":1", ""palette":3")]
-    [InlineData(""fontSize":12", ""fontSize":16")]
-    [InlineData(""nameRight":9", ""nameRight":19")]
-    [InlineData(""nameRight":9", ""nameRight":-1")]
-    [InlineData(""nameTop":null", ""nameTop":"auto"")]
-    [InlineData(""bold":true", ""bold":1")]
-    [InlineData(""palette":1", ""palette":1,"palette":1")]
-    [InlineData(""palette":1", ""image":"sample.png"")]
+    [InlineData("\"palette\":1", "\"palette\":3")]
+    [InlineData("\"fontSize\":12", "\"fontSize\":16")]
+    [InlineData("\"nameRight\":9", "\"nameRight\":19")]
+    [InlineData("\"nameRight\":9", "\"nameRight\":-1")]
+    [InlineData("\"nameTop\":null", "\"nameTop\":\"auto\"")]
+    [InlineData("\"bold\":true", "\"bold\":1")]
+    [InlineData("\"palette\":1", "\"palette\":1,\"palette\":1")]
+    [InlineData("\"palette\":1", "\"image\":\"sample.png\"")]
     public void InvalidDesignDoesNotLoad(string from, string to)
     {
         string json = Encoding.UTF8.GetString(VoucherPreviewTemplateFormat.Serialize(Complete));
