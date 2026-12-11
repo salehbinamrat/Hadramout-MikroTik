@@ -44,6 +44,11 @@ public partial class MainWindow : Window
         PreviewFontSizeInput.SelectionChanged += (_, _) => InvalidatePaperPreview();
         PreviewBoldInput.Checked += (_, _) => InvalidatePaperPreview();
         PreviewBoldInput.Unchecked += (_, _) => InvalidatePaperPreview();
+        PreviewTemplateSlotInput.SelectionChanged += (_, _) =>
+        {
+            PreviewPresetStatus.Text = "تغير القالب المحدد؛ لم تتغير المعاينة الحالية. اختر الحفظ أو الاستعادة.";
+            UpdatePreviewPresetActions(IsBusy);
+        };
         UpdatePaperOrientation();
         // Attach only after all named controls have been initialized.
         HostInput.TextChanged += ConnectionIdentityChanged;
@@ -594,7 +599,9 @@ public partial class MainWindow : Window
     private void UpdatePreviewPresetActions(bool busy)
     {
         bool ready = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
-        SavePreviewPresetButton.IsEnabled = LoadPreviewPresetButton.IsEnabled = ready;
+        PreviewTemplateSlotInput.IsEnabled = ready;
+        SavePreviewPresetButton.IsEnabled = LoadPreviewPresetButton.IsEnabled = ready &&
+            PreviewTemplateSlotInput.SelectedIndex is >= 0 and <= LocalVoucherPreviewTemplateStore.MaxAdditionalSlots;
         PreviewPaperButton.IsEnabled = ResetPaperPreviewButton.IsEnabled = !busy;
         PreviewPaperInput.IsEnabled = !busy;
         PreviewPaletteInput.IsEnabled = PreviewFontSizeInput.IsEnabled = PreviewBoldInput.IsEnabled = !busy;
@@ -698,15 +705,17 @@ public partial class MainWindow : Window
             PreviewPresetStatus.Text = "المقاسات أو مواضع الحقول أو المظهر غير صالحة؛ لم يتغير القالب المحفوظ.";
             return;
         }
+        int slot = PreviewTemplateSlotInput.SelectedIndex;
+        if (slot is < 0 or > LocalVoucherPreviewTemplateStore.MaxAdditionalSlots) return;
         var artwork = previewArtwork;
         localOperation = true;
         SetBusy(true);
         try
         {
             var directory = Path.GetDirectoryName(session.DatabasePath) ?? throw new InvalidOperationException();
-            await Task.Run(() => new LocalVoucherPreviewTemplateStore(directory).SaveDesign(template,
+            await Task.Run(() => new LocalVoucherPreviewTemplateStore(directory, slot).SaveDesign(template,
                 artwork is null ? null : CaptureArtworkPixels(artwork)));
-            PreviewPresetStatus.Text = "تم حفظ قالب التصميم محلياً.";
+            PreviewPresetStatus.Text = "تم حفظ التصميم في " + DescribePreviewSlot(slot) + ".";
         }
         catch (Exception) { PreviewPresetStatus.Text = "تعذر تأكيد حفظ القالب المحلي."; }
         finally
@@ -717,23 +726,28 @@ public partial class MainWindow : Window
         }
     }
 
+    private static string DescribePreviewSlot(int slot) => slot == 0 ? "القالب الافتراضي" :
+        "قالب " + slot.ToString(CultureInfo.InvariantCulture);
+
     private async void LoadPreviewPreset_Click(object sender, RoutedEventArgs e)
     {
         if (IsBusy || database is not ManagedDatabaseSession session || ConnectedView.Visibility != Visibility.Visible) return;
+        int slot = PreviewTemplateSlotInput.SelectedIndex;
+        if (slot is < 0 or > LocalVoucherPreviewTemplateStore.MaxAdditionalSlots) return;
         localOperation = true;
         SetBusy(true);
         bool applied = false;
         try
         {
             var directory = Path.GetDirectoryName(session.DatabasePath) ?? throw new InvalidOperationException();
-            var loaded = await Task.Run(() => new LocalVoucherPreviewTemplateStore(directory).LoadDesign());
+            var loaded = await Task.Run(() => new LocalVoucherPreviewTemplateStore(directory, slot).LoadDesign());
             if (loaded.State == VoucherPreviewTemplateLoadState.Loaded && loaded.Template is { } template)
             {
                 var artwork = loaded.Artwork is null ? null : RestoreArtworkPixels(loaded.Artwork);
                 ApplyPreviewTemplate(template);
                 if (artwork is not null) ApplyPreviewArtwork(artwork);
                 applied = true;
-                PreviewPresetStatus.Text = "تم استعادة قالب التصميم المحلي.";
+                PreviewPresetStatus.Text = "تم استعادة التصميم من " + DescribePreviewSlot(slot) + ".";
             }
             else PreviewPresetStatus.Text = loaded.State == VoucherPreviewTemplateLoadState.Missing
                 ? "لا يوجد قالب محفوظ؛ لم تتغير المقاسات." : "القالب المحفوظ غير صالح؛ لم تتغير المقاسات.";
