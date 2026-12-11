@@ -446,13 +446,18 @@
         </Border>
         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,4,0,4">
          <StackPanel>
-          <TextBlock Text="قالب التصميم المحلي" FontWeight="Bold"/>
+          <TextBlock Text="قوالب التصميم المحلية" FontWeight="Bold"/>
+          <ComboBox x:Name="PreviewTemplateSlotInput" SelectedIndex="0" AutomationProperties.Name="القالب المحلي" Margin="0,6,0,4">
+           <ComboBoxItem Content="القالب الافتراضي"/><ComboBoxItem Content="قالب 1"/><ComboBoxItem Content="قالب 2"/>
+           <ComboBoxItem Content="قالب 3"/><ComboBoxItem Content="قالب 4"/><ComboBoxItem Content="قالب 5"/>
+           <ComboBoxItem Content="قالب 6"/><ComboBoxItem Content="قالب 7"/><ComboBoxItem Content="قالب 8"/>
+          </ComboBox>
           <WrapPanel><Button x:Name="SavePreviewPresetButton" Content="حفظ التصميم" Click="SavePreviewPreset_Click" IsEnabled="False"/><Button x:Name="LoadPreviewPresetButton" Content="استعادة التصميم المحفوظ" Click="LoadPreviewPreset_Click" IsEnabled="False"/></WrapPanel>
           <TextBlock x:Name="PreviewPresetStatus" Text="لم يُقرأ القالب المحلي بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-          <TextBlock Text="يحفظ البرنامج قالب تصميم واحداً (المقاسات والمواضع والألوان والخط والخلفية) على هذا الجهاز دون بيانات الكروت. الحفظ يستبدل القالب السابق. القوالب القديمة تُفتح بالمظهر الافتراضي." TextWrapping="Wrap"/>
+          <TextBlock Text="يحفظ البرنامج التصميم والخلفية في القالب المحدد فقط. اختيار قالب آخر لا يحمّله تلقائياً؛ استخدم زر الاستعادة. القالب الافتراضي يحتفظ بملف التصميم السابق. القوالب لا تحتوي بيانات الكروت." TextWrapping="Wrap"/>
           <TextBlock Text="التصميم والإخراج — قيد التطوير" FontWeight="Bold" Margin="0,8,0,0"/>
           <WrapPanel>
-           <Button Content="قوالب متعددة" IsEnabled="False"/><Button Content="خطوط مخصصة" IsEnabled="False"/><Button Content="QR" IsEnabled="False"/>
+           <Button Content="خطوط مخصصة" IsEnabled="False"/><Button Content="QR" IsEnabled="False"/>
            <Button x:Name="ActualPrintButton" Content="طباعة" IsEnabled="False"/><Button x:Name="PrintPdfButton" Content="PDF" IsEnabled="False"/><Button Content="Excel" IsEnabled="False"/><Button Content="CSV" IsEnabled="False"/>
           </WrapPanel>
           <TextBlock Text="تتطلب الطباعة والتصدير كروتاً مؤكدة وتأهيلاً منفصلاً. هذه المعاينة لا تُثبت ذلك." TextWrapping="Wrap"/>
