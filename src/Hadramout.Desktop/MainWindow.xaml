@@ -410,6 +410,20 @@
             </UniformGrid>
            </StackPanel>
           </Expander>
+          <Expander Header="ألوان وخط المعاينة" Margin="0,4,0,4">
+           <StackPanel>
+            <TextBlock Text="خيارات تجريبية للمظهر فقط، لا تُحفظ مع قالب المقاسات." TextWrapping="Wrap"/>
+            <UniformGrid Columns="2">
+             <StackPanel Margin="3"><TextBlock Text="ألوان الكرت"/><ComboBox x:Name="PreviewPaletteInput" SelectedIndex="0" AutomationProperties.Name="ألوان الكرت">
+              <ComboBoxItem Content="أبيض وأزرق داكن"/><ComboBoxItem Content="أزرق داكن وأبيض"/><ComboBoxItem Content="عاجي وأسود"/>
+             </ComboBox></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="حجم خط الحقول"/><ComboBox x:Name="PreviewFontSizeInput" SelectedIndex="1" AutomationProperties.Name="حجم خط الحقول">
+              <ComboBoxItem Content="8"/><ComboBoxItem Content="10"/><ComboBoxItem Content="12"/>
+             </ComboBox></StackPanel>
+            </UniformGrid>
+            <CheckBox x:Name="PreviewBoldInput" Content="خط عريض" Margin="3"/>
+           </StackPanel>
+          </Expander>
           <WrapPanel><Button x:Name="PreviewPaperButton" Content="معاينة التوزيع" Click="PreviewPaper_Click" Style="{StaticResource PrimaryActionButtonStyle}"/><Button x:Name="ResetPaperPreviewButton" Content="استعادة المقاسات الافتراضية" Click="ResetPaperPreview_Click"/></WrapPanel>
           <TextBlock x:Name="PaperPreviewStatus" Text="لم تُحسب المعاينة بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
          </StackPanel>
@@ -431,7 +445,7 @@
           <TextBlock Text="يحفظ البرنامج قالب مقاسات واحداً على هذا الجهاز، ولا يحفظ بيانات الكروت. الحفظ يستبدل القالب السابق." TextWrapping="Wrap"/>
           <TextBlock Text="التصميم والإخراج — قيد التطوير" FontWeight="Bold" Margin="0,8,0,0"/>
           <WrapPanel>
-           <Button Content="قوالب متعددة" IsEnabled="False"/><Button Content="الخلفية" IsEnabled="False"/><Button Content="الخط" IsEnabled="False"/><Button Content="QR" IsEnabled="False"/>
+           <Button Content="قوالب متعددة" IsEnabled="False"/><Button Content="صورة خلفية" IsEnabled="False"/><Button Content="خطوط مخصصة" IsEnabled="False"/><Button Content="QR" IsEnabled="False"/>
            <Button x:Name="ActualPrintButton" Content="طباعة" IsEnabled="False"/><Button x:Name="PrintPdfButton" Content="PDF" IsEnabled="False"/><Button Content="Excel" IsEnabled="False"/><Button Content="CSV" IsEnabled="False"/>
           </WrapPanel>
           <TextBlock Text="تتطلب الطباعة والتصدير كروتاً مؤكدة وتأهيلاً منفصلاً. هذه المعاينة لا تُثبت ذلك." TextWrapping="Wrap"/>
