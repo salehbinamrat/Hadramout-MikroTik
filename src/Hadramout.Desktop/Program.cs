@@ -463,6 +463,24 @@ internal static class Program
             window.FindName("ActualPrintButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("PrintPdfButton") is not System.Windows.Controls.Button { IsEnabled: false })
             return false;
+        if (window.FindName("PrintReferenceGrid") is not System.Windows.Controls.Grid printGrid ||
+            printGrid.FlowDirection != System.Windows.FlowDirection.RightToLeft ||
+            window.FindName("PrintToolsPanel") is not System.Windows.Controls.StackPanel toolsPanel ||
+            window.FindName("PrintPreviewPanel") is not System.Windows.Controls.StackPanel previewPanel ||
+            window.FindName("PreviewColumnsMetric") is not System.Windows.Controls.TextBlock columnsMetric ||
+            window.FindName("PreviewRowsMetric") is not System.Windows.Controls.TextBlock rowsMetric ||
+            window.FindName("PreviewCapacityMetric") is not System.Windows.Controls.TextBlock capacityMetric ||
+            window.FindName("PreviewPaperSizeMetric") is not System.Windows.Controls.TextBlock sizeMetric) return false;
+        window.ArrangePrintReference(900);
+        if (System.Windows.Controls.Grid.GetColumn(toolsPanel) != 0 ||
+            System.Windows.Controls.Grid.GetColumn(previewPanel) != 1 ||
+            System.Windows.Controls.Grid.GetRow(previewPanel) != 0 ||
+            !printGrid.ColumnDefinitions[1].Width.IsStar) return false;
+        window.ArrangePrintReference(700);
+        if (System.Windows.Controls.Grid.GetColumn(previewPanel) != 0 ||
+            System.Windows.Controls.Grid.GetRow(previewPanel) != 1 ||
+            printGrid.ColumnDefinitions[1].Width.Value != 0 ||
+            capacityMetric.Text != "—") return false;
         if (window.FindName("SavePreviewPresetButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("LoadPreviewPresetButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("PreviewPresetStatus") is not System.Windows.Controls.TextBlock) return false;
@@ -568,6 +586,8 @@ internal static class Program
             !window.NudgePreviewField(true, 0, -1) || passwordTop.Text != "16" ||
             !window.TryReadDesignTemplate(out var nudgedPreset) || nudgedPreset is null) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (columnsMetric.Text != "4" || rowsMetric.Text != "8" || capacityMetric.Text != "32" ||
+            sizeMetric.Text != "210 × 297 mm") return false;
         if (canvas.Children.Count != 32 ||
             canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas sizedCanvas } ||
             sizedCanvas.Children[0] is not System.Windows.Controls.TextBlock { Width: 72, Height: 18 } sizedField ||
@@ -582,6 +602,7 @@ internal static class Program
             passwordTop.Text != "16" || detail.Child is not null) return false;
         window.ApplyPreviewTemplate(nudgedPreset);
         nameWidth.Text = "49";
+        if (columnsMetric.Text != "—" || rowsMetric.Text != "—" || capacityMetric.Text != "—" || sizeMetric.Text != "—") return false;
         if (window.MovePreviewField(false, 0, 0) || window.NudgePreviewField(false, 1, 0) || window.TryReadDesignTemplate(out _)) return false;
         window.ApplyPreviewTemplate(nudgedPreset);
         if (!window.TryReadDesignTemplate(out var restoredSized) || restoredSized != nudgedPreset) return false;
