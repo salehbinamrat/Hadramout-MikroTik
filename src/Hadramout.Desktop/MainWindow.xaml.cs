@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        PrintReferenceGrid.SizeChanged += (_, args) => ArrangePrintReference(args.NewSize.Width);
         PreviewKeyDown += (_, args) =>
         {
             if (args.Key != Key.Escape || previewDragField is null) return;
@@ -720,14 +721,17 @@ public partial class MainWindow : Window
 
     private void UpdatePaperOrientation()
     {
-        bool sheet = (PreviewPaperInput.SelectedItem as ComboBoxItem)?.Tag is "A4" or "A5";
+        bool custom = (PreviewPaperInput.SelectedItem as ComboBoxItem)?.Tag is "Custom";
+        bool sheet = custom || (PreviewPaperInput.SelectedItem as ComboBoxItem)?.Tag is "A4" or "A5";
         if (!sheet) PreviewLandscapeInput.IsChecked = false;
-        PreviewLandscapeInput.IsEnabled = sheet;
+        PreviewLandscapeInput.IsEnabled = sheet && !IsBusy;
+        PreviewCustomPaperPanel.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
         InvalidatePaperPreview();
     }
 
     private TextBox[] PreviewNumericInputs() =>
-        [PreviewCardWidthInput, PreviewCardHeightInput, PreviewMarginInput, PreviewGapInput,
+        [PreviewCustomPaperWidthInput, PreviewCustomPaperHeightInput,
+         PreviewCardWidthInput, PreviewCardHeightInput, PreviewMarginInput, PreviewGapInput,
          PreviewNameRightInput, PreviewNameTopInput, PreviewPasswordRightInput, PreviewPasswordTopInput,
          PreviewNameWidthInput, PreviewNameHeightInput, PreviewPasswordWidthInput, PreviewPasswordHeightInput];
 
@@ -739,12 +743,25 @@ public partial class MainWindow : Window
         PreviewPasswordWidthInput.Text = PreviewPasswordHeightInput.Text = "";
     }
 
+    // UI-11 v1.1: tools at the right, preview at the left, stacked on narrow windows.
+    internal void ArrangePrintReference(double width)
+    {
+        bool split = double.IsFinite(width) && width >= 880;
+        PrintToolsColumn.Width = new GridLength(1, GridUnitType.Star);
+        PrintPreviewColumn.Width = split ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        Grid.SetRow(PrintPreviewPanel, split ? 0 : 1);
+        Grid.SetColumn(PrintPreviewPanel, split ? 1 : 0);
+        PrintToolsPanel.Margin = split ? new Thickness(0, 0, 5, 0) : new Thickness(0);
+        PrintPreviewPanel.Margin = split ? new Thickness(5, 0, 0, 0) : new Thickness(0);
+    }
+
     private void InvalidatePaperPreview()
     {
         CancelPreviewDrag();
         CardDetailHost.Child = null;
         CardDetailStatus.Text = "لم تُحسب معاينة الكرت.";
         PaperPreviewCanvas.Children.Clear();
+        PreviewColumnsMetric.Text = PreviewRowsMetric.Text = PreviewCapacityMetric.Text = PreviewPaperSizeMetric.Text = "—";
         PaperPreviewStatus.Text = "لم تُحسب المعاينة بعد.";
     }
 
@@ -755,6 +772,8 @@ public partial class MainWindow : Window
         PreviewPaperInput.SelectedIndex = 0;
         PreviewLandscapeInput.IsChecked = false;
         PreviewLoginModeInput.SelectedIndex = 2;
+        PreviewCustomPaperWidthInput.Text = "210";
+        PreviewCustomPaperHeightInput.Text = "297";
         PreviewCardWidthInput.Text = "48";
         PreviewCardHeightInput.Text = "30";
         PreviewMarginInput.Text = PreviewGapInput.Text = "3";
@@ -782,7 +801,7 @@ public partial class MainWindow : Window
         PreviewPaletteInput.IsEnabled = PreviewFontSizeInput.IsEnabled = PreviewBoldInput.IsEnabled = !busy;
         ChoosePreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible;
         ClearPreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible && previewArtwork is not null;
-        PreviewLandscapeInput.IsEnabled = !busy && PreviewPaperInput.SelectedItem is ComboBoxItem { Tag: "A4" or "A5" };
+        PreviewLandscapeInput.IsEnabled = !busy && PreviewPaperInput.SelectedItem is ComboBoxItem { Tag: "A4" or "A5" or "Custom" };
         foreach (var input in PreviewNumericInputs())
             input.IsEnabled = !busy;
     }
@@ -799,6 +818,12 @@ public partial class MainWindow : Window
             !decimal.TryParse(PreviewGapInput.Text, numberStyle, CultureInfo.InvariantCulture, out var gap))
             return false;
         var candidate = new VoucherPreviewTemplate(paper, PreviewLandscapeInput.IsChecked == true, width, height, margin, gap);
+        if (paper == PreviewPaperKind.Custom)
+        {
+            if (!decimal.TryParse(PreviewCustomPaperWidthInput.Text, numberStyle, CultureInfo.InvariantCulture, out var cw) ||
+                !decimal.TryParse(PreviewCustomPaperHeightInput.Text, numberStyle, CultureInfo.InvariantCulture, out var ch)) return false;
+            candidate = candidate with { CustomPaperWidth = cw, CustomPaperHeight = ch };
+        }
         try { _ = candidate.CalculateLayout(); }
         catch (ArgumentException) { return false; }
         template = candidate;
@@ -860,6 +885,8 @@ public partial class MainWindow : Window
             .Single(item => Equals(item.Tag, template.Paper.ToString()));
         PreviewLandscapeInput.IsChecked = template.Landscape;
         static string Format(decimal value) => value.ToString("0.############################", CultureInfo.InvariantCulture);
+        PreviewCustomPaperWidthInput.Text = Format(template.CustomPaperWidth ?? 210m);
+        PreviewCustomPaperHeightInput.Text = Format(template.CustomPaperHeight ?? 297m);
         PreviewCardWidthInput.Text = Format(template.CardWidth);
         PreviewCardHeightInput.Text = Format(template.CardHeight);
         PreviewMarginInput.Text = Format(template.Margin);
@@ -1324,6 +1351,11 @@ public partial class MainWindow : Window
             Canvas.SetTop(cell, (double)(layout.Margin + row * (layout.CardHeight + layout.Gap)) * scale);
             PaperPreviewCanvas.Children.Add(cell);
         }
+        PreviewColumnsMetric.Text = layout.Columns.ToString(CultureInfo.InvariantCulture);
+        PreviewRowsMetric.Text = layout.Rows.ToString(CultureInfo.InvariantCulture);
+        PreviewCapacityMetric.Text = layout.Capacity.ToString(CultureInfo.InvariantCulture);
+        PreviewPaperSizeMetric.Text = layout.PaperWidth.ToString(CultureInfo.InvariantCulture) + " × " +
+            layout.PaperHeight.ToString(CultureInfo.InvariantCulture) + " mm";
         PaperPreviewStatus.Text = layout.Columns.ToString(CultureInfo.InvariantCulture) + " أعمدة × " +
             layout.Rows.ToString(CultureInfo.InvariantCulture) + " صفوف = " +
             layout.Capacity.ToString(CultureInfo.InvariantCulture) + " كرتاً تجريبياً لكل صفحة/مقطع.";
