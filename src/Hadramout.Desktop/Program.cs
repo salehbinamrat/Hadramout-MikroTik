@@ -578,6 +578,25 @@ internal static class Program
         if (window.NudgePreviewField(false, 1, 0) || window.TryReadDesignTemplate(out _)) return false;
         window.ApplyPreviewTemplate(nudgedPreset);
         if (!window.TryReadDesignTemplate(out var restoredSized) || restoredSized != nudgedPreset) return false;
+        if (window.FindName("PreviewLoginModeInput") is not System.Windows.Controls.ComboBox { SelectedIndex: 2 } previewMode) return false;
+        previewMode.SelectedIndex = 0;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 32 ||
+            canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas singleSample } ||
+            singleSample.Children.Count != 1 ||
+            singleSample.Children[0] is not System.Windows.Controls.TextBlock { Text: "مستخدم", Width: 72 }) return false;
+        previewMode.SelectedIndex = 1;
+        if (canvas.Children.Count != 0) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas sharedSample } ||
+            sharedSample.Children.Count != 1 ||
+            sharedSample.Children[0] is not System.Windows.Controls.TextBlock { Text: "رمز موحّد" }) return false;
+        if (!window.TryReadDesignTemplate(out var modeIndependent) || modeIndependent != nudgedPreset) return false;
+        previewMode.SelectedIndex = 2;
+        window.ResetSelectedPreviewField(false);
+        if (nameWidth.Text != "" || nameHeight.Text != "" || nameRight.Text != "" || nameTop.Text != "" ||
+            passwordWidth.Text != "20" || passwordHeight.Text != "5" || passwordTop.Text != "16" ||
+            palette.SelectedIndex != 1 || canvas.Children.Count != 0) return false;
         window.ApplyPreviewTemplate(fullPreset!);
         if (nameWidth.Text != "" || nameHeight.Text != "" || passwordWidth.Text != "" || passwordHeight.Text != "") return false;
         // Synthetic PNG, no file dialog or account data. Disk-read smoke uses an isolated temp directory.
