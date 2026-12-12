@@ -466,6 +466,26 @@ internal static class Program
         if (window.FindName("SavePreviewPresetButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("LoadPreviewPresetButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("PreviewPresetStatus") is not System.Windows.Controls.TextBlock) return false;
+        if (window.FindName("PreviewTemplateSlotInput") is not System.Windows.Controls.ComboBox { SelectedIndex: 0 } slots ||
+            slots.Items.Count != 9 ||
+            window.FindName("PreviewTemplateLabelInput") is not System.Windows.Controls.TextBox { IsEnabled: false } labelInput ||
+            window.FindName("SavePreviewTemplateLabelButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("ReadPreviewTemplateLabelsButton") is not System.Windows.Controls.Button { IsEnabled: false })
+            return false;
+        var labels = Enumerable.Repeat(new VoucherTemplateLabelResult(VoucherTemplateLabelState.Missing, null), 9).ToArray();
+        labels[0] = new(VoucherTemplateLabelState.Loaded, "يومي");
+        labels[2] = new(VoucherTemplateLabelState.Loaded, "يومي");
+        labels[3] = new(VoucherTemplateLabelState.Invalid, null);
+        window.ApplyPreviewTemplateLabels(labels);
+        if (slots.SelectedIndex != 0 || labelInput.Text != "يومي" ||
+            slots.Items[0] is not System.Windows.Controls.ComboBoxItem { Content: "القالب الافتراضي — يومي" } ||
+            slots.Items[2] is not System.Windows.Controls.ComboBoxItem { Content: "قالب 2 — يومي" } ||
+            slots.Items[3] is not System.Windows.Controls.ComboBoxItem { Content: "قالب 3" }) return false;
+        slots.SelectedIndex = 2;
+        if (labelInput.Text != "يومي" || canvas.Children.Count != 0) return false;
+        slots.SelectedIndex = 3;
+        if (labelInput.Text != "") return false;
+        slots.SelectedIndex = 0;
         var syntheticPreset = new VoucherPreviewTemplate(PreviewPaperKind.A5, true, 48m, 30m, 3m, 3m);
         window.ApplyPreviewTemplate(syntheticPreset);
         if (!window.TryReadPreviewTemplate(out var roundTrip) || roundTrip != syntheticPreset ||
