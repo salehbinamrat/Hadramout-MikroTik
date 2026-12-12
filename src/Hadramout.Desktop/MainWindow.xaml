@@ -415,6 +415,13 @@
            <StackPanel Margin="3"><TextBlock Text="الهامش (mm)"/><TextBox x:Name="PreviewMarginInput" Text="3" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="الهامش"/></StackPanel>
            <StackPanel Margin="3"><TextBlock Text="التباعد (mm)"/><TextBox x:Name="PreviewGapInput" Text="3" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="التباعد"/></StackPanel>
           </UniformGrid>
+          <TextBlock Text="نمط الكرت للمعاينة التجريبية" Margin="0,4,0,0"/>
+          <ComboBox x:Name="PreviewLoginModeInput" SelectedIndex="2" AutomationProperties.Name="نمط الكرت للمعاينة" Margin="0,4,0,4">
+           <ComboBoxItem Content="اسم مستخدم فقط" Tag="UsernameOnly"/>
+           <ComboBoxItem Content="اسم مستخدم وكلمة مرور متشابهان" Tag="Identical"/>
+           <ComboBoxItem Content="اسم مستخدم وكلمة مرور مختلفان" Tag="Different"/>
+          </ComboBox>
+          <TextBlock Text="تتغير الحقول الظاهرة فقط. لا يُحفظ نمط المعاينة ضمن القالب ولا يغيّر إعدادات إنشاء الكروت. تُحفظ أبعاد الحقول المخفية كما هي." TextWrapping="Wrap"/>
           <Expander Header="مواضع وأبعاد الحقول التجريبية" Margin="0,4,0,4">
            <StackPanel>
             <TextBlock Text="المسافة بالملّيمتر من يمين الكرت وأعلاه. اترك الخانة فارغة للوضع التلقائي. تُحفظ المواضع والأبعاد مع قالب التصميم. العرض والارتفاع الفارغان يستخدمان الأبعاد التلقائية." TextWrapping="Wrap"/>
@@ -437,6 +444,7 @@
              <Button Content="يسار" Tag="Left" Click="NudgePreviewField_Click"/>
              <Button Content="أعلى" Tag="Up" Click="NudgePreviewField_Click"/>
              <Button Content="أسفل" Tag="Down" Click="NudgePreviewField_Click"/>
+             <Button Content="إعادة الحقل المحدد" Click="ResetSelectedPreviewField_Click"/>
              <Button Content="إعادة مواضع وأبعاد الحقول" Click="ResetPreviewFields_Click"/>
             </WrapPanel>
            </StackPanel>
