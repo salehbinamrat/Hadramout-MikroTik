@@ -13,6 +13,8 @@ public static class VoucherFieldPlacement
         if (horizontal is < -1 or > 1 || vertical is < -1 or > 1 ||
             Math.Abs(horizontal) + Math.Abs(vertical) != 1)
             throw new ArgumentOutOfRangeException(nameof(horizontal));
+        if (cardWidth is < 10m or > 297m || cardHeight is < 10m or > 297m)
+            throw new ArgumentOutOfRangeException(nameof(cardWidth));
         if (bounds.Left < 0m || bounds.Left > cardWidth || bounds.Width <= 0m || bounds.Width > cardWidth - bounds.Left)
             throw new ArgumentOutOfRangeException(nameof(bounds));
         _ = Calculate(cardWidth, cardHeight, cardWidth - bounds.Left - bounds.Width,
