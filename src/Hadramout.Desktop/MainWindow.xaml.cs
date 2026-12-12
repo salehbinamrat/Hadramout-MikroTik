@@ -37,6 +37,16 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key != Key.Escape || previewDragField is null) return;
+            CancelPreviewDrag();
+            args.Handled = true;
+        };
+        WorkspaceTabs.SelectionChanged += (_, args) =>
+        {
+            if (ReferenceEquals(args.Source, WorkspaceTabs)) CancelPreviewDrag();
+        };
         BuildIdentityText.Text = DescribeBuildIdentity();
         PreviewPaperInput.SelectionChanged += (_, _) => UpdatePaperOrientation();
         PreviewLandscapeInput.Checked += (_, _) => InvalidatePaperPreview();
@@ -156,7 +166,11 @@ public partial class MainWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(PasswordEyeButton, "إخفاء كلمة المرور");
     }
 
-    private void Window_Deactivated(object? sender, EventArgs e) => HidePassword();
+    private void Window_Deactivated(object? sender, EventArgs e)
+    {
+        CancelPreviewDrag();
+        HidePassword();
+    }
 
     private sealed record SavedLoginChoice(SavedRouterProfile Profile, bool Tls)
     {
@@ -1146,6 +1160,7 @@ public partial class MainWindow : Window
         VoucherFieldBounds bounds, VoucherPaperLayout layout, double scale)
     {
         Point start = default;
+        bool movedPointer = false;
         VoucherFieldBounds pending = bounds;
         field.Cursor = Cursors.SizeAll;
         field.MouseLeftButtonDown += (_, args) =>
@@ -1153,6 +1168,7 @@ public partial class MainWindow : Window
             if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
                 !ReferenceEquals(CardDetailHost.Child, sample) || previewDragField is not null) return;
             start = args.GetPosition(sample);
+            movedPointer = false;
             pending = bounds;
             if (!field.CaptureMouse()) return;
             previewDragField = field;
@@ -1165,6 +1181,8 @@ public partial class MainWindow : Window
                 IsBusy || ConnectedView.Visibility != Visibility.Visible) return false;
             double dx = (point.X - start.X) / scale, dy = (point.Y - start.Y) / scale;
             if (!double.IsFinite(dx) || !double.IsFinite(dy)) return false;
+            movedPointer |= Math.Abs(dx) >= 0.1 || Math.Abs(dy) >= 0.1;
+            if (!movedPointer) return true;
             pending = VoucherFieldPlacement.MoveTo(layout.CardWidth, layout.CardHeight, bounds,
                 bounds.Left + (decimal)Math.Clamp(dx, -1000, 1000),
                 bounds.Top + (decimal)Math.Clamp(dy, -1000, 1000));
@@ -1186,7 +1204,7 @@ public partial class MainWindow : Window
             CancelPreviewDrag();
             args.Handled = true;
             // A click or a cancelled drag never rewrites automatic coordinates.
-            if (!valid || pending == bounds) return;
+            if (!valid || !movedPointer || pending == bounds) return;
             if (MovePreviewField(password, pending.Left, pending.Top))
                 PreviewPaper_Click(field, new RoutedEventArgs());
         };
@@ -1276,7 +1294,9 @@ public partial class MainWindow : Window
         CardDetailHost.Background = style.Card;
         CardDetailHost.Child = CreateSyntheticFieldPreview(nameBounds, passwordBounds, detailScale, style, layout,
             previewArtwork, presentation, interactive: true);
-        CardDetailStatus.Text = "معاينة مكبّرة فقط؛ اسحب الحقل الظاهر أو استخدم أزرار التحريك.";
+        CardDetailStatus.Text = presentation.PasswordLabel is not null && VoucherFieldPlacement.Overlaps(nameBounds, passwordBounds)
+            ? "تنبيه: يتداخل حقلا المستخدم والمرور. حرّك أحدهما لتفادي حجب البيانات."
+            : "معاينة مكبّرة فقط؛ اسحب الحقل الظاهر أو استخدم أزرار التحريك.";
         PaperPreviewCanvas.Width = (double)layout.PaperWidth * scale;
         PaperPreviewCanvas.Height = (double)layout.PaperHeight * scale;
         for (int row = 0; row < layout.Rows; row++)
