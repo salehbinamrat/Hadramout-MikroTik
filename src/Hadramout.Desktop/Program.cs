@@ -706,12 +706,16 @@ internal static class Program
         if (canvas.Children.Count != 0) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (canvas.Children.Count != 30 || canvas.Width != 891 || canvas.Height != 630 ||
+            columnsMetric.Text != "5" || rowsMetric.Text != "6" || capacityMetric.Text != "30" ||
+            sizeMetric.Text != "297 × 210 mm" ||
             !MatchesArtworkCard(canvas.Children[0], artwork, 144, 72, 9)) return false;
         paper.SelectedIndex = 2;
         cardWidth.Text = "40";
         if (orientation.IsEnabled || orientation.IsChecked != false || canvas.Children.Count != 0) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (canvas.Children.Count != 3 || canvas.Width != 174 || canvas.Height != 360 ||
+            columnsMetric.Text != "1" || rowsMetric.Text != "3" || capacityMetric.Text != "3" ||
+            sizeMetric.Text != "58 × 120 mm" ||
             !MatchesArtworkCard(canvas.Children[0], artwork, 120, 60, 15) ||
             canvas.Children[1] is not System.Windows.Controls.Border
             { Child: System.Windows.Controls.TextBlock { Text: "نموذج" } }) return false;
