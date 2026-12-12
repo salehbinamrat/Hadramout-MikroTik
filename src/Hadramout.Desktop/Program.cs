@@ -696,6 +696,35 @@ internal static class Program
             !window.TryReadDesignTemplate(out var qrRestored) || qrRestored != qrPreset) return false;
         window.ApplyPreviewTemplate(fullPreset!);
         if (qrEnabled.IsChecked != false || qrPanel.IsEnabled) return false;
+        if (window.FindName("PreviewNameFontInput") is not System.Windows.Controls.ComboBox nameFont ||
+            window.FindName("PreviewNameWeightInput") is not System.Windows.Controls.ComboBox nameWeight ||
+            window.FindName("PreviewNameAlignInput") is not System.Windows.Controls.ComboBox nameAlign ||
+            window.FindName("PreviewPasswordFontInput") is not System.Windows.Controls.ComboBox passwordFont ||
+            window.FindName("PreviewPasswordWeightInput") is not System.Windows.Controls.ComboBox passwordWeight ||
+            window.FindName("PreviewPasswordAlignInput") is not System.Windows.Controls.ComboBox passwordAlign ||
+            window.FindName("ResetFieldAppearanceButton") is not System.Windows.Controls.Button resetAppearance) return false;
+        nameFont.SelectedIndex = 5; nameWeight.SelectedIndex = 1; nameAlign.SelectedIndex = 2;
+        passwordFont.SelectedIndex = 1; passwordWeight.SelectedIndex = 2; passwordAlign.SelectedIndex = 3;
+        if (!window.TryReadDesignTemplate(out var fieldAppearancePreset) || fieldAppearancePreset?.Design is not { } fieldAppearance ||
+            fieldAppearance.NameAppearance != new VoucherFieldAppearance(16, false, 1) ||
+            fieldAppearance.PasswordAppearance != new VoucherFieldAppearance(8, true, 2)) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas appearanceSample } ||
+            appearanceSample.Children[0] is not System.Windows.Controls.TextBlock { FontSize: 16, TextAlignment: TextAlignment.Center } nameAppearanceField ||
+            nameAppearanceField.FontWeight != FontWeights.Normal ||
+            appearanceSample.Children[1] is not System.Windows.Controls.TextBlock { FontSize: 8, TextAlignment: TextAlignment.Right } passwordAppearanceField ||
+            passwordAppearanceField.FontWeight != FontWeights.Bold ||
+            detail.Child is not System.Windows.Controls.Canvas appearanceDetail ||
+            appearanceDetail.Children[0] is not System.Windows.Controls.TextBlock { FontSize: 32 } ||
+            appearanceDetail.Children[1] is not System.Windows.Controls.TextBlock { FontSize: 16 }) return false;
+        window.ApplyPreviewTemplate(fullPreset!);
+        if (nameFont.SelectedIndex != 0 || passwordWeight.SelectedIndex != 0) return false;
+        window.ApplyPreviewTemplate(fieldAppearancePreset!);
+        if (nameFont.SelectedIndex != 5 || nameAlign.SelectedIndex != 2 || passwordFont.SelectedIndex != 1 ||
+            !window.TryReadDesignTemplate(out var restoredAppearance) || restoredAppearance != fieldAppearancePreset) return false;
+        resetAppearance.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 0 || !window.TryReadDesignTemplate(out var inheritedAppearance) ||
+            inheritedAppearance != fullPreset) return false;
         // Synthetic PNG, no file dialog or account data. Disk-read smoke uses an isolated temp directory.
         var source = System.Windows.Media.Imaging.BitmapSource.Create(2, 1, 96, 96,
             System.Windows.Media.PixelFormats.Bgra32, null, new byte[] { 0, 0, 255, 255, 255, 0, 0, 255 }, 8);

@@ -29,6 +29,16 @@ public sealed record VoucherPreviewDesign(decimal? NameRight, decimal? NameTop,
     public decimal? PasswordHeight { get; init; }
 
     public VoucherPreviewQrArea? QrArea { get; init; }
+    public VoucherFieldAppearance? NameAppearance { get; init; }
+    public VoucherFieldAppearance? PasswordAppearance { get; init; }
+    public bool HasFieldAppearance => NameAppearance is not null || PasswordAppearance is not null;
+
+    public (int Size, bool Bold, int? Alignment) ResolveAppearance(bool password)
+    {
+        var field = password ? PasswordAppearance : NameAppearance;
+        field?.Validate();
+        return (field?.Size ?? FontSize, field?.Bold ?? Bold, field?.Alignment);
+    }
 
     public bool HasCustomSizes => NameWidth.HasValue || NameHeight.HasValue ||
         PasswordWidth.HasValue || PasswordHeight.HasValue;
@@ -38,6 +48,8 @@ public sealed record VoucherPreviewDesign(decimal? NameRight, decimal? NameTop,
         if (Palette is < 0 or > 2 || FontSize is not (8 or 10 or 12))
             throw new ArgumentOutOfRangeException(nameof(Palette), "Unsupported preview appearance.");
         if (QrArea is { } qr) _ = qr.CalculateBounds(layout);
+        NameAppearance?.Validate();
+        PasswordAppearance?.Validate();
         return (Field(NameRight, NameTop, NameWidth, NameHeight, layout.CardHeight / 8m),
                 Field(PasswordRight, PasswordTop, PasswordWidth, PasswordHeight, layout.CardHeight / 2m));
 
@@ -51,6 +63,21 @@ public sealed record VoucherPreviewDesign(decimal? NameRight, decimal? NameTop,
                 right ?? Math.Min(layout.CardWidth / 8m, layout.CardWidth - w),
                 top ?? Math.Min(autoTop, layout.CardHeight - h), w, h);
         }
+    }
+}
+
+// Nullable overrides inherit the shared font/weight/alignment. No external font paths.
+public sealed record VoucherFieldAppearance(int? Size, bool? Bold, int? Alignment)
+{
+    public void Validate()
+    {
+        if (Size is null && Bold is null && Alignment is null)
+            throw new ArgumentException("Empty field appearance is not canonical.");
+        if (Size.HasValue && Size is not (8 or 10 or 12 or 14 or 16))
+            throw new ArgumentOutOfRangeException(nameof(Size));
+        // 0 = left, 1 = center, 2 = right (WPF TextAlignment values mapped explicitly).
+        if (Alignment.HasValue && Alignment is not (0 or 1 or 2))
+            throw new ArgumentOutOfRangeException(nameof(Alignment));
     }
 }
 
@@ -73,11 +100,13 @@ public static class VoucherPreviewTemplateFormat
     {
         ArgumentNullException.ThrowIfNull(template);
         _ = template.CalculateLayout();
-        if (template.Design is { QrArea: { } qr } qrDesign)
+        if (template.Design is { } qrDesign && (qrDesign.QrArea is not null || qrDesign.HasFieldAppearance))
         {
+            var qr = qrDesign.QrArea;
+            bool appearance = qrDesign.HasFieldAppearance;
             var fields = new Dictionary<string, object?>
             {
-                ["version"] = 5, ["paper"] = template.Paper.ToString(), ["landscape"] = template.Landscape,
+                ["version"] = appearance ? 6 : 5, ["paper"] = template.Paper.ToString(), ["landscape"] = template.Landscape,
                 ["cardWidth"] = template.CardWidth, ["cardHeight"] = template.CardHeight,
                 ["margin"] = template.Margin, ["gap"] = template.Gap,
                 ["nameRight"] = qrDesign.NameRight, ["nameTop"] = qrDesign.NameTop,
@@ -85,8 +114,17 @@ public static class VoucherPreviewTemplateFormat
                 ["palette"] = qrDesign.Palette, ["fontSize"] = qrDesign.FontSize, ["bold"] = qrDesign.Bold,
                 ["nameWidth"] = qrDesign.NameWidth, ["nameHeight"] = qrDesign.NameHeight,
                 ["passwordWidth"] = qrDesign.PasswordWidth, ["passwordHeight"] = qrDesign.PasswordHeight,
-                ["qrRight"] = qr.Right, ["qrTop"] = qr.Top, ["qrSize"] = qr.Size
+                ["qrRight"] = qr?.Right, ["qrTop"] = qr?.Top, ["qrSize"] = qr?.Size
             };
+            if (appearance)
+            {
+                fields["nameFontSize"] = qrDesign.NameAppearance?.Size;
+                fields["nameBold"] = qrDesign.NameAppearance?.Bold;
+                fields["nameAlignment"] = qrDesign.NameAppearance?.Alignment;
+                fields["passwordFontSize"] = qrDesign.PasswordAppearance?.Size;
+                fields["passwordBold"] = qrDesign.PasswordAppearance?.Bold;
+                fields["passwordAlignment"] = qrDesign.PasswordAppearance?.Alignment;
+            }
             if (template.Paper == PreviewPaperKind.Custom)
             {
                 fields["customPaperWidth"] = template.CustomPaperWidth;
@@ -170,8 +208,8 @@ public static class VoucherPreviewTemplateFormat
                     return false;
 
             if (!fields.TryGetValue("version", out var version) || version.ValueKind != JsonValueKind.Number ||
-                !version.TryGetInt32(out int formatVersion) || formatVersion is not (1 or 2 or 3 or 4 or 5) ||
-                (formatVersion == 5 ? fields.Count is not (21 or 23) : formatVersion == 4 ? fields.Count is not (9 or 20) :
+                !version.TryGetInt32(out int formatVersion) || formatVersion is not (1 or 2 or 3 or 4 or 5 or 6) ||
+                (formatVersion == 6 ? fields.Count is not (27 or 29) : formatVersion == 5 ? fields.Count is not (21 or 23) : formatVersion == 4 ? fields.Count is not (9 or 20) :
                     fields.Count != (formatVersion == 1 ? 7 : formatVersion == 2 ? 14 : 18)) ||
                 !fields.TryGetValue("paper", out var paper) || paper.ValueKind != JsonValueKind.String ||
                 !fields.TryGetValue("landscape", out var landscape) ||
@@ -188,9 +226,10 @@ public static class VoucherPreviewTemplateFormat
                 return false;
             var candidate = new VoucherPreviewTemplate(paperKind, landscape.GetBoolean(), width, height, margin, gap);
             bool customPaper = paperKind == PreviewPaperKind.Custom;
-            if (formatVersion == 5)
+            if (formatVersion is 5 or 6)
             {
-                if (fields.Count != (customPaper ? 23 : 21)) return false;
+                int expected = (customPaper ? 23 : 21) + (formatVersion == 6 ? 6 : 0);
+                if (fields.Count != expected) return false;
             }
             else if ((formatVersion == 4) != customPaper) return false;
             if (customPaper)
@@ -199,7 +238,7 @@ public static class VoucherPreviewTemplateFormat
                     !ReadNumber(fields, "customPaperHeight", out var ch)) return false;
                 candidate = candidate with { CustomPaperWidth = cw, CustomPaperHeight = ch };
             }
-            if (formatVersion is 2 or 3 or 5 || (formatVersion == 4 && fields.Count == 20))
+            if (formatVersion is 2 or 3 or 5 or 6 || (formatVersion == 4 && fields.Count == 20))
             {
                 if (!ReadOptionalNumber(fields, "nameRight", out var nameRight) ||
                     !ReadOptionalNumber(fields, "nameTop", out var nameTop) ||
@@ -214,7 +253,7 @@ public static class VoucherPreviewTemplateFormat
                     return false;
                 var design = new VoucherPreviewDesign(nameRight, nameTop, passwordRight, passwordTop,
                     paletteIndex, fontSize, bold.GetBoolean());
-                if (formatVersion is 3 or 4 or 5)
+                if (formatVersion is 3 or 4 or 5 or 6)
                 {
                     if (!ReadOptionalNumber(fields, "nameWidth", out var nw) ||
                         !ReadOptionalNumber(fields, "nameHeight", out var nh) ||
@@ -230,6 +269,21 @@ public static class VoucherPreviewTemplateFormat
                         !ReadNumber(fields, "qrSize", out var qrSize)) return false;
                     design = design with { QrArea = new(qrRight, qrTop, qrSize) };
                 }
+                if (formatVersion == 6)
+                {
+                    if (!ReadOptionalNumber(fields, "qrRight", out var right) ||
+                        !ReadOptionalNumber(fields, "qrTop", out var top) ||
+                        !ReadOptionalNumber(fields, "qrSize", out var size)) return false;
+                    if (right.HasValue || top.HasValue || size.HasValue)
+                    {
+                        if (right is not decimal r || top is not decimal t || size is not decimal s) return false;
+                        design = design with { QrArea = new(r, t, s) };
+                    }
+                    if (!ReadAppearance(fields, "name", out var nameAppearance) ||
+                        !ReadAppearance(fields, "password", out var passwordAppearance) ||
+                        (nameAppearance is null && passwordAppearance is null)) return false;
+                    design = design with { NameAppearance = nameAppearance, PasswordAppearance = passwordAppearance };
+                }
                 candidate = candidate with { Design = design };
             }
             _ = candidate.CalculateLayout();
@@ -240,6 +294,29 @@ public static class VoucherPreviewTemplateFormat
         // String token decoding can fail after JsonDocument.Parse, e.g. with invalid Unicode.
         catch (InvalidOperationException) { return false; }
         catch (ArgumentException) { return false; }
+    }
+
+    private static bool ReadAppearance(Dictionary<string, JsonElement> fields, string prefix, out VoucherFieldAppearance? appearance)
+    {
+        appearance = null;
+        if (!ReadNullableInt(fields, prefix + "FontSize", out int? size) ||
+            !ReadNullableInt(fields, prefix + "Alignment", out int? alignment) ||
+            !fields.TryGetValue(prefix + "Bold", out var bold) ||
+            bold.ValueKind is not (JsonValueKind.Null or JsonValueKind.True or JsonValueKind.False)) return false;
+        bool? weight = bold.ValueKind == JsonValueKind.Null ? null : bold.GetBoolean();
+        if (size.HasValue || weight.HasValue || alignment.HasValue)
+            appearance = new(size, weight, alignment);
+        return true;
+    }
+
+    private static bool ReadNullableInt(Dictionary<string, JsonElement> fields, string name, out int? value)
+    {
+        value = null;
+        if (!fields.TryGetValue(name, out var field)) return false;
+        if (field.ValueKind == JsonValueKind.Null) return true;
+        if (field.ValueKind != JsonValueKind.Number || !field.TryGetInt32(out int parsed)) return false;
+        value = parsed;
+        return true;
     }
 
     private static bool ReadOptionalNumber(Dictionary<string, JsonElement> fields, string name, out decimal? value)
