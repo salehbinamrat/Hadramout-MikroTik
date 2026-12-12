@@ -463,6 +463,24 @@ internal static class Program
             window.FindName("ActualPrintButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("PrintPdfButton") is not System.Windows.Controls.Button { IsEnabled: false })
             return false;
+        if (window.FindName("PrintReferenceGrid") is not System.Windows.Controls.Grid printGrid ||
+            printGrid.FlowDirection != System.Windows.FlowDirection.RightToLeft ||
+            window.FindName("PrintToolsPanel") is not System.Windows.Controls.StackPanel toolsPanel ||
+            window.FindName("PrintPreviewPanel") is not System.Windows.Controls.StackPanel previewPanel ||
+            window.FindName("PreviewColumnsMetric") is not System.Windows.Controls.TextBlock columnsMetric ||
+            window.FindName("PreviewRowsMetric") is not System.Windows.Controls.TextBlock rowsMetric ||
+            window.FindName("PreviewCapacityMetric") is not System.Windows.Controls.TextBlock capacityMetric ||
+            window.FindName("PreviewPaperSizeMetric") is not System.Windows.Controls.TextBlock sizeMetric) return false;
+        window.ArrangePrintReference(900);
+        if (System.Windows.Controls.Grid.GetColumn(toolsPanel) != 0 ||
+            System.Windows.Controls.Grid.GetColumn(previewPanel) != 1 ||
+            System.Windows.Controls.Grid.GetRow(previewPanel) != 0 ||
+            !printGrid.ColumnDefinitions[1].Width.IsStar) return false;
+        window.ArrangePrintReference(700);
+        if (System.Windows.Controls.Grid.GetColumn(previewPanel) != 0 ||
+            System.Windows.Controls.Grid.GetRow(previewPanel) != 1 ||
+            printGrid.ColumnDefinitions[1].Width.Value != 0 ||
+            capacityMetric.Text != "—") return false;
         if (window.FindName("SavePreviewPresetButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("LoadPreviewPresetButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
             window.FindName("PreviewPresetStatus") is not System.Windows.Controls.TextBlock) return false;
@@ -521,6 +539,32 @@ internal static class Program
             System.Windows.Controls.Canvas.GetTop(passwordField) != 45 ||
             canvas.Children[1] is not System.Windows.Controls.Border
             { Child: System.Windows.Controls.TextBlock { Text: "نموذج" } }) return false;
+        if (window.FindName("PreviewSampleCountInput") is not System.Windows.Controls.TextBox sampleCountInput ||
+            window.FindName("PreviewPageNumberInput") is not System.Windows.Controls.TextBox pageNumberInput ||
+            window.FindName("PreviewPreviousPageButton") is not System.Windows.Controls.Button previousPage ||
+            window.FindName("PreviewNextPageButton") is not System.Windows.Controls.Button nextPage ||
+            window.FindName("PreviewPageRangeStatus") is not System.Windows.Controls.TextBlock rangeStatus ||
+            previousPage.IsEnabled || nextPage.IsEnabled) return false;
+        sampleCountInput.Text = "33";
+        if (canvas.Children.Count != 0 || rangeStatus.Text != "—" || nextPage.IsEnabled) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 32 || previousPage.IsEnabled || !nextPage.IsEnabled ||
+            !rangeStatus.Text.Contains("صفحة 1 من 2", StringComparison.Ordinal)) return false;
+        nextPage.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (pageNumberInput.Text != "2" || canvas.Children.Count != 1 || !previousPage.IsEnabled || nextPage.IsEnabled ||
+            !rangeStatus.Text.Contains("33–33", StringComparison.Ordinal) ||
+            System.Windows.Controls.Canvas.GetLeft((UIElement)canvas.Children[0]) != 477) return false;
+        previousPage.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (pageNumberInput.Text != "1" || canvas.Children.Count != 32) return false;
+        pageNumberInput.Text = "3";
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 0 || previousPage.IsEnabled || nextPage.IsEnabled || rangeStatus.Text != "—") return false;
+        pageNumberInput.Text = "1"; sampleCountInput.Text = "10001";
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 0 || rangeStatus.Text != "—") return false;
+        sampleCountInput.Text = "";
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 32 || nextPage.IsEnabled) return false;
         if (window.FindName("PreviewPaletteInput") is not System.Windows.Controls.ComboBox palette ||
             window.FindName("PreviewFontSizeInput") is not System.Windows.Controls.ComboBox fontSize ||
             window.FindName("PreviewBoldInput") is not System.Windows.Controls.CheckBox bold) return false;
@@ -568,6 +612,8 @@ internal static class Program
             !window.NudgePreviewField(true, 0, -1) || passwordTop.Text != "16" ||
             !window.TryReadDesignTemplate(out var nudgedPreset) || nudgedPreset is null) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (columnsMetric.Text != "4" || rowsMetric.Text != "8" || capacityMetric.Text != "32" ||
+            sizeMetric.Text != "210 × 297 mm") return false;
         if (canvas.Children.Count != 32 ||
             canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas sizedCanvas } ||
             sizedCanvas.Children[0] is not System.Windows.Controls.TextBlock { Width: 72, Height: 18 } sizedField ||
@@ -582,6 +628,7 @@ internal static class Program
             passwordTop.Text != "16" || detail.Child is not null) return false;
         window.ApplyPreviewTemplate(nudgedPreset);
         nameWidth.Text = "49";
+        if (columnsMetric.Text != "—" || rowsMetric.Text != "—" || capacityMetric.Text != "—" || sizeMetric.Text != "—") return false;
         if (window.MovePreviewField(false, 0, 0) || window.NudgePreviewField(false, 1, 0) || window.TryReadDesignTemplate(out _)) return false;
         window.ApplyPreviewTemplate(nudgedPreset);
         if (!window.TryReadDesignTemplate(out var restoredSized) || restoredSized != nudgedPreset) return false;
@@ -685,15 +732,40 @@ internal static class Program
         if (canvas.Children.Count != 0) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (canvas.Children.Count != 30 || canvas.Width != 891 || canvas.Height != 630 ||
+            columnsMetric.Text != "5" || rowsMetric.Text != "6" || capacityMetric.Text != "30" ||
+            sizeMetric.Text != "297 × 210 mm" ||
             !MatchesArtworkCard(canvas.Children[0], artwork, 144, 72, 9)) return false;
         paper.SelectedIndex = 2;
         cardWidth.Text = "40";
         if (orientation.IsEnabled || orientation.IsChecked != false || canvas.Children.Count != 0) return false;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (canvas.Children.Count != 3 || canvas.Width != 174 || canvas.Height != 360 ||
+            columnsMetric.Text != "1" || rowsMetric.Text != "3" || capacityMetric.Text != "3" ||
+            sizeMetric.Text != "58 × 120 mm" ||
             !MatchesArtworkCard(canvas.Children[0], artwork, 120, 60, 15) ||
             canvas.Children[1] is not System.Windows.Controls.Border
             { Child: System.Windows.Controls.TextBlock { Text: "نموذج" } }) return false;
+
+        if (window.FindName("PreviewCustomPaperPanel") is not System.Windows.Controls.Primitives.UniformGrid customPanel ||
+            window.FindName("PreviewCustomPaperWidthInput") is not System.Windows.Controls.TextBox customWidth ||
+            window.FindName("PreviewCustomPaperHeightInput") is not System.Windows.Controls.TextBox customHeight ||
+            customPanel.Visibility != Visibility.Collapsed) return false;
+        paper.SelectedIndex = 4;
+        customWidth.Text = "110"; customHeight.Text = "100";
+        cardWidth.Text = "40";
+        if (customPanel.Visibility != Visibility.Visible || !orientation.IsEnabled ||
+            !window.TryReadDesignTemplate(out var customPreset) ||
+            customPreset is not { Paper: PreviewPaperKind.Custom, CustomPaperWidth: 110m, CustomPaperHeight: 100m }) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (columnsMetric.Text != "2" || rowsMetric.Text != "2" || capacityMetric.Text != "4" ||
+            sizeMetric.Text != "110 × 100 mm" || canvas.Children.Count != 4) return false;
+        customWidth.Text = "298";
+        if (window.TryReadDesignTemplate(out _) || capacityMetric.Text != "—" || canvas.Children.Count != 0) return false;
+        window.ApplyPreviewTemplate(customPreset);
+        if (customWidth.Text != "110" || customHeight.Text != "100" ||
+            !window.TryReadDesignTemplate(out var customRestored) || customRestored != customPreset) return false;
+        window.ApplyPreviewTemplate(fullPreset!);
+        if (customPanel.Visibility != Visibility.Collapsed || customWidth.Text != "210" || customHeight.Text != "297") return false;
 
         static bool MatchesArtworkCard(UIElement cell, System.Windows.Media.Imaging.BitmapSource expected,
             double width, double height, double top) =>

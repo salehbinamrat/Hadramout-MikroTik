@@ -32,11 +32,14 @@ public partial class MainWindow : Window
     private readonly ManagedDatabaseSession? database;
     private System.Windows.Media.Imaging.BitmapSource? previewArtwork;
     private TextBlock? previewDragField;
+    private VoucherPagePlan? renderedPagePlan;
+    private int renderedPageNumber;
     private readonly string?[] previewTemplateLabels = new string?[LocalVoucherTemplateLabelStore.MaxSlot + 1];
 
     public MainWindow()
     {
         InitializeComponent();
+        PrintReferenceGrid.SizeChanged += (_, args) => ArrangePrintReference(args.NewSize.Width);
         PreviewKeyDown += (_, args) =>
         {
             if (args.Key != Key.Escape || previewDragField is null) return;
@@ -48,6 +51,8 @@ public partial class MainWindow : Window
             if (ReferenceEquals(args.Source, WorkspaceTabs)) CancelPreviewDrag();
         };
         BuildIdentityText.Text = DescribeBuildIdentity();
+        PreviewSampleCountInput.TextChanged += (_, _) => InvalidatePaperPreview();
+        PreviewPageNumberInput.TextChanged += (_, _) => InvalidatePaperPreview();
         PreviewPaperInput.SelectionChanged += (_, _) => UpdatePaperOrientation();
         PreviewLandscapeInput.Checked += (_, _) => InvalidatePaperPreview();
         PreviewLandscapeInput.Unchecked += (_, _) => InvalidatePaperPreview();
@@ -720,14 +725,17 @@ public partial class MainWindow : Window
 
     private void UpdatePaperOrientation()
     {
-        bool sheet = (PreviewPaperInput.SelectedItem as ComboBoxItem)?.Tag is "A4" or "A5";
+        bool custom = (PreviewPaperInput.SelectedItem as ComboBoxItem)?.Tag is "Custom";
+        bool sheet = custom || (PreviewPaperInput.SelectedItem as ComboBoxItem)?.Tag is "A4" or "A5";
         if (!sheet) PreviewLandscapeInput.IsChecked = false;
-        PreviewLandscapeInput.IsEnabled = sheet;
+        PreviewLandscapeInput.IsEnabled = sheet && !IsBusy;
+        PreviewCustomPaperPanel.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
         InvalidatePaperPreview();
     }
 
     private TextBox[] PreviewNumericInputs() =>
-        [PreviewCardWidthInput, PreviewCardHeightInput, PreviewMarginInput, PreviewGapInput,
+        [PreviewCustomPaperWidthInput, PreviewCustomPaperHeightInput,
+         PreviewCardWidthInput, PreviewCardHeightInput, PreviewMarginInput, PreviewGapInput,
          PreviewNameRightInput, PreviewNameTopInput, PreviewPasswordRightInput, PreviewPasswordTopInput,
          PreviewNameWidthInput, PreviewNameHeightInput, PreviewPasswordWidthInput, PreviewPasswordHeightInput];
 
@@ -739,12 +747,29 @@ public partial class MainWindow : Window
         PreviewPasswordWidthInput.Text = PreviewPasswordHeightInput.Text = "";
     }
 
+    // UI-11 v1.1: tools at the right, preview at the left, stacked on narrow windows.
+    internal void ArrangePrintReference(double width)
+    {
+        bool split = double.IsFinite(width) && width >= 880;
+        PrintToolsColumn.Width = new GridLength(1, GridUnitType.Star);
+        PrintPreviewColumn.Width = split ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        Grid.SetRow(PrintPreviewPanel, split ? 0 : 1);
+        Grid.SetColumn(PrintPreviewPanel, split ? 1 : 0);
+        PrintToolsPanel.Margin = split ? new Thickness(0, 0, 5, 0) : new Thickness(0);
+        PrintPreviewPanel.Margin = split ? new Thickness(5, 0, 0, 0) : new Thickness(0);
+    }
+
     private void InvalidatePaperPreview()
     {
         CancelPreviewDrag();
         CardDetailHost.Child = null;
         CardDetailStatus.Text = "لم تُحسب معاينة الكرت.";
         PaperPreviewCanvas.Children.Clear();
+        PreviewColumnsMetric.Text = PreviewRowsMetric.Text = PreviewCapacityMetric.Text = PreviewPaperSizeMetric.Text = "—";
+        renderedPagePlan = null;
+        renderedPageNumber = 0;
+        PreviewPageRangeStatus.Text = "—";
+        UpdatePageNavigation(IsBusy);
         PaperPreviewStatus.Text = "لم تُحسب المعاينة بعد.";
     }
 
@@ -755,6 +780,10 @@ public partial class MainWindow : Window
         PreviewPaperInput.SelectedIndex = 0;
         PreviewLandscapeInput.IsChecked = false;
         PreviewLoginModeInput.SelectedIndex = 2;
+        PreviewCustomPaperWidthInput.Text = "210";
+        PreviewCustomPaperHeightInput.Text = "297";
+        PreviewSampleCountInput.Text = "";
+        PreviewPageNumberInput.Text = "1";
         PreviewCardWidthInput.Text = "48";
         PreviewCardHeightInput.Text = "30";
         PreviewMarginInput.Text = PreviewGapInput.Text = "3";
@@ -777,12 +806,14 @@ public partial class MainWindow : Window
         if (busy) CancelPreviewDrag();
         CardDetailHost.IsEnabled = !busy;
         PreviewPaperButton.IsEnabled = ResetPaperPreviewButton.IsEnabled = !busy;
+        PreviewRequestedPageButton.IsEnabled = PreviewSampleCountInput.IsEnabled = PreviewPageNumberInput.IsEnabled = !busy;
+        UpdatePageNavigation(busy);
         PreviewPaperInput.IsEnabled = !busy;
         PreviewMoveFieldInput.IsEnabled = PreviewFieldMovePanel.IsEnabled = PreviewLoginModeInput.IsEnabled = !busy;
         PreviewPaletteInput.IsEnabled = PreviewFontSizeInput.IsEnabled = PreviewBoldInput.IsEnabled = !busy;
         ChoosePreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible;
         ClearPreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible && previewArtwork is not null;
-        PreviewLandscapeInput.IsEnabled = !busy && PreviewPaperInput.SelectedItem is ComboBoxItem { Tag: "A4" or "A5" };
+        PreviewLandscapeInput.IsEnabled = !busy && PreviewPaperInput.SelectedItem is ComboBoxItem { Tag: "A4" or "A5" or "Custom" };
         foreach (var input in PreviewNumericInputs())
             input.IsEnabled = !busy;
     }
@@ -799,6 +830,12 @@ public partial class MainWindow : Window
             !decimal.TryParse(PreviewGapInput.Text, numberStyle, CultureInfo.InvariantCulture, out var gap))
             return false;
         var candidate = new VoucherPreviewTemplate(paper, PreviewLandscapeInput.IsChecked == true, width, height, margin, gap);
+        if (paper == PreviewPaperKind.Custom)
+        {
+            if (!decimal.TryParse(PreviewCustomPaperWidthInput.Text, numberStyle, CultureInfo.InvariantCulture, out var cw) ||
+                !decimal.TryParse(PreviewCustomPaperHeightInput.Text, numberStyle, CultureInfo.InvariantCulture, out var ch)) return false;
+            candidate = candidate with { CustomPaperWidth = cw, CustomPaperHeight = ch };
+        }
         try { _ = candidate.CalculateLayout(); }
         catch (ArgumentException) { return false; }
         template = candidate;
@@ -860,6 +897,8 @@ public partial class MainWindow : Window
             .Single(item => Equals(item.Tag, template.Paper.ToString()));
         PreviewLandscapeInput.IsChecked = template.Landscape;
         static string Format(decimal value) => value.ToString("0.############################", CultureInfo.InvariantCulture);
+        PreviewCustomPaperWidthInput.Text = Format(template.CustomPaperWidth ?? 210m);
+        PreviewCustomPaperHeightInput.Text = Format(template.CustomPaperHeight ?? 297m);
         PreviewCardWidthInput.Text = Format(template.CardWidth);
         PreviewCardHeightInput.Text = Format(template.CardHeight);
         PreviewMarginInput.Text = Format(template.Margin);
@@ -1262,6 +1301,22 @@ public partial class MainWindow : Window
         PreviewPaper_Click(sender, e);
     }
 
+    private void UpdatePageNavigation(bool busy)
+    {
+        PreviewPreviousPageButton.IsEnabled = !busy && renderedPagePlan is not null && renderedPageNumber > 1;
+        PreviewNextPageButton.IsEnabled = !busy && renderedPagePlan is not null && renderedPageNumber < renderedPagePlan.PageCount;
+    }
+
+    private void PreviewAdjacentPage_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible || renderedPagePlan is null ||
+            sender is not Button { Tag: string direction }) return;
+        int target = renderedPageNumber + (direction == "Next" ? 1 : direction == "Previous" ? -1 : 0);
+        if (target == renderedPageNumber || target < 1 || target > renderedPagePlan.PageCount) return;
+        PreviewPageNumberInput.Text = target.ToString(CultureInfo.InvariantCulture);
+        PreviewPaper_Click(sender, e);
+    }
+
     private void PreviewPaper_Click(object sender, RoutedEventArgs e)
     {
         if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
@@ -1284,6 +1339,22 @@ public partial class MainWindow : Window
             PaperPreviewStatus.Text = "اختر نمط الكرت للمعاينة.";
             return;
         }
+        int sampleCount = layout.Capacity;
+        if (PreviewSampleCountInput.Text.Length != 0 &&
+            (!int.TryParse(PreviewSampleCountInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out sampleCount) ||
+             sampleCount is < 1 or > VoucherPagePlan.MaxSampleCount))
+        {
+            PaperPreviewStatus.Text = "عدد الكروت التجريبي يجب أن يكون من 1 إلى 10000.";
+            return;
+        }
+        var plan = new VoucherPagePlan(template, sampleCount);
+        if (!int.TryParse(PreviewPageNumberInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out int pageNumber) ||
+            pageNumber < 1 || pageNumber > plan.PageCount)
+        {
+            PaperPreviewStatus.Text = "رقم الصفحة يجب أن يكون من 1 إلى " + plan.PageCount.ToString(CultureInfo.InvariantCulture) + ".";
+            return;
+        }
+        var range = plan.GetPage(pageNumber);
         var presentation = VoucherSamplePresentation.ForMode(mode);
         var style = ReadPreviewStyle();
         // Draw the entire nominal page at a fixed mm-to-DIP ratio. No printer,
@@ -1300,9 +1371,9 @@ public partial class MainWindow : Window
             : "معاينة مكبّرة فقط؛ اسحب الحقل الظاهر أو استخدم أزرار التحريك.";
         PaperPreviewCanvas.Width = (double)layout.PaperWidth * scale;
         PaperPreviewCanvas.Height = (double)layout.PaperHeight * scale;
-        for (int row = 0; row < layout.Rows; row++)
-        for (int col = 0; col < layout.Columns; col++)
+        for (int offset = 0; offset < range.Count; offset++)
         {
+            var position = plan.GetCell(range.FirstOrdinal + offset).Bounds;
             var cell = new Border
             {
                 Width = (double)layout.CardWidth * scale,
@@ -1311,7 +1382,7 @@ public partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 Background = style.Card,
                 ClipToBounds = true,
-                Child = row == 0 && col == 0 ? CreateSyntheticFieldPreview(nameBounds, passwordBounds, scale, style, layout, previewArtwork, presentation) : new TextBlock
+                Child = offset == 0 ? CreateSyntheticFieldPreview(nameBounds, passwordBounds, scale, style, layout, previewArtwork, presentation) : new TextBlock
                 {
                     Text = "نموذج",
                     Foreground = style.Ink,
@@ -1320,10 +1391,20 @@ public partial class MainWindow : Window
                     FontSize = 10
                 }
             };
-            Canvas.SetLeft(cell, (double)(layout.PaperWidth - layout.Margin - layout.CardWidth - col * (layout.CardWidth + layout.Gap)) * scale);
-            Canvas.SetTop(cell, (double)(layout.Margin + row * (layout.CardHeight + layout.Gap)) * scale);
+            Canvas.SetLeft(cell, (double)position.Left * scale);
+            Canvas.SetTop(cell, (double)position.Top * scale);
             PaperPreviewCanvas.Children.Add(cell);
         }
+        renderedPagePlan = plan;
+        renderedPageNumber = pageNumber;
+        PreviewPageRangeStatus.Text = FormattableString.Invariant(
+            $"صفحة {pageNumber} من {plan.PageCount} | الكروت {range.FirstOrdinal}–{range.FirstOrdinal + range.Count - 1} من {plan.Count} | بهذه الصفحة {range.Count}");
+        UpdatePageNavigation(false);
+        PreviewColumnsMetric.Text = layout.Columns.ToString(CultureInfo.InvariantCulture);
+        PreviewRowsMetric.Text = layout.Rows.ToString(CultureInfo.InvariantCulture);
+        PreviewCapacityMetric.Text = layout.Capacity.ToString(CultureInfo.InvariantCulture);
+        PreviewPaperSizeMetric.Text = layout.PaperWidth.ToString(CultureInfo.InvariantCulture) + " × " +
+            layout.PaperHeight.ToString(CultureInfo.InvariantCulture) + " mm";
         PaperPreviewStatus.Text = layout.Columns.ToString(CultureInfo.InvariantCulture) + " أعمدة × " +
             layout.Rows.ToString(CultureInfo.InvariantCulture) + " صفوف = " +
             layout.Capacity.ToString(CultureInfo.InvariantCulture) + " كرتاً تجريبياً لكل صفحة/مقطع.";

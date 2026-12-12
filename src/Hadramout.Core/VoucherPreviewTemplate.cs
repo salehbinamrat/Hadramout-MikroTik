@@ -7,10 +7,13 @@ public sealed record VoucherPreviewTemplate(PreviewPaperKind Paper, bool Landsca
     decimal CardWidth, decimal CardHeight, decimal Margin, decimal Gap)
 {
     public VoucherPreviewDesign? Design { get; init; }
+    public decimal? CustomPaperWidth { get; init; }
+    public decimal? CustomPaperHeight { get; init; }
 
     public VoucherPaperLayout CalculateLayout()
     {
-        var layout = VoucherPaperLayout.Calculate(Paper, Landscape, CardWidth, CardHeight, Margin, Gap);
+        var layout = VoucherPaperLayout.Calculate(Paper, Landscape, CardWidth, CardHeight, Margin, Gap,
+            CustomPaperWidth, CustomPaperHeight);
         if (Design is not null) _ = Design.CalculateBounds(layout);
         return layout;
     }
@@ -57,6 +60,28 @@ public static class VoucherPreviewTemplateFormat
     {
         ArgumentNullException.ThrowIfNull(template);
         _ = template.CalculateLayout();
+        if (template.Paper == PreviewPaperKind.Custom)
+        {
+            // v4 is reserved for custom paper, retaining all existing design fields if present.
+            var fields = new Dictionary<string, object?>
+            {
+                ["version"] = 4, ["paper"] = template.Paper.ToString(), ["landscape"] = template.Landscape,
+                ["cardWidth"] = template.CardWidth, ["cardHeight"] = template.CardHeight,
+                ["margin"] = template.Margin, ["gap"] = template.Gap,
+                ["customPaperWidth"] = template.CustomPaperWidth, ["customPaperHeight"] = template.CustomPaperHeight
+            };
+            if (template.Design is { } custom)
+            {
+                fields["nameRight"] = custom.NameRight; fields["nameTop"] = custom.NameTop;
+                fields["passwordRight"] = custom.PasswordRight; fields["passwordTop"] = custom.PasswordTop;
+                fields["palette"] = custom.Palette; fields["fontSize"] = custom.FontSize; fields["bold"] = custom.Bold;
+                fields["nameWidth"] = custom.NameWidth; fields["nameHeight"] = custom.NameHeight;
+                fields["passwordWidth"] = custom.PasswordWidth; fields["passwordHeight"] = custom.PasswordHeight;
+            }
+            byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(fields);
+            if (encoded.Length > MaxEncodedBytes) throw new ArgumentException("Template exceeds size limit.", nameof(template));
+            return encoded;
+        }
         if (template.Design is { HasCustomSizes: true } sized)
         {
             byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(new
@@ -109,8 +134,9 @@ public static class VoucherPreviewTemplateFormat
                     return false;
 
             if (!fields.TryGetValue("version", out var version) || version.ValueKind != JsonValueKind.Number ||
-                !version.TryGetInt32(out int formatVersion) || formatVersion is not (1 or 2 or 3) ||
-                fields.Count != (formatVersion == 1 ? 7 : formatVersion == 2 ? 14 : 18) ||
+                !version.TryGetInt32(out int formatVersion) || formatVersion is not (1 or 2 or 3 or 4) ||
+                (formatVersion == 4 ? fields.Count is not (9 or 20) :
+                    fields.Count != (formatVersion == 1 ? 7 : formatVersion == 2 ? 14 : 18)) ||
                 !fields.TryGetValue("paper", out var paper) || paper.ValueKind != JsonValueKind.String ||
                 !fields.TryGetValue("landscape", out var landscape) ||
                 landscape.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
@@ -125,7 +151,14 @@ public static class VoucherPreviewTemplateFormat
                 !Enum.IsDefined(paperKind) || !string.Equals(paperName, paperKind.ToString(), StringComparison.Ordinal))
                 return false;
             var candidate = new VoucherPreviewTemplate(paperKind, landscape.GetBoolean(), width, height, margin, gap);
-            if (formatVersion >= 2)
+            if ((formatVersion == 4) != (paperKind == PreviewPaperKind.Custom)) return false;
+            if (formatVersion == 4)
+            {
+                if (!ReadNumber(fields, "customPaperWidth", out var cw) ||
+                    !ReadNumber(fields, "customPaperHeight", out var ch)) return false;
+                candidate = candidate with { CustomPaperWidth = cw, CustomPaperHeight = ch };
+            }
+            if (formatVersion is 2 or 3 || (formatVersion == 4 && fields.Count == 20))
             {
                 if (!ReadOptionalNumber(fields, "nameRight", out var nameRight) ||
                     !ReadOptionalNumber(fields, "nameTop", out var nameTop) ||
@@ -140,14 +173,14 @@ public static class VoucherPreviewTemplateFormat
                     return false;
                 var design = new VoucherPreviewDesign(nameRight, nameTop, passwordRight, passwordTop,
                     paletteIndex, fontSize, bold.GetBoolean());
-                if (formatVersion == 3)
+                if (formatVersion is 3 or 4)
                 {
                     if (!ReadOptionalNumber(fields, "nameWidth", out var nw) ||
                         !ReadOptionalNumber(fields, "nameHeight", out var nh) ||
                         !ReadOptionalNumber(fields, "passwordWidth", out var pw) ||
                         !ReadOptionalNumber(fields, "passwordHeight", out var ph)) return false;
                     design = design with { NameWidth = nw, NameHeight = nh, PasswordWidth = pw, PasswordHeight = ph };
-                    if (!design.HasCustomSizes) return false;
+                    if (formatVersion == 3 && !design.HasCustomSizes) return false;
                 }
                 candidate = candidate with { Design = design };
             }

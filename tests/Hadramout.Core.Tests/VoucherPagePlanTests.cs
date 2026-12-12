@@ -56,6 +56,20 @@ public sealed class VoucherPagePlanTests
     }
 
     [Theory]
+    [InlineData(false, 4, 3)]
+    [InlineData(true, 4, 3)]
+    public void CustomPaperSupportsPartialFinalPage(bool landscape, int capacity, int pages)
+    {
+        var template = new VoucherPreviewTemplate(PreviewPaperKind.Custom, landscape, 40, 30, 3, 3)
+        { CustomPaperWidth = 100, CustomPaperHeight = 100 };
+        var plan = new VoucherPagePlan(template, 9);
+        Assert.Equal(capacity, plan.Capacity);
+        Assert.Equal(pages, plan.PageCount);
+        Assert.Equal(new VoucherPageRange(3, 9, 1), plan.GetPage(3));
+        Assert.Equal(plan.GetCell(1).Bounds, plan.GetCell(9).Bounds);
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(-1)]
     [InlineData(10001)]
