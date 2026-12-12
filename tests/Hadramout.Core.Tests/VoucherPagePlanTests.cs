@@ -86,4 +86,46 @@ public sealed class VoucherPagePlanTests
         Assert.Throws<ArgumentOutOfRangeException>(() => plan.GetCell(34));
         Assert.Throws<ArgumentException>(() => new VoucherPagePlan(Template() with { CardWidth = 297 }, 1));
     }
+
+    [Theory]
+    [InlineData(false, 2, 3)]
+    [InlineData(true, 3, 2)]
+    public void MaximumBatchKeepsEveryFractionalCardUniqueAndInsideItsPage(
+        bool landscape, int columns, int rows)
+    {
+        // An independent fixture: 66.25 × 98.5 mm, 1.25 mm outer margins,
+        // 0.75 mm spacing and square 30.5 mm cards fit 2 × 3 or 3 × 2.
+        var template = new VoucherPreviewTemplate(PreviewPaperKind.Custom, landscape, 30.5m, 30.5m, 1.25m, 0.75m)
+        { CustomPaperWidth = 66.25m, CustomPaperHeight = 98.5m };
+        var plan = new VoucherPagePlan(template, 10_000);
+        Assert.Equal(6, plan.Capacity);
+        Assert.Equal(1667, plan.PageCount);
+
+        decimal paperWidth = landscape ? 98.5m : 66.25m;
+        decimal paperHeight = landscape ? 66.25m : 98.5m;
+        decimal[] validLeft = landscape ? [66.75m, 35.5m, 4.25m] : [34.5m, 3.25m];
+        decimal[] validTop = landscape ? [1.25m, 32.5m] : [1.25m, 32.5m, 63.75m];
+        int ordinal = 1;
+        for (int pageNumber = 1; pageNumber <= 1667; pageNumber++)
+        {
+            int expectedCount = pageNumber == 1667 ? 4 : 6;
+            Assert.Equal(new VoucherPageRange(pageNumber, ordinal, expectedCount), plan.GetPage(pageNumber));
+
+            var seen = new HashSet<(decimal Left, decimal Top)>();
+            for (int i = 0; i < expectedCount; i++, ordinal++)
+            {
+                var cell = plan.GetCell(ordinal);
+                Assert.Equal(pageNumber, cell.Page);
+                Assert.Equal(ordinal, cell.Ordinal);
+                Assert.InRange(cell.Row, 0, rows - 1);
+                Assert.InRange(cell.Column, 0, columns - 1);
+                Assert.Equal(new VoucherFieldBounds(validLeft[i % columns], validTop[i / columns], 30.5m, 30.5m),
+                    cell.Bounds);
+                Assert.True(seen.Add((cell.Bounds.Left, cell.Bounds.Top)));
+                Assert.InRange(cell.Bounds.Left, 1.25m, paperWidth - 1.25m - 30.5m);
+                Assert.InRange(cell.Bounds.Top, 1.25m, paperHeight - 1.25m - 30.5m);
+            }
+        }
+        Assert.Equal(10_001, ordinal);
+    }
 }
