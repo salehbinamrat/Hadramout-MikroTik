@@ -665,3 +665,8 @@ A failed, unsupported or unknown result is not zero, and a listed User Manager p
 ## 2026-12-11 — P26/UI-11: local geometry preset checkpoint
 
 The local follow-up to #235 is implemented in #245–#247: bounded geometry format, one reusable local preset, and explicit save/restore controls in native WPF. [Exact Main verification](../testing/STATUS.md#2026-12-11--p26ui-11-geometry-preset-evidence-prs-245247) covers the packaged synthetic round trip. This is not a complete designer or a provision to print or export confirmed vouchers. P26–P30 and the isolated P18/P24 field gates are not signed off by this evidence. Treat real printer acceptance and confirmed-voucher data as separate requirements, not as outputs of this preset.
+
+
+## 2026-12-12 — owner-approved mandatory visual baseline v1.1 (all UI work)
+
+Apply [UI-DESIGN-BASELINE](../references/ui/UI-DESIGN-BASELINE.md) and [UI-V1.1-IMPLEMENTATION-CONTRACT](../references/ui/UI-V1.1-IMPLEMENTATION-CONTRACT.md) to every related development batch, including ongoing P28 and future P41/P42. The 17 screen models plus dark theme are binding structural and visual targets. Each UI PR identifies screen IDs, reference revision, concrete upstream benefit, implemented versus pending controls, screenshot comparison and remaining manual evidence. Implement reusable WPF components and migrate by related feature without deleting current functions; no premature enabling of unqualified actions. Preserve the 50-phase plan and field qualification gates; exact-head Core/Release with four verified Windows artifacts and SHA256SUMS, followed by exact Main verification.
