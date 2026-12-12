@@ -415,15 +415,30 @@
            <StackPanel Margin="3"><TextBlock Text="الهامش (mm)"/><TextBox x:Name="PreviewMarginInput" Text="3" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="الهامش"/></StackPanel>
            <StackPanel Margin="3"><TextBlock Text="التباعد (mm)"/><TextBox x:Name="PreviewGapInput" Text="3" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="التباعد"/></StackPanel>
           </UniformGrid>
-          <Expander Header="مواضع الحقول التجريبية" Margin="0,4,0,4">
+          <Expander Header="مواضع وأبعاد الحقول التجريبية" Margin="0,4,0,4">
            <StackPanel>
-            <TextBlock Text="المسافة بالملّيمتر من يمين الكرت وأعلاه. اترك الخانة فارغة للوضع التلقائي. تُحفظ المواضع مع قالب التصميم." TextWrapping="Wrap"/>
+            <TextBlock Text="المسافة بالملّيمتر من يمين الكرت وأعلاه. اترك الخانة فارغة للوضع التلقائي. تُحفظ المواضع والأبعاد مع قالب التصميم. العرض والارتفاع الفارغان يستخدمان الأبعاد التلقائية." TextWrapping="Wrap"/>
             <UniformGrid Columns="2">
              <StackPanel Margin="3"><TextBlock Text="مستخدم: من اليمين"/><TextBox x:Name="PreviewNameRightInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع المستخدم من اليمين"/></StackPanel>
              <StackPanel Margin="3"><TextBlock Text="مستخدم: من الأعلى"/><TextBox x:Name="PreviewNameTopInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع المستخدم من الأعلى"/></StackPanel>
              <StackPanel Margin="3"><TextBlock Text="مرور: من اليمين"/><TextBox x:Name="PreviewPasswordRightInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع المرور من اليمين"/></StackPanel>
              <StackPanel Margin="3"><TextBlock Text="مرور: من الأعلى"/><TextBox x:Name="PreviewPasswordTopInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع المرور من الأعلى"/></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="مستخدم: العرض (mm)"/><TextBox x:Name="PreviewNameWidthInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="عرض حقل المستخدم"/></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="مستخدم: الارتفاع (mm)"/><TextBox x:Name="PreviewNameHeightInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="ارتفاع حقل المستخدم"/></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="مرور: العرض (mm)"/><TextBox x:Name="PreviewPasswordWidthInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="عرض حقل المرور"/></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="مرور: الارتفاع (mm)"/><TextBox x:Name="PreviewPasswordHeightInput" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="ارتفاع حقل المرور"/></StackPanel>
             </UniformGrid>
+            <TextBlock Text="تحريك الحقل المحدد خطوة 1 mm دون تجاوز حدود الكرت" TextWrapping="Wrap"/>
+            <ComboBox x:Name="PreviewMoveFieldInput" SelectedIndex="0" AutomationProperties.Name="الحقل المراد تحريكه">
+             <ComboBoxItem Content="اسم المستخدم"/><ComboBoxItem Content="كلمة المرور"/>
+            </ComboBox>
+            <WrapPanel x:Name="PreviewFieldMovePanel">
+             <Button Content="يمين" Tag="Right" Click="NudgePreviewField_Click"/>
+             <Button Content="يسار" Tag="Left" Click="NudgePreviewField_Click"/>
+             <Button Content="أعلى" Tag="Up" Click="NudgePreviewField_Click"/>
+             <Button Content="أسفل" Tag="Down" Click="NudgePreviewField_Click"/>
+             <Button Content="إعادة مواضع وأبعاد الحقول" Click="ResetPreviewFields_Click"/>
+            </WrapPanel>
            </StackPanel>
           </Expander>
           <Expander Header="ألوان وخط المعاينة" Margin="0,4,0,4">
