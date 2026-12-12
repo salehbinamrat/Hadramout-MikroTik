@@ -40,9 +40,13 @@ public static class VoucherFieldPlacement
         decimal maxLeft = cardWidth - bounds.Width, maxTop = cardHeight - bounds.Height;
         return bounds with
         {
-            Left = Math.Min(maxLeft, Math.Round(Math.Clamp(left, 0m, maxLeft), 2, MidpointRounding.AwayFromZero)),
-            Top = Math.Min(maxTop, Math.Round(Math.Clamp(top, 0m, maxTop), 2, MidpointRounding.AwayFromZero))
+            Left = RoundPosition(left, maxLeft),
+            Top = RoundPosition(top, maxTop)
         };
+
+        static decimal RoundPosition(decimal value, decimal max) =>
+            value <= 0m ? 0m : value >= max ? max :
+                Math.Min(max, Math.Round(value, 2, MidpointRounding.AwayFromZero));
     }
 
     // Call with validated card rectangles. Touching edges alone are not overlap.
