@@ -45,6 +45,11 @@ public static class VoucherFieldPlacement
         };
     }
 
+    // Call with validated card rectangles. Touching edges alone are not overlap.
+    public static bool Overlaps(VoucherFieldBounds first, VoucherFieldBounds second) =>
+        first.Left < second.Left + second.Width && second.Left < first.Left + first.Width &&
+        first.Top < second.Top + second.Height && second.Top < first.Top + first.Height;
+
     // Right-relative coordinates suit RTL placement. Convert only after validating
     // the entire rectangle, without adding untrusted decimal values together.
     public static VoucherFieldBounds Calculate(decimal cardWidth, decimal cardHeight,
