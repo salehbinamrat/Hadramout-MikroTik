@@ -10,6 +10,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Microsoft.Data.Sqlite;
 using Microsoft.Win32;
 using Hadramout.Infrastructure;
@@ -30,6 +31,7 @@ public partial class MainWindow : Window
     private (double Width, double Height)? loginSize;
     private readonly ManagedDatabaseSession? database;
     private System.Windows.Media.Imaging.BitmapSource? previewArtwork;
+    private TextBlock? previewDragField;
     private readonly string?[] previewTemplateLabels = new string?[LocalVoucherTemplateLabelStore.MaxSlot + 1];
 
     public MainWindow()
@@ -724,6 +726,9 @@ public partial class MainWindow : Window
 
     private void InvalidatePaperPreview()
     {
+        CancelPreviewDrag();
+        CardDetailHost.Child = null;
+        CardDetailStatus.Text = "لم تُحسب معاينة الكرت.";
         PaperPreviewCanvas.Children.Clear();
         PaperPreviewStatus.Text = "لم تُحسب المعاينة بعد.";
     }
@@ -754,6 +759,8 @@ public partial class MainWindow : Window
         SavePreviewPresetButton.IsEnabled = LoadPreviewPresetButton.IsEnabled = selected;
         PreviewTemplateLabelInput.IsEnabled = SavePreviewTemplateLabelButton.IsEnabled = selected;
         ReadPreviewTemplateLabelsButton.IsEnabled = ready;
+        if (busy) CancelPreviewDrag();
+        CardDetailHost.IsEnabled = !busy;
         PreviewPaperButton.IsEnabled = ResetPaperPreviewButton.IsEnabled = !busy;
         PreviewPaperInput.IsEnabled = !busy;
         PreviewMoveFieldInput.IsEnabled = PreviewFieldMovePanel.IsEnabled = PreviewLoginModeInput.IsEnabled = !busy;
@@ -1102,12 +1109,93 @@ public partial class MainWindow : Window
         try { moved = VoucherFieldPlacement.Nudge(layout.CardWidth, layout.CardHeight,
             password ? bounds.Password : bounds.Name, horizontal, vertical); }
         catch (ArgumentException) { return false; }
+        ApplyPreviewFieldPosition(password, layout, moved);
+        return true;
+    }
+
+    private void ApplyPreviewFieldPosition(bool password, VoucherPaperLayout layout, VoucherFieldBounds moved)
+    {
         static string Format(decimal value) => value.ToString("0.############################", CultureInfo.InvariantCulture);
         var right = password ? PreviewPasswordRightInput : PreviewNameRightInput;
         var top = password ? PreviewPasswordTopInput : PreviewNameTopInput;
         right.Text = Format(layout.CardWidth - moved.Left - moved.Width);
         top.Text = Format(moved.Top);
+    }
+
+    internal bool MovePreviewField(bool password, decimal left, decimal top)
+    {
+        if (!TryReadDesignTemplate(out var template) || template?.Design is not { } design) return false;
+        var layout = template.CalculateLayout();
+        var bounds = design.CalculateBounds(layout);
+        VoucherFieldBounds moved;
+        try { moved = VoucherFieldPlacement.MoveTo(layout.CardWidth, layout.CardHeight,
+            password ? bounds.Password : bounds.Name, left, top); }
+        catch (ArgumentException) { return false; }
+        ApplyPreviewFieldPosition(password, layout, moved);
         return true;
+    }
+
+    private void CancelPreviewDrag()
+    {
+        if (previewDragField is not { } field) return;
+        previewDragField = null;
+        if (field.IsMouseCaptured) field.ReleaseMouseCapture();
+    }
+
+    private void AttachPreviewDrag(Canvas sample, TextBlock field, bool password,
+        VoucherFieldBounds bounds, VoucherPaperLayout layout, double scale)
+    {
+        Point start = default;
+        VoucherFieldBounds pending = bounds;
+        field.Cursor = Cursors.SizeAll;
+        field.MouseLeftButtonDown += (_, args) =>
+        {
+            if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+                !ReferenceEquals(CardDetailHost.Child, sample) || previewDragField is not null) return;
+            start = args.GetPosition(sample);
+            pending = bounds;
+            if (!field.CaptureMouse()) return;
+            previewDragField = field;
+            PreviewMoveFieldInput.SelectedIndex = password ? 1 : 0;
+            args.Handled = true;
+        };
+        bool UpdatePosition(Point point)
+        {
+            if (!ReferenceEquals(previewDragField, field) || !ReferenceEquals(CardDetailHost.Child, sample) ||
+                IsBusy || ConnectedView.Visibility != Visibility.Visible) return false;
+            double dx = (point.X - start.X) / scale, dy = (point.Y - start.Y) / scale;
+            if (!double.IsFinite(dx) || !double.IsFinite(dy)) return false;
+            pending = VoucherFieldPlacement.MoveTo(layout.CardWidth, layout.CardHeight, bounds,
+                bounds.Left + (decimal)Math.Clamp(dx, -1000, 1000),
+                bounds.Top + (decimal)Math.Clamp(dy, -1000, 1000));
+            Canvas.SetLeft(field, (double)pending.Left * scale);
+            Canvas.SetTop(field, (double)pending.Top * scale);
+            return true;
+        }
+        field.MouseMove += (_, args) =>
+        {
+            if (!ReferenceEquals(previewDragField, field)) return;
+            if (args.LeftButton != MouseButtonState.Pressed || !UpdatePosition(args.GetPosition(sample)))
+                CancelPreviewDrag();
+            else args.Handled = true;
+        };
+        field.MouseLeftButtonUp += (_, args) =>
+        {
+            if (!ReferenceEquals(previewDragField, field)) return;
+            bool valid = UpdatePosition(args.GetPosition(sample));
+            CancelPreviewDrag();
+            args.Handled = true;
+            // A click or a cancelled drag never rewrites automatic coordinates.
+            if (!valid || pending == bounds) return;
+            if (MovePreviewField(password, pending.Left, pending.Top))
+                PreviewPaper_Click(field, new RoutedEventArgs());
+        };
+        field.LostMouseCapture += (_, _) =>
+        {
+            if (ReferenceEquals(previewDragField, field)) previewDragField = null;
+            Canvas.SetLeft(field, (double)bounds.Left * scale);
+            Canvas.SetTop(field, (double)bounds.Top * scale);
+        };
     }
 
     private void NudgePreviewField_Click(object sender, RoutedEventArgs e)
@@ -1182,6 +1270,13 @@ public partial class MainWindow : Window
         // Draw the entire nominal page at a fixed mm-to-DIP ratio. No printer,
         // voucher records, credentials or filesystem writes are involved.
         const double scale = 3.0;
+        const double detailScale = 6.0;
+        CardDetailHost.Width = (double)layout.CardWidth * detailScale;
+        CardDetailHost.Height = (double)layout.CardHeight * detailScale;
+        CardDetailHost.Background = style.Card;
+        CardDetailHost.Child = CreateSyntheticFieldPreview(nameBounds, passwordBounds, detailScale, style, layout,
+            previewArtwork, presentation, interactive: true);
+        CardDetailStatus.Text = "معاينة مكبّرة فقط؛ اسحب الحقل الظاهر أو استخدم أزرار التحريك.";
         PaperPreviewCanvas.Width = (double)layout.PaperWidth * scale;
         PaperPreviewCanvas.Height = (double)layout.PaperHeight * scale;
         for (int row = 0; row < layout.Rows; row++)
@@ -1252,9 +1347,9 @@ public partial class MainWindow : Window
             PreviewBoldInput.IsChecked == true ? FontWeights.Bold : FontWeights.Normal);
     }
 
-    private static Canvas CreateSyntheticFieldPreview(VoucherFieldBounds nameBounds,
+    private Canvas CreateSyntheticFieldPreview(VoucherFieldBounds nameBounds,
         VoucherFieldBounds passwordBounds, double scale, PreviewStyle style, VoucherPaperLayout layout,
-        System.Windows.Media.Imaging.BitmapSource? artwork, VoucherSamplePresentation presentation)
+        System.Windows.Media.Imaging.BitmapSource? artwork, VoucherSamplePresentation presentation, bool interactive = false)
     {
         // Only the first sample is detailed. Keep the remaining paper preview lightweight.
         var sample = new Canvas { FlowDirection = FlowDirection.LeftToRight, ClipToBounds = true };
@@ -1272,11 +1367,11 @@ public partial class MainWindow : Window
             Canvas.SetTop(image, (double)fit.Top * scale);
             sample.Children.Add(image);
         }
-        AddField(presentation.UserLabel, nameBounds);
-        if (presentation.PasswordLabel is { } passwordLabel) AddField(passwordLabel, passwordBounds);
+        AddField(presentation.UserLabel, nameBounds, false);
+        if (presentation.PasswordLabel is { } passwordLabel) AddField(passwordLabel, passwordBounds, true);
         return sample;
 
-        void AddField(string label, VoucherFieldBounds bounds)
+        void AddField(string label, VoucherFieldBounds bounds, bool password)
         {
             var field = new TextBlock
             {
@@ -1287,12 +1382,13 @@ public partial class MainWindow : Window
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Background = style.Field,
                 Foreground = style.Ink,
-                FontSize = style.FontSize,
+                FontSize = interactive ? style.FontSize * 2 : style.FontSize,
                 FontWeight = style.Weight
             };
             Canvas.SetLeft(field, (double)bounds.Left * scale);
             Canvas.SetTop(field, (double)bounds.Top * scale);
             sample.Children.Add(field);
+            if (interactive) AttachPreviewDrag(sample, field, password, bounds, layout, scale);
         }
     }
 
