@@ -15,6 +15,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Win32;
 using Hadramout.Infrastructure;
 using Hadramout.Core;
+using Hadramout.Desktop.ViewModels;
 
 namespace Hadramout.Desktop;
 
@@ -24,10 +25,7 @@ public partial class MainWindow : Window
     private bool closeRequested;
     private bool localOperation;
     private bool clearingDirectPassword;
-    private int plansPage, batchesPage;
-    private bool plansHasNext, batchesHasNext;
-    private string plansFilter = "", batchesFilter = "";
-    private Guid? batchesPlanScope;
+    private readonly WorkspaceCatalogViewModel catalog = new();
     private (double Width, double Height)? loginSize;
     private readonly ManagedDatabaseSession? database;
     private System.Windows.Media.Imaging.BitmapSource? previewArtwork;
@@ -407,11 +405,9 @@ public partial class MainWindow : Window
     {
         PlansCatalogGrid.ItemsSource = BatchesCatalogGrid.ItemsSource = null;
         PlansCatalogStatus.Text = BatchesCatalogStatus.Text = "لم تُقرأ البيانات بعد.";
-        plansPage = batchesPage = 0;
-        plansHasNext = batchesHasNext = false;
-        plansFilter = batchesFilter = "";
+        catalog.ResetPages();
         ResetPaperPreview();
-        batchesPlanScope = null;
+        catalog.SetBatchPlanScope(null);
         PlansServiceFilter.SelectedIndex = BatchesServiceFilter.SelectedIndex = 0;
         BatchesScopeText.Text = "جميع الباقات المحلية.";
         PlansSearch.Clear();
@@ -453,11 +449,11 @@ public partial class MainWindow : Window
         if (OpenPlanBatchesButton is not null)
             OpenPlanBatchesButton.IsEnabled = ready && PlansCatalogGrid.SelectedItem is LocalWorkspaceCatalogRow selected && selected.Backend != nameof(BackendKind.Pppoe);
         if (ClearBatchesScopeButton is not null)
-            ClearBatchesScopeButton.IsEnabled = ready && batchesPlanScope.HasValue;
-        PlansPrevious.IsEnabled = ready && plansPage > 0;
-        BatchesPrevious.IsEnabled = ready && batchesPage > 0;
-        PlansNext.IsEnabled = ready && plansHasNext;
-        BatchesNext.IsEnabled = ready && batchesHasNext;
+            ClearBatchesScopeButton.IsEnabled = ready && catalog.BatchPlanScope.HasValue;
+        PlansPrevious.IsEnabled = ready && catalog.Plans.CanPrevious;
+        BatchesPrevious.IsEnabled = ready && catalog.Batches.CanPrevious;
+        PlansNext.IsEnabled = ready && catalog.Plans.CanNext;
+        BatchesNext.IsEnabled = ready && catalog.Batches.CanNext;
         if (PrepareVoucherNamesButton is not null && VoucherModeInput is not null)
         {
             var mode = (VoucherModeInput.SelectedItem as ComboBoxItem)?.Tag as string;
@@ -1614,13 +1610,13 @@ public partial class MainWindow : Window
         if (batches)
         {
             BatchesCatalogGrid.ItemsSource = null;
-            batchesPage = 0; batchesHasNext = false; batchesFilter = "";
+            catalog.Batches.Reset();
             BatchesCatalogStatus.Text = "تغير نطاق العرض؛ حدّث القائمة المحلية.";
         }
         else
         {
             PlansCatalogGrid.ItemsSource = null;
-            plansPage = 0; plansHasNext = false; plansFilter = "";
+            catalog.Plans.Reset();
             PlansCatalogStatus.Text = "تغير نطاق العرض؛ حدّث القائمة المحلية.";
         }
         UpdateLocalAdminActions();
@@ -1632,7 +1628,7 @@ public partial class MainWindow : Window
             database is not ManagedDatabaseSession session ||
             PlansCatalogGrid.SelectedItem is not LocalWorkspaceCatalogRow row ||
             row.PlanId == Guid.Empty || row.Backend == nameof(BackendKind.Pppoe)) return;
-        batchesPlanScope = row.PlanId;
+        catalog.SetBatchPlanScope(row.PlanId);
         BatchesServiceFilter.SelectedIndex = 0;
         BatchesSearch.Clear();
         BatchesScopeText.Text = "دفعات الباقة المحددة فقط: " + row.Site + " / " + row.Router + " / " + row.Backend + " / " + row.Plan;
@@ -1644,7 +1640,7 @@ public partial class MainWindow : Window
     private void ClearBatchesScope_Click(object sender, RoutedEventArgs e)
     {
         if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
-        batchesPlanScope = null;
+        catalog.SetBatchPlanScope(null);
         BatchesScopeText.Text = "جميع الباقات المحلية.";
         ResetCatalogPage(true);
     }
@@ -1656,12 +1652,9 @@ public partial class MainWindow : Window
         if (tag is not ("plans" or "batches" or "plans:previous" or "plans:next" or "batches:previous" or "batches:next")) return;
         bool batches = tag.StartsWith("batches", StringComparison.Ordinal);
         string search = (batches ? BatchesSearch : PlansSearch).Text;
-        int page = batches ? batchesPage : plansPage;
-        string priorSearch = batches ? batchesFilter : plansFilter;
-        if (search != priorSearch || !tag.Contains(':')) page = 0;
-        else if (tag.EndsWith(":previous", StringComparison.Ordinal)) page = Math.Max(0, page - 1);
-        else if (batches ? batchesHasNext : plansHasNext) page++;
-        else return;
+        var navigation = !tag.Contains(':') ? CatalogNavigation.Refresh :
+            tag.EndsWith(":previous", StringComparison.Ordinal) ? CatalogNavigation.Previous : CatalogNavigation.Next;
+        if (!catalog.For(batches).TrySelectPage(search, navigation, out int page)) return;
         await LoadWorkspaceCatalogAsync(session, batches, page, search);
     }
 
@@ -1677,20 +1670,18 @@ public partial class MainWindow : Window
         {
             string? backendTag = ((batches ? BatchesServiceFilter : PlansServiceFilter).SelectedItem as ComboBoxItem)?.Tag as string;
             BackendKind? backend = Enum.TryParse<BackendKind>(backendTag, out var parsed) ? parsed : null;
-            Guid? planScope = batches ? batchesPlanScope : null;
+            Guid? planScope = batches ? catalog.BatchPlanScope : null;
             var result = await Task.Run(() => LocalWorkspaceCatalog.ReadPage(session, session.Generation, batches, page, search, backend, planScope));
             grid.ItemsSource = result.Rows;
-            if (batches) { batchesPage = page; batchesFilter = search; batchesHasNext = result.HasNext; }
-            else { plansPage = page; plansFilter = search; plansHasNext = result.HasNext; }
-            status.Text = "الصفحة " + (page + 1).ToString(CultureInfo.InvariantCulture) +
-                " — السجلات المعروضة: " + result.Rows.Count.ToString(CultureInfo.InvariantCulture) +
-                (result.HasNext ? " — توجد صفحة أخرى." : " — نهاية النتائج.");
+            var pageState = catalog.For(batches);
+            pageState.Accept(page, search, result.Rows.Count, result.HasNext);
+            status.Text = pageState.Status;
         }
         catch (Exception)
         {
             grid.ItemsSource = null;
-            if (batches) { batchesPage = 0; batchesHasNext = false; batchesFilter = ""; }
-            else { plansPage = 0; plansHasNext = false; plansFilter = ""; }
+            if (batches) { catalog.Batches.Reset(); }
+            else { catalog.Plans.Reset(); }
             status.Text = "تعذرت القراءة المحلية؛ لم تُعرض نتائج جزئية.";
         }
         finally
@@ -1767,9 +1758,7 @@ public partial class MainWindow : Window
     {
         PlansCatalogGrid.ItemsSource = BatchesCatalogGrid.ItemsSource = null;
         PlansCatalogStatus.Text = BatchesCatalogStatus.Text = "تغيرت السجلات المحلية؛ حدّث القائمة.";
-        plansPage = batchesPage = 0;
-        plansHasNext = batchesHasNext = false;
-        plansFilter = batchesFilter = "";
+        catalog.ResetPages();
         ResetLocalInventory("تغيرت السجلات المحلية؛ حدّث الملخص.");
     }
 

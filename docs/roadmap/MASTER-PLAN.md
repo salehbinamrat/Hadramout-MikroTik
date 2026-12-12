@@ -670,3 +670,7 @@ The local follow-up to #235 is implemented in #245–#247: bounded geometry form
 ## 2026-12-12 — owner-approved mandatory visual baseline v1.1 (all UI work)
 
 Apply [UI-DESIGN-BASELINE](../references/ui/UI-DESIGN-BASELINE.md) and [UI-V1.1-IMPLEMENTATION-CONTRACT](../references/ui/UI-V1.1-IMPLEMENTATION-CONTRACT.md) to every related development batch, including ongoing P28 and future P41/P42. The 17 screen models plus dark theme are binding structural and visual targets. Each UI PR identifies screen IDs, reference revision, concrete upstream benefit, implemented versus pending controls, screenshot comparison and remaining manual evidence. Implement reusable WPF components and migrate by related feature without deleting current functions; no premature enabling of unqualified actions. Preserve the 50-phase plan and field qualification gates; exact-head Core/Release with four verified Windows artifacts and SHA256SUMS, followed by exact Main verification.
+
+## 2026-12-13 — owner-approved engineering improvement track
+
+See [REFACTORING-PROGRAM.md](REFACTORING-PROGRAM.md) for R1–R4, starting with R1.1 catalog pagination state and desktop test harness. This is a sequential engineering track alongside the existing 50-phase domain plan; it does not close any field or functional acceptance gate. All sub-slices require exact-head Windows Core/Release and exact main verification. Do not mark a phase complete based on its first PR.

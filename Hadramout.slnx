@@ -3,4 +3,5 @@
  <Project Path="src/Hadramout.Infrastructure/Hadramout.Infrastructure.csproj" />
  <Project Path="src/Hadramout.Desktop/Hadramout.Desktop.csproj" />
  <Project Path="tests/Hadramout.Core.Tests/Hadramout.Core.Tests.csproj" />
+ <Project Path="tests/Hadramout.Desktop.Tests/Hadramout.Desktop.Tests.csproj" />
 </Solution>
