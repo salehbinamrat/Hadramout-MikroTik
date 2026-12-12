@@ -5,6 +5,25 @@ public readonly record struct VoucherFieldBounds(decimal Left, decimal Top, deci
 
 public static class VoucherFieldPlacement
 {
+    // Move one physical millimetre in visual card coordinates without resizing.
+    // Revalidate the starting rectangle and clamp the result to the card.
+    public static VoucherFieldBounds Nudge(decimal cardWidth, decimal cardHeight,
+        VoucherFieldBounds bounds, int horizontal, int vertical)
+    {
+        if (horizontal is < -1 or > 1 || vertical is < -1 or > 1 ||
+            Math.Abs(horizontal) + Math.Abs(vertical) != 1)
+            throw new ArgumentOutOfRangeException(nameof(horizontal));
+        if (bounds.Left < 0m || bounds.Left > cardWidth || bounds.Width <= 0m || bounds.Width > cardWidth - bounds.Left)
+            throw new ArgumentOutOfRangeException(nameof(bounds));
+        _ = Calculate(cardWidth, cardHeight, cardWidth - bounds.Left - bounds.Width,
+            bounds.Top, bounds.Width, bounds.Height);
+        return bounds with
+        {
+            Left = Math.Clamp(bounds.Left + horizontal, 0m, cardWidth - bounds.Width),
+            Top = Math.Clamp(bounds.Top + vertical, 0m, cardHeight - bounds.Height)
+        };
+    }
+
     // Right-relative coordinates suit RTL placement. Convert only after validating
     // the entire rectangle, without adding untrusted decimal values together.
     public static VoucherFieldBounds Calculate(decimal cardWidth, decimal cardHeight,
