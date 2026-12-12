@@ -399,6 +399,30 @@
        <StackPanel Margin="12">
         <TextBlock Text="التصميم والطباعة" FontSize="24" FontWeight="Bold" Margin="0,0,0,8"/>
         <TextBlock Text="معاينة هندسية تجريبية للكروت والورق. لا تستخدم سجلات المشتركين أو الكروت الفعلية ولا ترسل أي أمر للطابعة." TextWrapping="Wrap"/>
+        <Grid x:Name="PrintReferenceGrid" FlowDirection="RightToLeft">
+         <Grid.ColumnDefinitions><ColumnDefinition x:Name="PrintToolsColumn" Width="*"/><ColumnDefinition x:Name="PrintPreviewColumn" Width="0"/></Grid.ColumnDefinitions>
+         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+         <StackPanel x:Name="PrintToolsPanel" Grid.Row="0" Grid.Column="0">
+        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,4,0,4">
+         <StackPanel>
+          <TextBlock Text="قوالب التصميم المحلية" FontWeight="Bold"/>
+          <ComboBox x:Name="PreviewTemplateSlotInput" SelectedIndex="0" AutomationProperties.Name="القالب المحلي" Margin="0,6,0,4">
+           <ComboBoxItem Content="القالب الافتراضي"/><ComboBoxItem Content="قالب 1"/><ComboBoxItem Content="قالب 2"/>
+           <ComboBoxItem Content="قالب 3"/><ComboBoxItem Content="قالب 4"/><ComboBoxItem Content="قالب 5"/>
+           <ComboBoxItem Content="قالب 6"/><ComboBoxItem Content="قالب 7"/><ComboBoxItem Content="قالب 8"/>
+          </ComboBox>
+          <TextBlock Text="اسم القالب المحدد (اختياري، حتى 64 حرفاً)" Margin="0,4,0,0"/>
+          <TextBox x:Name="PreviewTemplateLabelInput" MaxLength="64" IsEnabled="False" AutomationProperties.Name="اسم القالب المحدد"/>
+          <WrapPanel>
+           <Button x:Name="SavePreviewTemplateLabelButton" Content="حفظ الاسم" Click="SavePreviewTemplateLabel_Click" IsEnabled="False"/>
+           <Button x:Name="ReadPreviewTemplateLabelsButton" Content="تحميل أسماء القوالب" Click="ReadPreviewTemplateLabels_Click" IsEnabled="False"/>
+          </WrapPanel>
+          <TextBlock x:Name="PreviewTemplateLabelStatus" Text="الأسماء المحفوظة لم تُقرأ بعد. الاسم مستقل عن التصميم." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          <WrapPanel><Button x:Name="SavePreviewPresetButton" Content="حفظ التصميم" Click="SavePreviewPreset_Click" IsEnabled="False"/><Button x:Name="LoadPreviewPresetButton" Content="استعادة التصميم المحفوظ" Click="LoadPreviewPreset_Click" IsEnabled="False"/></WrapPanel>
+          <TextBlock x:Name="PreviewPresetStatus" Text="لم يُقرأ القالب المحلي بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock Text="يحفظ البرنامج التصميم والخلفية في القالب المحدد فقط. اختيار قالب آخر لا يحمّله تلقائياً؛ استخدم زر الاستعادة. القالب الافتراضي يحتفظ بملف التصميم السابق. القوالب لا تحتوي بيانات الكروت." TextWrapping="Wrap"/>
+         </StackPanel>
+        </Border>
         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,8,0,4">
          <StackPanel>
           <TextBlock Text="الورق وتوزيع الكروت (mm)" FontSize="18" FontWeight="Bold"/>
@@ -474,6 +498,8 @@
           <TextBlock x:Name="PaperPreviewStatus" Text="لم تُحسب المعاينة بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
          </StackPanel>
         </Border>
+         </StackPanel>
+         <StackPanel x:Name="PrintPreviewPanel" Grid.Row="1" Grid.Column="0">
         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,4,0,4">
          <StackPanel>
           <TextBlock Text="معاينة مكبّرة للكرت — اسحب الحقل بالفأرة" FontWeight="Bold" FontSize="16"/>
@@ -484,30 +510,22 @@
           <TextBlock x:Name="CardDetailStatus" Text="لم تُحسب معاينة الكرت." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
           <Separator Margin="0,8"/>
           <TextBlock Text="معاينة الصفحة — نموذج غير صالح للاستخدام" FontWeight="Bold" FontSize="16"/>
+          <UniformGrid Columns="3" Margin="0,6,0,4">
+           <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="6" Margin="2"><StackPanel><TextBlock Text="أعمدة" TextAlignment="Center"/><TextBlock x:Name="PreviewColumnsMetric" Text="—" FontSize="20" FontWeight="Bold" TextAlignment="Center" FlowDirection="LeftToRight"/></StackPanel></Border>
+           <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="6" Margin="2"><StackPanel><TextBlock Text="صفوف" TextAlignment="Center"/><TextBlock x:Name="PreviewRowsMetric" Text="—" FontSize="20" FontWeight="Bold" TextAlignment="Center" FlowDirection="LeftToRight"/></StackPanel></Border>
+           <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="6" Margin="2"><StackPanel><TextBlock Text="لكل صفحة" TextAlignment="Center" TextWrapping="Wrap"/><TextBlock x:Name="PreviewCapacityMetric" Text="—" FontSize="20" FontWeight="Bold" TextAlignment="Center" FlowDirection="LeftToRight"/></StackPanel></Border>
+          </UniformGrid>
+          <TextBlock x:Name="PreviewPaperSizeMetric" Text="—" HorizontalAlignment="Center" FlowDirection="LeftToRight" TextWrapping="Wrap"/>
           <Viewbox Stretch="Uniform" MaxHeight="420" MaxWidth="600" HorizontalAlignment="Center" Margin="0,8,0,4">
            <Canvas x:Name="PaperPreviewCanvas" Background="White" FlowDirection="LeftToRight" Width="210" Height="297" ClipToBounds="True"/>
           </Viewbox>
           <TextBlock Text="المقاسات اسمية؛ مساحة الطباعة الفعلية تعتمد على الطابعة وتعريفها. طول المقطع الحراري 120 mm للمعاينة فقط." TextWrapping="Wrap" Foreground="{StaticResource MutedInkBrush}"/>
          </StackPanel>
         </Border>
+         </StackPanel>
+        </Grid>
         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,4,0,4">
          <StackPanel>
-          <TextBlock Text="قوالب التصميم المحلية" FontWeight="Bold"/>
-          <ComboBox x:Name="PreviewTemplateSlotInput" SelectedIndex="0" AutomationProperties.Name="القالب المحلي" Margin="0,6,0,4">
-           <ComboBoxItem Content="القالب الافتراضي"/><ComboBoxItem Content="قالب 1"/><ComboBoxItem Content="قالب 2"/>
-           <ComboBoxItem Content="قالب 3"/><ComboBoxItem Content="قالب 4"/><ComboBoxItem Content="قالب 5"/>
-           <ComboBoxItem Content="قالب 6"/><ComboBoxItem Content="قالب 7"/><ComboBoxItem Content="قالب 8"/>
-          </ComboBox>
-          <TextBlock Text="اسم القالب المحدد (اختياري، حتى 64 حرفاً)" Margin="0,4,0,0"/>
-          <TextBox x:Name="PreviewTemplateLabelInput" MaxLength="64" IsEnabled="False" AutomationProperties.Name="اسم القالب المحدد"/>
-          <WrapPanel>
-           <Button x:Name="SavePreviewTemplateLabelButton" Content="حفظ الاسم" Click="SavePreviewTemplateLabel_Click" IsEnabled="False"/>
-           <Button x:Name="ReadPreviewTemplateLabelsButton" Content="تحميل أسماء القوالب" Click="ReadPreviewTemplateLabels_Click" IsEnabled="False"/>
-          </WrapPanel>
-          <TextBlock x:Name="PreviewTemplateLabelStatus" Text="الأسماء المحفوظة لم تُقرأ بعد. الاسم مستقل عن التصميم." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-          <WrapPanel><Button x:Name="SavePreviewPresetButton" Content="حفظ التصميم" Click="SavePreviewPreset_Click" IsEnabled="False"/><Button x:Name="LoadPreviewPresetButton" Content="استعادة التصميم المحفوظ" Click="LoadPreviewPreset_Click" IsEnabled="False"/></WrapPanel>
-          <TextBlock x:Name="PreviewPresetStatus" Text="لم يُقرأ القالب المحلي بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-          <TextBlock Text="يحفظ البرنامج التصميم والخلفية في القالب المحدد فقط. اختيار قالب آخر لا يحمّله تلقائياً؛ استخدم زر الاستعادة. القالب الافتراضي يحتفظ بملف التصميم السابق. القوالب لا تحتوي بيانات الكروت." TextWrapping="Wrap"/>
           <TextBlock Text="التصميم والإخراج — قيد التطوير" FontWeight="Bold" Margin="0,8,0,0"/>
           <WrapPanel>
            <Button Content="خطوط مخصصة" IsEnabled="False"/><Button Content="QR" IsEnabled="False"/>
