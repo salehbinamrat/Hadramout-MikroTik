@@ -476,6 +476,13 @@
         </Border>
         <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="9" Padding="12" Margin="0,4,0,4">
          <StackPanel>
+          <TextBlock Text="معاينة مكبّرة للكرت — اسحب الحقل بالفأرة" FontWeight="Bold" FontSize="16"/>
+          <TextBlock Text="حرّك الحقل الظاهر داخل حدود الكرت ثم أفلت زر الفأرة لتثبيت الموضع في المسودة. لا يُحفظ القالب تلقائياً." TextWrapping="Wrap"/>
+          <Viewbox Stretch="Uniform" MaxHeight="250" MaxWidth="480" HorizontalAlignment="Center" Margin="0,8,0,4">
+           <Border x:Name="CardDetailHost" Background="White" ClipToBounds="True" FlowDirection="LeftToRight"/>
+          </Viewbox>
+          <TextBlock x:Name="CardDetailStatus" Text="لم تُحسب معاينة الكرت." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          <Separator Margin="0,8"/>
           <TextBlock Text="معاينة الصفحة — نموذج غير صالح للاستخدام" FontWeight="Bold" FontSize="16"/>
           <Viewbox Stretch="Uniform" MaxHeight="420" MaxWidth="600" HorizontalAlignment="Center" Margin="0,8,0,4">
            <Canvas x:Name="PaperPreviewCanvas" Background="White" FlowDirection="LeftToRight" Width="210" Height="297" ClipToBounds="True"/>
