@@ -1,4 +1,14 @@
-# Hadramout MikroTik — primary UI design reference v1.0 (2026-12-10)
+# Hadramout MikroTik — mandatory primary visual design reference v1.1 (2026-12-12)
+
+## Owner approval — 2026-12-12 (Asia/Aden)
+
+The owner explicitly directed: “اجعل النماذج المصورة للتصميم مرجعية حقيقية لهيكل البرنامج وليست مجرد اقتراح…”.
+
+**Status: owner-approved, mandatory structural and visual implementation baseline v1.1.** It supersedes v1.0 for future UI work, while retaining v1.0 as historical reference in Git. The actual approved visual source is [Hadramout-MikroTik-UI-Review-v1.1.html](Hadramout-MikroTik-UI-Review-v1.1.html), exact Git blob `e3cf72f926bcf82eafa5486fc34ab1f9958703d4`, SHA-256 `3181a8cabaa1b53353743042ec8d1e40795881f5a0264bf3261c2228c4bae63a`. The 17 pages and the dark-theme sample are the visual target, not optional suggestions. See [visual asset manifest and acceptance rules](UI-V1.1-IMPLEMENTATION-CONTRACT.md) for the mapping, image hashes, and required PR evidence. The original HTML label “مراجعة تصميم v1.1” is retained byte-for-byte as delivered; this document establishes its approved status.
+
+Use the approved models to implement the shared native WPF shell, navigation, component hierarchy, page arrangements, primary/secondary action locations, and both themes. No unapproved structural redesign, invented alternative UI, duplicate top-level pages, or silent removal of existing functions. Actual operator feedback may justify a documented and owner-approved structural revision. Normal responsive/DPI/accessibility adaptations that preserve the structure are permitted and documented. Keep existing security, capability, licensing, roadmap, local-only and test gates; unsupported operations must remain clearly disabled or explicitly unavailable. Demo data and demo actions are not functionality. No HTML runtime in the application.
+
+## Historical v1.0 baseline (2026-12-10)
 
 Owner request: design all application screens using all approved references and establish the designs as the primary structural reference. This is a design baseline for future independent native WPF/XAML/MVVM implementation, not an operational feature release or change of technical architecture. Continue the existing approved roadmap, field qualification and exact-head CI gates.
 
@@ -6,9 +16,9 @@ Owner request: design all application screens using all approved references and 
 
 The owner reviewed the delivered models and explicitly approved retaining them as the primary structural reference for Hadramout MikroTik: “ممتاز… احفظها كمرجعية لهيكل البرنامج واي تعديلات سنتخذها عند اي ملاحظات عند المعاينة والفعلية…”.
 
-**Status: owner-approved design baseline v1.0.** Use the complete seventeen-screen reference and both visual themes as the starting point for every native WPF page and component. Preserve the existing approved nine reference families and feature-level traceability. Do not replace this baseline with arbitrary alternative designs. Revise individual layouts or controls when actual Windows/device preview and operator feedback reveal issues, documenting the observed issue, affected UI-ID, reason, approved change and visual regression evidence. Preserve original v1.0 in Git history and keep subsequent reference versions synchronized with accepted changes. This approval concerns visual structure and design, not untested production functionality, field acceptance, remote mutations or a change of application architecture. Follow existing roadmap and exact-head CI gates.
+**Historical status: owner-approved v1.0 (superseded by v1.1 above).** Use the complete seventeen-screen reference and both visual themes as the starting point for every native WPF page and component. Preserve the existing approved nine reference families and feature-level traceability. Do not replace this baseline with arbitrary alternative designs. Revise individual layouts or controls when actual Windows/device preview and operator feedback reveal issues, documenting the observed issue, affected UI-ID, reason, approved change and visual regression evidence. Preserve original v1.0 in Git history and keep subsequent reference versions synchronized with accepted changes. This approval concerns visual structure and design, not untested production functionality, field acceptance, remote mutations or a change of application architecture. Follow existing roadmap and exact-head CI gates.
 
-## Visual source and evidence
+## Historical v1.0 visual source and evidence
 
 - [Interactive offline visual reference](Hadramout-MikroTik-UI-Reference.html): 16 workspace pages plus login; light and dark themes, collapsed rail, demo navigation and literal demo table search. All actions are demonstrative, no networking, credentials, persistence or application writes. Open locally in a browser; never embed the prototype as the production application.
 - Exact HTML Git blob `169f61cf516e2d8a7dce4c37cb918d6fd1188b58`, SHA-256 `1b240d515df8cf07e61052765e92f81c46c94999c5792dbc4d216a8863d6ab2d`. PDF visual review (18 pages, including night theme) and overview image provided separately and retained in the user's file library as `Hadramout-MikroTik-UI-Designs.pdf` and `Hadramout-MikroTik-UI-Overview.jpg`. Current delivered container copies on approval date: PDF SHA-256 `e4ca409a7dc2fc38e526a310ba88be76f9a0174af9b350b2f809d561636b6ce6`, overview JPEG SHA-256 `3c32b0bfae15ff900fa4dc42d4f4cb89f6177dabd4555dc3836170031d909d29`. PDF/JPEG are review derivatives, not committed to this PR. The original interactive HTML is the canonical versioned design source; its local Git blob matches the stored blob exactly.
@@ -33,7 +43,7 @@ The owner reviewed the delivered models and explicitly approved retaining them a
 
 | ID | Page | Structure and functional target | Reference basis |
 |---|---|---|---|
-| UI-00 | تسجيل الدخول | Local/existing VPN, host, default API 8728, username, masked password, explicit opt-in save, optional advanced API-SSL, history and connect/close | Hadramout, NajimCard; transport principles Tik4Net/KC.Tik4Net |
+| UI-00 | تسجيل الدخول | Local/existing VPN, host, default API 8728, username, masked password, explicit opt-in save, optional advanced API-SSL, saved connection selection and connect/close; no login history expander or optional metadata / read-only checkbox | Hadramout, NajimCard; transport principles Tik4Net/KC.Tik4Net |
 | UI-01 | الرئيسية | KPI cards, card status, connected sessions, verified traffic and usage charts, latest operations, drill-down | NajimCard dashboard, Hadramout, Pikro |
 | UI-02 | الشبكات والاتصالات | Sites, routers, saved profiles, connection type/version/reachability, details and explicit refresh | Hadramout, NajimCard, Pikro, MikroTik Manager prior audit |
 | UI-03 | خدمات الراوتر | Capability summary and routing to four separate service pages | Voucher Manager, MikhMon CE, MikroTik Manager prior audit |
@@ -41,10 +51,10 @@ The owner reviewed the delivered models and explicitly approved retaining them a
 | UI-05 | User Manager v6 | Users/customers/profile owners/profiles/limitations/sessions, separate quota and lifecycle | Voucher Manager, Hadramout, NajimCard |
 | UI-06 | User Manager v7 | Users/groups/profiles/limitations/sessions, backend-specific scope | Voucher Manager family split per prior audit; MikroTik Manager prior audit |
 | UI-07 | PPPoE | Subscribers, profiles, sessions, address and rate, explicit lifecycle | Hadramout, baseline PPPoE requirements |
-| UI-08 | الباقات | Local plan and actual profile mapping; price/currency, separate time/data/rate, unlimited option, per-plan settings | Voucher Manager, MikhMon CE, PHPNuxBill, NajimCard |
+| UI-08 | الباقات | Local plan and actual profile mapping; price/currency, separate time/data/rate, unlimited option, per-plan settings, named template assignment and unlink | Voucher Manager, MikhMon CE, PHPNuxBill, NajimCard |
 | UI-09 | الكروت والدفعات | Three login modes, quantity/length/alphabet, protected preparation, status review, safe resume, archive | Hadramout, Pikro, MikhMon CE, Voucher Manager |
 | UI-10 | الجلسات والمتصلون | Filtered backend-specific sessions, observed counters/time, explicit disconnect only after verified scope | MikhMon CE, Voucher Manager, NajimCard |
-| UI-11 | التصميم والطباعة | Image-backed editable templates, preview, paper sizes, field positions, QR, confirmed-only print and export | MikhMon CE voucher tree, Hadramout/NajimCard, baseline requirements |
+| UI-11 | التصميم والطباعة | Image-backed editable templates, preview, paper sizes, independent field positions/sizes, enlarged card preview and mouse drag, three preview modes, named templates, QR, confirmed-only print and export | MikhMon CE voucher tree, Hadramout/NajimCard, baseline requirements |
 | UI-12 | المبيعات والمحاسبة | Sales/POS/distributors/invoices/expenses/accounting, separate collection and activation | PHPNuxBill, Pikro |
 | UI-13 | التقارير | Technical/financial range, site/service/plan scope, reconciliation and exports | PHPNuxBill, Pikro; baseline reporting |
 | UI-14 | مراقبة الشبكات | CPU/RAM/uptime, time series, multi-site topology, alert and missing samples | NajimCard dashboard, Pikro router navigation, MikroTik Manager prior audit |
