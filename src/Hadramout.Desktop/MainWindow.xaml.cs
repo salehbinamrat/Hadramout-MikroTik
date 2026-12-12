@@ -474,11 +474,13 @@ public partial class MainWindow : Window
         if (MessageBox.Show("ربط " + DescribePreviewSlot(slot) + " بالباقة " + row.Plan +
             "؟ سيُستبدل الربط السابق فقط دون تغيير تصميم القالب أو بيانات الباقة.",
             "حفظ قالب الباقة", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        Guid generation = session.Generation;
         localOperation = true;
+        PlansCatalogGrid.IsEnabled = false;
         SetBusy(true);
         try
         {
-            await Task.Run(() => LocalPlanPreviewTemplates.Assign(session, session.Generation,
+            await Task.Run(() => LocalPlanPreviewTemplates.Assign(session, generation,
                 row.RouterId, row.BackendId, row.PlanId, slot));
             PlanPreviewStatus.Text = "تم حفظ الربط المحلي: " + DescribePreviewSlot(slot) + ".";
         }
@@ -486,6 +488,7 @@ public partial class MainWindow : Window
         finally
         {
             localOperation = false;
+            PlansCatalogGrid.IsEnabled = true;
             SetBusy(false);
             if (closeRequested) Close();
         }
@@ -499,13 +502,16 @@ public partial class MainWindow : Window
         if (MessageBox.Show("فتح القالب المحفوظ للباقة " + row.Plan +
             "؟ سيستبدل المعاينة الحالية غير المحفوظة فقط.",
             "فتح قالب الباقة", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        Guid generation = session.Generation;
         localOperation = true;
+        PlansCatalogGrid.IsEnabled = false;
         SetBusy(true);
         bool applied = false;
         try
         {
-            var result = await Task.Run(() => LocalPlanPreviewTemplates.Read(session, session.Generation,
+            var result = await Task.Run(() => LocalPlanPreviewTemplates.Read(session, generation,
                 row.RouterId, row.BackendId, row.PlanId));
+            if (!ReferenceEquals(PlansCatalogGrid.SelectedItem, row)) return;
             applied = ApplyPlanPreview(result);
             PlanPreviewStatus.Text = result.State switch
             {
@@ -520,6 +526,7 @@ public partial class MainWindow : Window
         finally
         {
             localOperation = false;
+            PlansCatalogGrid.IsEnabled = true;
             SetBusy(false);
             if (closeRequested) Close();
         }
