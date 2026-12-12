@@ -36,7 +36,9 @@ public static class LocalPlanPreviewTemplates
             using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 owns = true;
+                output.WriteByte(1); // format version
                 output.WriteByte((byte)slot);
+                output.WriteByte((byte)(slot ^ 0xff));
                 output.Flush(flushToDisk: true);
             }
             File.Move(stage, path, overwrite: true);
@@ -68,8 +70,10 @@ public static class LocalPlanPreviewTemplates
         try
         {
             using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            int version = source.ReadByte();
             slot = source.ReadByte();
-            if (slot < 0 || slot > LocalVoucherPreviewTemplateStore.MaxAdditionalSlots || source.ReadByte() != -1)
+            if (version != 1 || slot < 0 || slot > LocalVoucherPreviewTemplateStore.MaxAdditionalSlots ||
+                source.ReadByte() != (slot ^ 0xff) || source.ReadByte() != -1)
                 return new(PlanPreviewTemplateState.InvalidAssignment, null, null);
         }
         catch (FileNotFoundException) { return new(PlanPreviewTemplateState.Unassigned, null, null); }
