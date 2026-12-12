@@ -678,8 +678,19 @@ internal static class Program
             qrSample.Children.Count != 3 ||
             qrSample.Children[2] is not System.Windows.Controls.Border { Width: 24, Height: 24, Child: System.Windows.Controls.TextBlock { Text: "QR" } } qrMarker ||
             System.Windows.Controls.Canvas.GetLeft(qrMarker) != 117 || System.Windows.Controls.Canvas.GetTop(qrMarker) != 3) return false;
+        qrRight.Text = "10"; qrTop.Text = "18";
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (!detailStatus.Text.Contains("تتداخل مساحة QR", StringComparison.Ordinal)) return false;
+        previewMode.SelectedIndex = 0;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (detailStatus.Text.Contains("تتداخل مساحة QR", StringComparison.Ordinal) ||
+            detail.Child is not System.Windows.Controls.Canvas qrSingle ||
+            qrSingle.Children.Count != 2) return false;
+        previewMode.SelectedIndex = 2;
         qrSize.Text = "300";
         if (window.TryReadDesignTemplate(out _) || canvas.Children.Count != 0) return false;
+        qrEnabled.IsChecked = false;
+        if (!window.TryReadDesignTemplate(out var disabledQr) || disabledQr?.Design?.QrArea is not null) return false;
         window.ApplyPreviewTemplate(qrPreset!);
         if (qrSize.Text != "8" || qrEnabled.IsChecked != true ||
             !window.TryReadDesignTemplate(out var qrRestored) || qrRestored != qrPreset) return false;
