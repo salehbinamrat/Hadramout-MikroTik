@@ -20,17 +20,31 @@ public sealed record VoucherPreviewTemplate(PreviewPaperKind Paper, bool Landsca
 public sealed record VoucherPreviewDesign(decimal? NameRight, decimal? NameTop,
     decimal? PasswordRight, decimal? PasswordTop, int Palette, int FontSize, bool Bold)
 {
+    public decimal? NameWidth { get; init; }
+    public decimal? NameHeight { get; init; }
+    public decimal? PasswordWidth { get; init; }
+    public decimal? PasswordHeight { get; init; }
+
+    public bool HasCustomSizes => NameWidth.HasValue || NameHeight.HasValue ||
+        PasswordWidth.HasValue || PasswordHeight.HasValue;
+
     public (VoucherFieldBounds Name, VoucherFieldBounds Password) CalculateBounds(VoucherPaperLayout layout)
     {
         if (Palette is < 0 or > 2 || FontSize is not (8 or 10 or 12))
             throw new ArgumentOutOfRangeException(nameof(Palette), "Unsupported preview appearance.");
-        decimal width = layout.CardWidth * 5m / 8m;
-        decimal height = layout.CardHeight / 4m;
-        decimal right = layout.CardWidth / 8m;
-        return (VoucherFieldPlacement.Calculate(layout.CardWidth, layout.CardHeight,
-                    NameRight ?? right, NameTop ?? layout.CardHeight / 8m, width, height),
-                VoucherFieldPlacement.Calculate(layout.CardWidth, layout.CardHeight,
-                    PasswordRight ?? right, PasswordTop ?? layout.CardHeight / 2m, width, height));
+        return (Field(NameRight, NameTop, NameWidth, NameHeight, layout.CardHeight / 8m),
+                Field(PasswordRight, PasswordTop, PasswordWidth, PasswordHeight, layout.CardHeight / 2m));
+
+        VoucherFieldBounds Field(decimal? right, decimal? top, decimal? width, decimal? height, decimal autoTop)
+        {
+            decimal w = width ?? layout.CardWidth * 5m / 8m;
+            decimal h = height ?? layout.CardHeight / 4m;
+            if (w < 1m || h < 1m || w > layout.CardWidth || h > layout.CardHeight)
+                throw new ArgumentOutOfRangeException(nameof(width), "Field size exceeds card bounds.");
+            return VoucherFieldPlacement.Calculate(layout.CardWidth, layout.CardHeight,
+                right ?? Math.Min(layout.CardWidth / 8m, layout.CardWidth - w),
+                top ?? Math.Min(autoTop, layout.CardHeight - h), w, h);
+        }
     }
 }
 
@@ -43,6 +57,22 @@ public static class VoucherPreviewTemplateFormat
     {
         ArgumentNullException.ThrowIfNull(template);
         _ = template.CalculateLayout();
+        if (template.Design is { HasCustomSizes: true } sized)
+        {
+            byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                version = 3, paper = template.Paper.ToString(), landscape = template.Landscape,
+                cardWidth = template.CardWidth, cardHeight = template.CardHeight,
+                margin = template.Margin, gap = template.Gap,
+                nameRight = sized.NameRight, nameTop = sized.NameTop,
+                passwordRight = sized.PasswordRight, passwordTop = sized.PasswordTop,
+                palette = sized.Palette, fontSize = sized.FontSize, bold = sized.Bold,
+                nameWidth = sized.NameWidth, nameHeight = sized.NameHeight,
+                passwordWidth = sized.PasswordWidth, passwordHeight = sized.PasswordHeight
+            });
+            if (encoded.Length > MaxEncodedBytes) throw new ArgumentException("Template exceeds size limit.", nameof(template));
+            return encoded;
+        }
         if (template.Design is { } design)
             return JsonSerializer.SerializeToUtf8Bytes(new
             {
@@ -79,8 +109,8 @@ public static class VoucherPreviewTemplateFormat
                     return false;
 
             if (!fields.TryGetValue("version", out var version) || version.ValueKind != JsonValueKind.Number ||
-                !version.TryGetInt32(out int formatVersion) || formatVersion is not (1 or 2) ||
-                fields.Count != (formatVersion == 1 ? 7 : 14) ||
+                !version.TryGetInt32(out int formatVersion) || formatVersion is not (1 or 2 or 3) ||
+                fields.Count != (formatVersion == 1 ? 7 : formatVersion == 2 ? 14 : 18) ||
                 !fields.TryGetValue("paper", out var paper) || paper.ValueKind != JsonValueKind.String ||
                 !fields.TryGetValue("landscape", out var landscape) ||
                 landscape.ValueKind is not (JsonValueKind.True or JsonValueKind.False) ||
@@ -95,7 +125,7 @@ public static class VoucherPreviewTemplateFormat
                 !Enum.IsDefined(paperKind) || !string.Equals(paperName, paperKind.ToString(), StringComparison.Ordinal))
                 return false;
             var candidate = new VoucherPreviewTemplate(paperKind, landscape.GetBoolean(), width, height, margin, gap);
-            if (formatVersion == 2)
+            if (formatVersion >= 2)
             {
                 if (!ReadOptionalNumber(fields, "nameRight", out var nameRight) ||
                     !ReadOptionalNumber(fields, "nameTop", out var nameTop) ||
@@ -108,8 +138,18 @@ public static class VoucherPreviewTemplateFormat
                     !fields.TryGetValue("bold", out var bold) ||
                     bold.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                     return false;
-                candidate = candidate with { Design = new(nameRight, nameTop, passwordRight, passwordTop,
-                    paletteIndex, fontSize, bold.GetBoolean()) };
+                var design = new VoucherPreviewDesign(nameRight, nameTop, passwordRight, passwordTop,
+                    paletteIndex, fontSize, bold.GetBoolean());
+                if (formatVersion == 3)
+                {
+                    if (!ReadOptionalNumber(fields, "nameWidth", out var nw) ||
+                        !ReadOptionalNumber(fields, "nameHeight", out var nh) ||
+                        !ReadOptionalNumber(fields, "passwordWidth", out var pw) ||
+                        !ReadOptionalNumber(fields, "passwordHeight", out var ph)) return false;
+                    design = design with { NameWidth = nw, NameHeight = nh, PasswordWidth = pw, PasswordHeight = ph };
+                    if (!design.HasCustomSizes) return false;
+                }
+                candidate = candidate with { Design = design };
             }
             _ = candidate.CalculateLayout();
             template = candidate;
