@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        PrintReferenceGrid.SizeChanged += (_, args) => ArrangePrintReference(args.NewSize.Width);
         PreviewKeyDown += (_, args) =>
         {
             if (args.Key != Key.Escape || previewDragField is null) return;
@@ -739,12 +740,25 @@ public partial class MainWindow : Window
         PreviewPasswordWidthInput.Text = PreviewPasswordHeightInput.Text = "";
     }
 
+    // UI-11 v1.1: tools at the right, preview at the left, stacked on narrow windows.
+    internal void ArrangePrintReference(double width)
+    {
+        bool split = double.IsFinite(width) && width >= 880;
+        PrintToolsColumn.Width = new GridLength(1, GridUnitType.Star);
+        PrintPreviewColumn.Width = split ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        Grid.SetRow(PrintPreviewPanel, split ? 0 : 1);
+        Grid.SetColumn(PrintPreviewPanel, split ? 1 : 0);
+        PrintToolsPanel.Margin = split ? new Thickness(0, 0, 5, 0) : new Thickness(0);
+        PrintPreviewPanel.Margin = split ? new Thickness(5, 0, 0, 0) : new Thickness(0);
+    }
+
     private void InvalidatePaperPreview()
     {
         CancelPreviewDrag();
         CardDetailHost.Child = null;
         CardDetailStatus.Text = "لم تُحسب معاينة الكرت.";
         PaperPreviewCanvas.Children.Clear();
+        PreviewColumnsMetric.Text = PreviewRowsMetric.Text = PreviewCapacityMetric.Text = PreviewPaperSizeMetric.Text = "—";
         PaperPreviewStatus.Text = "لم تُحسب المعاينة بعد.";
     }
 
@@ -1324,6 +1338,11 @@ public partial class MainWindow : Window
             Canvas.SetTop(cell, (double)(layout.Margin + row * (layout.CardHeight + layout.Gap)) * scale);
             PaperPreviewCanvas.Children.Add(cell);
         }
+        PreviewColumnsMetric.Text = layout.Columns.ToString(CultureInfo.InvariantCulture);
+        PreviewRowsMetric.Text = layout.Rows.ToString(CultureInfo.InvariantCulture);
+        PreviewCapacityMetric.Text = layout.Capacity.ToString(CultureInfo.InvariantCulture);
+        PreviewPaperSizeMetric.Text = layout.PaperWidth.ToString(CultureInfo.InvariantCulture) + " × " +
+            layout.PaperHeight.ToString(CultureInfo.InvariantCulture) + " mm";
         PaperPreviewStatus.Text = layout.Columns.ToString(CultureInfo.InvariantCulture) + " أعمدة × " +
             layout.Rows.ToString(CultureInfo.InvariantCulture) + " صفوف = " +
             layout.Capacity.ToString(CultureInfo.InvariantCulture) + " كرتاً تجريبياً لكل صفحة/مقطع.";
