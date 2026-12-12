@@ -452,6 +452,13 @@
            <ComboBoxItem Content="قالب 3"/><ComboBoxItem Content="قالب 4"/><ComboBoxItem Content="قالب 5"/>
            <ComboBoxItem Content="قالب 6"/><ComboBoxItem Content="قالب 7"/><ComboBoxItem Content="قالب 8"/>
           </ComboBox>
+          <TextBlock Text="اسم القالب المحدد (اختياري، حتى 64 حرفاً)" Margin="0,4,0,0"/>
+          <TextBox x:Name="PreviewTemplateLabelInput" MaxLength="64" IsEnabled="False" AutomationProperties.Name="اسم القالب المحدد"/>
+          <WrapPanel>
+           <Button x:Name="SavePreviewTemplateLabelButton" Content="حفظ الاسم" Click="SavePreviewTemplateLabel_Click" IsEnabled="False"/>
+           <Button x:Name="ReadPreviewTemplateLabelsButton" Content="تحميل أسماء القوالب" Click="ReadPreviewTemplateLabels_Click" IsEnabled="False"/>
+          </WrapPanel>
+          <TextBlock x:Name="PreviewTemplateLabelStatus" Text="الأسماء المحفوظة لم تُقرأ بعد. الاسم مستقل عن التصميم." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
           <WrapPanel><Button x:Name="SavePreviewPresetButton" Content="حفظ التصميم" Click="SavePreviewPreset_Click" IsEnabled="False"/><Button x:Name="LoadPreviewPresetButton" Content="استعادة التصميم المحفوظ" Click="LoadPreviewPreset_Click" IsEnabled="False"/></WrapPanel>
           <TextBlock x:Name="PreviewPresetStatus" Text="لم يُقرأ القالب المحلي بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
           <TextBlock Text="يحفظ البرنامج التصميم والخلفية في القالب المحدد فقط. اختيار قالب آخر لا يحمّله تلقائياً؛ استخدم زر الاستعادة. القالب الافتراضي يحتفظ بملف التصميم السابق. القوالب لا تحتوي بيانات الكروت." TextWrapping="Wrap"/>
