@@ -26,6 +26,34 @@ public static class VoucherFieldPlacement
         };
     }
 
+    // Absolute visual position from the left/top in nominal millimetres.
+    // Clamp before rounding, and again after rounding to preserve fractional card edges.
+    public static VoucherFieldBounds MoveTo(decimal cardWidth, decimal cardHeight,
+        VoucherFieldBounds bounds, decimal left, decimal top)
+    {
+        if (cardWidth is < 10m or > 297m || cardHeight is < 10m or > 297m ||
+            bounds.Left < 0m || bounds.Left > cardWidth ||
+            bounds.Width <= 0m || bounds.Width > cardWidth - bounds.Left)
+            throw new ArgumentOutOfRangeException(nameof(bounds));
+        _ = Calculate(cardWidth, cardHeight, cardWidth - bounds.Left - bounds.Width,
+            bounds.Top, bounds.Width, bounds.Height);
+        decimal maxLeft = cardWidth - bounds.Width, maxTop = cardHeight - bounds.Height;
+        return bounds with
+        {
+            Left = RoundPosition(left, maxLeft),
+            Top = RoundPosition(top, maxTop)
+        };
+
+        static decimal RoundPosition(decimal value, decimal max) =>
+            value <= 0m ? 0m : value >= max ? max :
+                Math.Min(max, Math.Round(value, 2, MidpointRounding.AwayFromZero));
+    }
+
+    // Call with validated card rectangles. Touching edges alone are not overlap.
+    public static bool Overlaps(VoucherFieldBounds first, VoucherFieldBounds second) =>
+        first.Left < second.Left + second.Width && second.Left < first.Left + first.Width &&
+        first.Top < second.Top + second.Height && second.Top < first.Top + first.Height;
+
     // Right-relative coordinates suit RTL placement. Convert only after validating
     // the entire rectangle, without adding untrusted decimal values together.
     public static VoucherFieldBounds Calculate(decimal cardWidth, decimal cardHeight,
