@@ -574,8 +574,15 @@ internal static class Program
             System.Windows.Controls.Canvas.GetLeft(sizedField) != 48 ||
             sizedCanvas.Children[1] is not System.Windows.Controls.TextBlock { Width: 60, Height: 15 } sizedPassword ||
             System.Windows.Controls.Canvas.GetTop(sizedPassword) != 48) return false;
+        if (window.FindName("CardDetailHost") is not System.Windows.Controls.Border { Width: 288, Height: 180, Child: System.Windows.Controls.Canvas enlarged } detail ||
+            enlarged.Children.Count != 2 ||
+            enlarged.Children[0] is not System.Windows.Controls.TextBlock { Width: 144, Height: 36, FontSize: 24 } enlargedName ||
+            System.Windows.Controls.Canvas.GetLeft(enlargedName) != 96 ||
+            !window.MovePreviewField(false, 1000m, -1000m) || nameRight.Text != "0" || nameTop.Text != "0" ||
+            passwordTop.Text != "16" || detail.Child is not null) return false;
+        window.ApplyPreviewTemplate(nudgedPreset);
         nameWidth.Text = "49";
-        if (window.NudgePreviewField(false, 1, 0) || window.TryReadDesignTemplate(out _)) return false;
+        if (window.MovePreviewField(false, 0, 0) || window.NudgePreviewField(false, 1, 0) || window.TryReadDesignTemplate(out _)) return false;
         window.ApplyPreviewTemplate(nudgedPreset);
         if (!window.TryReadDesignTemplate(out var restoredSized) || restoredSized != nudgedPreset) return false;
         if (window.FindName("PreviewLoginModeInput") is not System.Windows.Controls.ComboBox { SelectedIndex: 2 } previewMode) return false;
