@@ -86,6 +86,60 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Equal(0L, LocalWorkspaceInventory.Read(session, generation).ReservedNames);
     }
 
+    [Theory]
+    [InlineData(BackendKind.Hotspot)]
+    [InlineData(BackendKind.UserManager6)]
+    [InlineData(BackendKind.UserManager7)]
+    [SupportedOSPlatform("windows")]
+    public void PlanPreviewAssignmentAndUnlinkSurviveCleanWorkspaceReopen(BackendKind kind)
+    {
+        using var file = new TestFile();
+        string directory = Path.GetDirectoryName(file.Path)!;
+        Guid first, other, aPlan, bPlan, aBackend, bBackend;
+        var design = new VoucherPreviewTemplate(PreviewPaperKind.A4, false, 48, 30, 3, 3);
+        byte[] pixels = [0, 0, 255, 255];
+        using (var session = ManagedDatabase.OpenSession(directory))
+        {
+            (first, other) = SeedLocalAdminRouters(session);
+            var generation = session.Generation;
+            aPlan = LocalWorkspaceAdministration.CreatePlan(session, generation, first, kind, "same");
+            bPlan = LocalWorkspaceAdministration.CreatePlan(session, generation, other, kind, "same");
+            var rows = LocalWorkspaceCatalog.Read(session, generation, false);
+            aBackend = Assert.Single(rows, r => r.PlanId == aPlan).BackendId;
+            bBackend = Assert.Single(rows, r => r.PlanId == bPlan).BackendId;
+            new LocalVoucherPreviewTemplateStore(directory, 2).SaveDesign(design, new(1, 1, pixels));
+            LocalPlanPreviewTemplates.Assign(session, generation, first, aBackend, aPlan, 2);
+            LocalPlanPreviewTemplates.Assign(session, generation, other, bBackend, bPlan, 2);
+        }
+
+        using (var reopened = ManagedDatabase.OpenSession(directory))
+        {
+            var generation = reopened.Generation;
+            var restored = LocalPlanPreviewTemplates.Read(reopened, generation, first, aBackend, aPlan);
+            Assert.Equal(PlanPreviewTemplateState.Loaded, restored.State);
+            Assert.Equal(2, restored.Slot);
+            Assert.Equal(design, restored.Design!.Template);
+            Assert.Equal(pixels, restored.Design.Artwork!.Pixels);
+            LocalPlanPreviewTemplates.Unassign(reopened, generation, first, aBackend, aPlan);
+        }
+
+        using var final = ManagedDatabase.OpenSession(directory);
+        var finalGeneration = final.Generation;
+        var unassigned = LocalPlanPreviewTemplates.Read(final, finalGeneration, first, aBackend, aPlan);
+        Assert.Equal(PlanPreviewTemplateState.Unassigned, unassigned.State);
+        Assert.Null(unassigned.Slot);
+        Assert.Null(unassigned.Design);
+        var preserved = LocalPlanPreviewTemplates.Read(final, finalGeneration, other, bBackend, bPlan);
+        Assert.Equal(PlanPreviewTemplateState.Loaded, preserved.State);
+        Assert.Equal(2, preserved.Slot);
+        Assert.Equal(design, preserved.Design!.Template);
+        Assert.Equal(pixels, preserved.Design.Artwork!.Pixels);
+        var remaining = LocalWorkspaceCatalog.Read(final, finalGeneration, false);
+        Assert.Single(remaining, r => r.PlanId == aPlan && r.BackendId == aBackend);
+        Assert.Single(remaining, r => r.PlanId == bPlan && r.BackendId == bBackend);
+        Assert.Equal(0L, LocalWorkspaceInventory.Read(final, finalGeneration).ReservedNames);
+    }
+
     [Fact]
     [SupportedOSPlatform("windows")]
     public void PlanPreviewDoesNotFallbackWhenAssignmentOrSavedTemplateIsInvalid()
