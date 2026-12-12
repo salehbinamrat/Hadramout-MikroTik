@@ -63,6 +63,8 @@ public partial class MainWindow : Window
         PreviewFontSizeInput.SelectionChanged += (_, _) => InvalidatePaperPreview();
         PreviewBoldInput.Checked += (_, _) => InvalidatePaperPreview();
         PreviewBoldInput.Unchecked += (_, _) => InvalidatePaperPreview();
+        foreach (var input in FieldAppearanceInputs())
+            input.SelectionChanged += (_, _) => InvalidatePaperPreview();
         PreviewQrEnabledInput.Checked += (_, _) => UpdateQrPreviewActions();
         PreviewQrEnabledInput.Unchecked += (_, _) => UpdateQrPreviewActions();
         PreviewTemplateSlotInput.SelectionChanged += (_, _) =>
@@ -820,6 +822,8 @@ public partial class MainWindow : Window
         PreviewPaperInput.IsEnabled = !busy;
         PreviewMoveFieldInput.IsEnabled = PreviewFieldMovePanel.IsEnabled = PreviewLoginModeInput.IsEnabled = !busy;
         PreviewPaletteInput.IsEnabled = PreviewFontSizeInput.IsEnabled = PreviewBoldInput.IsEnabled = !busy;
+        ResetNameAppearanceButton.IsEnabled = ResetPasswordAppearanceButton.IsEnabled = ResetFieldAppearanceButton.IsEnabled = !busy;
+        foreach (var input in FieldAppearanceInputs()) input.IsEnabled = !busy;
         PreviewQrEnabledInput.IsEnabled = !busy;
         PreviewQrGeometryPanel.IsEnabled = !busy && PreviewQrEnabledInput.IsChecked == true;
         ChoosePreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible;
@@ -882,6 +886,9 @@ public partial class MainWindow : Window
             PreviewPaletteInput.SelectedIndex is < 0 or > 2 ||
             PreviewFontSizeInput.SelectedIndex is < 0 or > 2)
             return false;
+        if (!TryReadFieldAppearance(PreviewNameFontInput, PreviewNameWeightInput, PreviewNameAlignInput, out var nameAppearance) ||
+            !TryReadFieldAppearance(PreviewPasswordFontInput, PreviewPasswordWeightInput, PreviewPasswordAlignInput, out var passwordAppearance))
+            return false;
         VoucherPreviewQrArea? qr = null;
         if (PreviewQrEnabledInput.IsChecked == true)
         {
@@ -895,7 +902,8 @@ public partial class MainWindow : Window
             PreviewPaletteInput.SelectedIndex, 8 + 2 * PreviewFontSizeInput.SelectedIndex, PreviewBoldInput.IsChecked == true)
         {
             NameWidth = nameWidth, NameHeight = nameHeight,
-            PasswordWidth = passwordWidth, PasswordHeight = passwordHeight, QrArea = qr
+            PasswordWidth = passwordWidth, PasswordHeight = passwordHeight, QrArea = qr,
+            NameAppearance = nameAppearance, PasswordAppearance = passwordAppearance
         };
         return true;
 
@@ -938,6 +946,8 @@ public partial class MainWindow : Window
             PreviewPaletteInput.SelectedIndex = design.Palette;
             PreviewFontSizeInput.SelectedIndex = (design.FontSize - 8) / 2;
             PreviewBoldInput.IsChecked = design.Bold;
+            ApplyFieldAppearance(PreviewNameFontInput, PreviewNameWeightInput, PreviewNameAlignInput, design.NameAppearance);
+            ApplyFieldAppearance(PreviewPasswordFontInput, PreviewPasswordWeightInput, PreviewPasswordAlignInput, design.PasswordAppearance);
             if (design.QrArea is { } qr)
             {
                 PreviewQrRightInput.Text = Format(qr.Right);
@@ -1457,14 +1467,51 @@ public partial class MainWindow : Window
         catch (ArgumentException) { return false; }
     }
 
+    private ComboBox[] FieldAppearanceInputs() =>
+        [PreviewNameFontInput, PreviewNameWeightInput, PreviewNameAlignInput,
+         PreviewPasswordFontInput, PreviewPasswordWeightInput, PreviewPasswordAlignInput];
+
+    private static bool TryReadFieldAppearance(ComboBox size, ComboBox weight, ComboBox align,
+        out VoucherFieldAppearance? appearance)
+    {
+        appearance = null;
+        if (size.SelectedIndex is < 0 or > 5 || weight.SelectedIndex is < 0 or > 2 ||
+            align.SelectedIndex is < 0 or > 3) return false;
+        if (size.SelectedIndex == 0 && weight.SelectedIndex == 0 && align.SelectedIndex == 0) return true;
+        appearance = new(size.SelectedIndex == 0 ? null : 6 + size.SelectedIndex * 2,
+            weight.SelectedIndex == 0 ? null : weight.SelectedIndex == 2,
+            align.SelectedIndex == 0 ? null : align.SelectedIndex - 1);
+        return true;
+    }
+
+    private static void ApplyFieldAppearance(ComboBox size, ComboBox weight, ComboBox align, VoucherFieldAppearance? appearance)
+    {
+        size.SelectedIndex = appearance?.Size is int s ? (s - 6) / 2 : 0;
+        weight.SelectedIndex = appearance?.Bold is bool b ? (b ? 2 : 1) : 0;
+        align.SelectedIndex = appearance?.Alignment is int a ? a + 1 : 0;
+    }
+
+    private void ResetFieldAppearance_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            sender is not Button { Tag: string scope } || scope is not ("Name" or "Password" or "All")) return;
+        if (scope is "Name" or "All")
+            ApplyFieldAppearance(PreviewNameFontInput, PreviewNameWeightInput, PreviewNameAlignInput, null);
+        if (scope is "Password" or "All")
+            ApplyFieldAppearance(PreviewPasswordFontInput, PreviewPasswordWeightInput, PreviewPasswordAlignInput, null);
+        InvalidatePaperPreview();
+    }
+
     private sealed record PreviewStyle(System.Windows.Media.Brush Card, System.Windows.Media.Brush Ink,
-        System.Windows.Media.Brush Field, System.Windows.Media.Brush Border, double FontSize, FontWeight Weight);
+        System.Windows.Media.Brush Field, System.Windows.Media.Brush Border,
+        (int Size, bool Bold, int? Alignment) Name, (int Size, bool Bold, int? Alignment) Password);
 
     private void ResetPreviewStyle()
     {
         PreviewPaletteInput.SelectedIndex = 0;
         PreviewFontSizeInput.SelectedIndex = 1;
         PreviewBoldInput.IsChecked = false;
+        foreach (var input in FieldAppearanceInputs()) input.SelectedIndex = 0;
         PreviewQrEnabledInput.IsChecked = false;
         PreviewQrRightInput.Text = "1";
         PreviewQrTopInput.Text = "1";
@@ -1482,9 +1529,11 @@ public partial class MainWindow : Window
             _ => (System.Windows.Media.Brushes.White, System.Windows.Media.Brushes.Navy,
                 System.Windows.Media.Brushes.AliceBlue, System.Windows.Media.Brushes.Navy)
         };
-        double fontSize = PreviewFontSizeInput.SelectedIndex switch { 0 => 8, 2 => 12, _ => 10 };
-        return new PreviewStyle(brushes.Item1, brushes.Item2, brushes.Item3, brushes.Item4, fontSize,
-            PreviewBoldInput.IsChecked == true ? FontWeights.Bold : FontWeights.Normal);
+        // Called only after the current complete draft has passed validation.
+        if (!TryReadPreviewDesign(out var design) || design is null)
+            throw new InvalidOperationException("Preview appearance is invalid.");
+        return new PreviewStyle(brushes.Item1, brushes.Item2, brushes.Item3, brushes.Item4,
+            design.ResolveAppearance(false), design.ResolveAppearance(true));
     }
 
     private Canvas CreateSyntheticFieldPreview(VoucherFieldBounds nameBounds,
@@ -1532,6 +1581,7 @@ public partial class MainWindow : Window
 
         void AddField(string label, VoucherFieldBounds bounds, bool password)
         {
+            var appearance = password ? style.Password : style.Name;
             var field = new TextBlock
             {
                 Text = label,
@@ -1541,9 +1591,11 @@ public partial class MainWindow : Window
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Background = style.Field,
                 Foreground = style.Ink,
-                FontSize = interactive ? style.FontSize * 2 : style.FontSize,
-                FontWeight = style.Weight
+                FontSize = interactive ? appearance.Size * 2 : appearance.Size,
+                FontWeight = appearance.Bold ? FontWeights.Bold : FontWeights.Normal
             };
+            if (appearance.Alignment is int alignment)
+                field.TextAlignment = alignment switch { 0 => TextAlignment.Left, 1 => TextAlignment.Center, _ => TextAlignment.Right };
             Canvas.SetLeft(field, (double)bounds.Left * scale);
             Canvas.SetTop(field, (double)bounds.Top * scale);
             sample.Children.Add(field);

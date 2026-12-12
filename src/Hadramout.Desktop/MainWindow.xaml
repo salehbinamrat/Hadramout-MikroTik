@@ -490,6 +490,20 @@
              </ComboBox></StackPanel>
             </UniformGrid>
             <CheckBox x:Name="PreviewBoldInput" Content="خط عريض" Margin="3"/>
+            <TextBlock Text="مظهر الحقول المستقل — الخيار المشترك يتبع الإعداد أعلاه" TextWrapping="Wrap" Margin="3,6,3,2"/>
+            <UniformGrid Columns="2">
+             <StackPanel Margin="3"><TextBlock Text="المستخدم: حجم الخط"/><ComboBox x:Name="PreviewNameFontInput" SelectedIndex="0" AutomationProperties.Name="حجم خط المستخدم"><ComboBoxItem Content="مشترك"/><ComboBoxItem Content="8"/><ComboBoxItem Content="10"/><ComboBoxItem Content="12"/><ComboBoxItem Content="14"/><ComboBoxItem Content="16"/></ComboBox></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="المستخدم: سماكة الخط"/><ComboBox x:Name="PreviewNameWeightInput" SelectedIndex="0" AutomationProperties.Name="سماكة خط المستخدم"><ComboBoxItem Content="مشترك"/><ComboBoxItem Content="عادي"/><ComboBoxItem Content="عريض"/></ComboBox></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="المستخدم: المحاذاة"/><ComboBox x:Name="PreviewNameAlignInput" SelectedIndex="0" AutomationProperties.Name="محاذاة المستخدم"><ComboBoxItem Content="افتراضي"/><ComboBoxItem Content="يسار"/><ComboBoxItem Content="وسط"/><ComboBoxItem Content="يمين"/></ComboBox></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="المرور: حجم الخط"/><ComboBox x:Name="PreviewPasswordFontInput" SelectedIndex="0" AutomationProperties.Name="حجم خط المرور"><ComboBoxItem Content="مشترك"/><ComboBoxItem Content="8"/><ComboBoxItem Content="10"/><ComboBoxItem Content="12"/><ComboBoxItem Content="14"/><ComboBoxItem Content="16"/></ComboBox></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="المرور: سماكة الخط"/><ComboBox x:Name="PreviewPasswordWeightInput" SelectedIndex="0" AutomationProperties.Name="سماكة خط المرور"><ComboBoxItem Content="مشترك"/><ComboBoxItem Content="عادي"/><ComboBoxItem Content="عريض"/></ComboBox></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="المرور: المحاذاة"/><ComboBox x:Name="PreviewPasswordAlignInput" SelectedIndex="0" AutomationProperties.Name="محاذاة المرور"><ComboBoxItem Content="افتراضي"/><ComboBoxItem Content="يسار"/><ComboBoxItem Content="وسط"/><ComboBoxItem Content="يمين"/></ComboBox></StackPanel>
+            </UniformGrid>
+            <WrapPanel>
+             <Button x:Name="ResetNameAppearanceButton" Content="إعادة مظهر المستخدم" Tag="Name" Click="ResetFieldAppearance_Click"/>
+             <Button x:Name="ResetPasswordAppearanceButton" Content="إعادة مظهر المرور" Tag="Password" Click="ResetFieldAppearance_Click"/>
+             <Button x:Name="ResetFieldAppearanceButton" Content="إعادة مظهر الحقول للمشترك" Tag="All" Click="ResetFieldAppearance_Click"/>
+            </WrapPanel>
            </StackPanel>
           </Expander>
           <Expander Header="مساحة QR في التصميم (معاينة فقط)" Margin="0,4,0,4">
