@@ -28,6 +28,8 @@ public sealed record VoucherPreviewDesign(decimal? NameRight, decimal? NameTop,
     public decimal? PasswordWidth { get; init; }
     public decimal? PasswordHeight { get; init; }
 
+    public VoucherPreviewQrArea? QrArea { get; init; }
+
     public bool HasCustomSizes => NameWidth.HasValue || NameHeight.HasValue ||
         PasswordWidth.HasValue || PasswordHeight.HasValue;
 
@@ -35,6 +37,7 @@ public sealed record VoucherPreviewDesign(decimal? NameRight, decimal? NameTop,
     {
         if (Palette is < 0 or > 2 || FontSize is not (8 or 10 or 12))
             throw new ArgumentOutOfRangeException(nameof(Palette), "Unsupported preview appearance.");
+        if (QrArea is { } qr) _ = qr.CalculateBounds(layout);
         return (Field(NameRight, NameTop, NameWidth, NameHeight, layout.CardHeight / 8m),
                 Field(PasswordRight, PasswordTop, PasswordWidth, PasswordHeight, layout.CardHeight / 2m));
 
@@ -51,6 +54,16 @@ public sealed record VoucherPreviewDesign(decimal? NameRight, decimal? NameTop,
     }
 }
 
+// Geometry only; no encoder, payload, URL or credentials.
+public sealed record VoucherPreviewQrArea(decimal Right, decimal Top, decimal Size)
+{
+    public VoucherFieldBounds CalculateBounds(VoucherPaperLayout layout)
+    {
+        if (Size < 5m) throw new ArgumentOutOfRangeException(nameof(Size), "QR area must be at least 5 mm.");
+        return VoucherFieldPlacement.Calculate(layout.CardWidth, layout.CardHeight, Right, Top, Size, Size);
+    }
+}
+
 public static class VoucherPreviewTemplateFormat
 {
     private const int Version = 1;
@@ -60,6 +73,29 @@ public static class VoucherPreviewTemplateFormat
     {
         ArgumentNullException.ThrowIfNull(template);
         _ = template.CalculateLayout();
+        if (template.Design is { QrArea: { } qr } qrDesign)
+        {
+            var fields = new Dictionary<string, object?>
+            {
+                ["version"] = 5, ["paper"] = template.Paper.ToString(), ["landscape"] = template.Landscape,
+                ["cardWidth"] = template.CardWidth, ["cardHeight"] = template.CardHeight,
+                ["margin"] = template.Margin, ["gap"] = template.Gap,
+                ["nameRight"] = qrDesign.NameRight, ["nameTop"] = qrDesign.NameTop,
+                ["passwordRight"] = qrDesign.PasswordRight, ["passwordTop"] = qrDesign.PasswordTop,
+                ["palette"] = qrDesign.Palette, ["fontSize"] = qrDesign.FontSize, ["bold"] = qrDesign.Bold,
+                ["nameWidth"] = qrDesign.NameWidth, ["nameHeight"] = qrDesign.NameHeight,
+                ["passwordWidth"] = qrDesign.PasswordWidth, ["passwordHeight"] = qrDesign.PasswordHeight,
+                ["qrRight"] = qr.Right, ["qrTop"] = qr.Top, ["qrSize"] = qr.Size
+            };
+            if (template.Paper == PreviewPaperKind.Custom)
+            {
+                fields["customPaperWidth"] = template.CustomPaperWidth;
+                fields["customPaperHeight"] = template.CustomPaperHeight;
+            }
+            byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(fields);
+            if (encoded.Length > MaxEncodedBytes) throw new ArgumentException("Template exceeds size limit.", nameof(template));
+            return encoded;
+        }
         if (template.Paper == PreviewPaperKind.Custom)
         {
             // v4 is reserved for custom paper, retaining all existing design fields if present.
@@ -134,8 +170,8 @@ public static class VoucherPreviewTemplateFormat
                     return false;
 
             if (!fields.TryGetValue("version", out var version) || version.ValueKind != JsonValueKind.Number ||
-                !version.TryGetInt32(out int formatVersion) || formatVersion is not (1 or 2 or 3 or 4) ||
-                (formatVersion == 4 ? fields.Count is not (9 or 20) :
+                !version.TryGetInt32(out int formatVersion) || formatVersion is not (1 or 2 or 3 or 4 or 5) ||
+                (formatVersion == 5 ? fields.Count is not (21 or 23) : formatVersion == 4 ? fields.Count is not (9 or 20) :
                     fields.Count != (formatVersion == 1 ? 7 : formatVersion == 2 ? 14 : 18)) ||
                 !fields.TryGetValue("paper", out var paper) || paper.ValueKind != JsonValueKind.String ||
                 !fields.TryGetValue("landscape", out var landscape) ||
@@ -151,14 +187,19 @@ public static class VoucherPreviewTemplateFormat
                 !Enum.IsDefined(paperKind) || !string.Equals(paperName, paperKind.ToString(), StringComparison.Ordinal))
                 return false;
             var candidate = new VoucherPreviewTemplate(paperKind, landscape.GetBoolean(), width, height, margin, gap);
-            if ((formatVersion == 4) != (paperKind == PreviewPaperKind.Custom)) return false;
-            if (formatVersion == 4)
+            bool customPaper = paperKind == PreviewPaperKind.Custom;
+            if (formatVersion == 5)
+            {
+                if (fields.Count != (customPaper ? 23 : 21)) return false;
+            }
+            else if ((formatVersion == 4) != customPaper) return false;
+            if (customPaper)
             {
                 if (!ReadNumber(fields, "customPaperWidth", out var cw) ||
                     !ReadNumber(fields, "customPaperHeight", out var ch)) return false;
                 candidate = candidate with { CustomPaperWidth = cw, CustomPaperHeight = ch };
             }
-            if (formatVersion is 2 or 3 || (formatVersion == 4 && fields.Count == 20))
+            if (formatVersion is 2 or 3 or 5 || (formatVersion == 4 && fields.Count == 20))
             {
                 if (!ReadOptionalNumber(fields, "nameRight", out var nameRight) ||
                     !ReadOptionalNumber(fields, "nameTop", out var nameTop) ||
@@ -173,7 +214,7 @@ public static class VoucherPreviewTemplateFormat
                     return false;
                 var design = new VoucherPreviewDesign(nameRight, nameTop, passwordRight, passwordTop,
                     paletteIndex, fontSize, bold.GetBoolean());
-                if (formatVersion is 3 or 4)
+                if (formatVersion is 3 or 4 or 5)
                 {
                     if (!ReadOptionalNumber(fields, "nameWidth", out var nw) ||
                         !ReadOptionalNumber(fields, "nameHeight", out var nh) ||
@@ -181,6 +222,13 @@ public static class VoucherPreviewTemplateFormat
                         !ReadOptionalNumber(fields, "passwordHeight", out var ph)) return false;
                     design = design with { NameWidth = nw, NameHeight = nh, PasswordWidth = pw, PasswordHeight = ph };
                     if (formatVersion == 3 && !design.HasCustomSizes) return false;
+                }
+                if (formatVersion == 5)
+                {
+                    if (!ReadNumber(fields, "qrRight", out var qrRight) ||
+                        !ReadNumber(fields, "qrTop", out var qrTop) ||
+                        !ReadNumber(fields, "qrSize", out var qrSize)) return false;
+                    design = design with { QrArea = new(qrRight, qrTop, qrSize) };
                 }
                 candidate = candidate with { Design = design };
             }
