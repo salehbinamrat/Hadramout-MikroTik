@@ -486,7 +486,20 @@ internal static class Program
         slots.SelectedIndex = 3;
         if (labelInput.Text != "") return false;
         slots.SelectedIndex = 0;
+        if (window.FindName("PlanPreviewSlotInput") is not System.Windows.Controls.ComboBox { IsEnabled: false } planSlots ||
+            planSlots.Items.Count != 9 ||
+            planSlots.Items[2] is not System.Windows.Controls.ComboBoxItem { Content: "قالب 2 — يومي" } ||
+            window.FindName("AssignPlanPreviewButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("OpenPlanPreviewButton") is not System.Windows.Controls.Button { IsEnabled: false }) return false;
         var syntheticPreset = new VoucherPreviewTemplate(PreviewPaperKind.A5, true, 48m, 30m, 3m, 3m);
+        if (window.ApplyPlanPreview(new(PlanPreviewTemplateState.Unassigned, null, null)) ||
+            slots.SelectedIndex != 0 ||
+            !window.ApplyPlanPreview(new(PlanPreviewTemplateState.Loaded, 2,
+                new(VoucherPreviewTemplateLoadState.Loaded, syntheticPreset, null))) ||
+            slots.SelectedIndex != 2 || planSlots.SelectedIndex != 2 || workspace.SelectedItem != printTab ||
+            window.ApplyPlanPreview(new(PlanPreviewTemplateState.InvalidTemplate, 3, null)) ||
+            slots.SelectedIndex != 2) return false;
+        slots.SelectedIndex = 0;
         window.ApplyPreviewTemplate(syntheticPreset);
         if (!window.TryReadPreviewTemplate(out var roundTrip) || roundTrip != syntheticPreset ||
             canvas.Children.Count != 0 || paper.SelectedIndex != 1 || orientation.IsChecked != true) return false;
