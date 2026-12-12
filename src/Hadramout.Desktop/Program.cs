@@ -663,6 +663,28 @@ internal static class Program
             palette.SelectedIndex != 1 || canvas.Children.Count != 0) return false;
         window.ApplyPreviewTemplate(fullPreset!);
         if (nameWidth.Text != "" || nameHeight.Text != "" || passwordWidth.Text != "" || passwordHeight.Text != "") return false;
+        if (window.FindName("PreviewQrEnabledInput") is not System.Windows.Controls.CheckBox qrEnabled ||
+            window.FindName("PreviewQrGeometryPanel") is not System.Windows.Controls.Primitives.UniformGrid qrPanel ||
+            window.FindName("PreviewQrRightInput") is not System.Windows.Controls.TextBox qrRight ||
+            window.FindName("PreviewQrTopInput") is not System.Windows.Controls.TextBox qrTop ||
+            window.FindName("PreviewQrSizeInput") is not System.Windows.Controls.TextBox qrSize ||
+            qrEnabled.IsChecked != false || qrPanel.IsEnabled) return false;
+        qrEnabled.IsChecked = true;
+        qrRight.Text = "1"; qrTop.Text = "1"; qrSize.Text = "8";
+        if (!window.TryReadDesignTemplate(out var qrPreset) || qrPreset?.Design?.QrArea != new VoucherPreviewQrArea(1, 1, 8)) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 32 ||
+            canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas qrSample } ||
+            qrSample.Children.Count != 3 ||
+            qrSample.Children[2] is not System.Windows.Controls.Border { Width: 24, Height: 24, Child: System.Windows.Controls.TextBlock { Text: "QR" } } qrMarker ||
+            System.Windows.Controls.Canvas.GetLeft(qrMarker) != 117 || System.Windows.Controls.Canvas.GetTop(qrMarker) != 3) return false;
+        qrSize.Text = "300";
+        if (window.TryReadDesignTemplate(out _) || canvas.Children.Count != 0) return false;
+        window.ApplyPreviewTemplate(qrPreset!);
+        if (qrSize.Text != "8" || qrEnabled.IsChecked != true ||
+            !window.TryReadDesignTemplate(out var qrRestored) || qrRestored != qrPreset) return false;
+        window.ApplyPreviewTemplate(fullPreset!);
+        if (qrEnabled.IsChecked != false || qrPanel.IsEnabled) return false;
         // Synthetic PNG, no file dialog or account data. Disk-read smoke uses an isolated temp directory.
         var source = System.Windows.Media.Imaging.BitmapSource.Create(2, 1, 96, 96,
             System.Windows.Media.PixelFormats.Bgra32, null, new byte[] { 0, 0, 255, 255, 255, 0, 0, 255 }, 8);

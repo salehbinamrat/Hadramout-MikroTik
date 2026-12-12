@@ -63,6 +63,8 @@ public partial class MainWindow : Window
         PreviewFontSizeInput.SelectionChanged += (_, _) => InvalidatePaperPreview();
         PreviewBoldInput.Checked += (_, _) => InvalidatePaperPreview();
         PreviewBoldInput.Unchecked += (_, _) => InvalidatePaperPreview();
+        PreviewQrEnabledInput.Checked += (_, _) => UpdateQrPreviewActions();
+        PreviewQrEnabledInput.Unchecked += (_, _) => UpdateQrPreviewActions();
         PreviewTemplateSlotInput.SelectionChanged += (_, _) =>
         {
             PreviewPresetStatus.Text = "تغير القالب المحدد؛ لم تتغير المعاينة الحالية. اختر الحفظ أو الاستعادة.";
@@ -737,7 +739,8 @@ public partial class MainWindow : Window
         [PreviewCustomPaperWidthInput, PreviewCustomPaperHeightInput,
          PreviewCardWidthInput, PreviewCardHeightInput, PreviewMarginInput, PreviewGapInput,
          PreviewNameRightInput, PreviewNameTopInput, PreviewPasswordRightInput, PreviewPasswordTopInput,
-         PreviewNameWidthInput, PreviewNameHeightInput, PreviewPasswordWidthInput, PreviewPasswordHeightInput];
+         PreviewNameWidthInput, PreviewNameHeightInput, PreviewPasswordWidthInput, PreviewPasswordHeightInput,
+         PreviewQrRightInput, PreviewQrTopInput, PreviewQrSizeInput];
 
     private void ClearPreviewFieldOverrides()
     {
@@ -795,6 +798,12 @@ public partial class MainWindow : Window
         UpdatePreviewPresetActions(IsBusy);
     }
 
+    private void UpdateQrPreviewActions()
+    {
+        PreviewQrGeometryPanel.IsEnabled = !IsBusy && PreviewQrEnabledInput.IsChecked == true;
+        InvalidatePaperPreview();
+    }
+
     private void UpdatePreviewPresetActions(bool busy)
     {
         bool ready = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
@@ -811,6 +820,8 @@ public partial class MainWindow : Window
         PreviewPaperInput.IsEnabled = !busy;
         PreviewMoveFieldInput.IsEnabled = PreviewFieldMovePanel.IsEnabled = PreviewLoginModeInput.IsEnabled = !busy;
         PreviewPaletteInput.IsEnabled = PreviewFontSizeInput.IsEnabled = PreviewBoldInput.IsEnabled = !busy;
+        PreviewQrEnabledInput.IsEnabled = !busy;
+        PreviewQrGeometryPanel.IsEnabled = !busy && PreviewQrEnabledInput.IsChecked == true;
         ChoosePreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible;
         ClearPreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible && previewArtwork is not null;
         PreviewLandscapeInput.IsEnabled = !busy && PreviewPaperInput.SelectedItem is ComboBoxItem { Tag: "A4" or "A5" or "Custom" };
@@ -871,11 +882,20 @@ public partial class MainWindow : Window
             PreviewPaletteInput.SelectedIndex is < 0 or > 2 ||
             PreviewFontSizeInput.SelectedIndex is < 0 or > 2)
             return false;
+        VoucherPreviewQrArea? qr = null;
+        if (PreviewQrEnabledInput.IsChecked == true)
+        {
+            if (!decimal.TryParse(PreviewQrRightInput.Text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var qrRight) ||
+                !decimal.TryParse(PreviewQrTopInput.Text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var qrTop) ||
+                !decimal.TryParse(PreviewQrSizeInput.Text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var qrSize))
+                return false;
+            qr = new(qrRight, qrTop, qrSize);
+        }
         design = new(nameRight, nameTop, passwordRight, passwordTop,
             PreviewPaletteInput.SelectedIndex, 8 + 2 * PreviewFontSizeInput.SelectedIndex, PreviewBoldInput.IsChecked == true)
         {
             NameWidth = nameWidth, NameHeight = nameHeight,
-            PasswordWidth = passwordWidth, PasswordHeight = passwordHeight
+            PasswordWidth = passwordWidth, PasswordHeight = passwordHeight, QrArea = qr
         };
         return true;
 
@@ -918,6 +938,13 @@ public partial class MainWindow : Window
             PreviewPaletteInput.SelectedIndex = design.Palette;
             PreviewFontSizeInput.SelectedIndex = (design.FontSize - 8) / 2;
             PreviewBoldInput.IsChecked = design.Bold;
+            if (design.QrArea is { } qr)
+            {
+                PreviewQrRightInput.Text = Format(qr.Right);
+                PreviewQrTopInput.Text = Format(qr.Top);
+                PreviewQrSizeInput.Text = Format(qr.Size);
+                PreviewQrEnabledInput.IsChecked = true;
+            }
         }
         ClearPreviewArtwork();
         InvalidatePaperPreview();
@@ -1327,9 +1354,9 @@ public partial class MainWindow : Window
             return;
         }
         VoucherPaperLayout layout = template.CalculateLayout();
-        if (!TryReadSyntheticFieldBounds(layout, out var nameBounds, out var passwordBounds))
+        if (!TryReadSyntheticFieldBounds(layout, out var nameBounds, out var passwordBounds, out var qrBounds))
         {
-            PaperPreviewStatus.Text = "مواضع أو أبعاد الحقول غير صالحة أو تتجاوز حدود الكرت. استخدم الأرقام الإنجليزية والنقطة العشرية.";
+            PaperPreviewStatus.Text = "مواضع أو أبعاد الحقول أو مساحة QR غير صالحة أو تتجاوز حدود الكرت. استخدم الأرقام الإنجليزية والنقطة العشرية.";
             return;
         }
 
@@ -1365,10 +1392,15 @@ public partial class MainWindow : Window
         CardDetailHost.Height = (double)layout.CardHeight * detailScale;
         CardDetailHost.Background = style.Card;
         CardDetailHost.Child = CreateSyntheticFieldPreview(nameBounds, passwordBounds, detailScale, style, layout,
-            previewArtwork, presentation, interactive: true);
-        CardDetailStatus.Text = presentation.PasswordLabel is not null && VoucherFieldPlacement.Overlaps(nameBounds, passwordBounds)
-            ? "تنبيه: يتداخل حقلا المستخدم والمرور. حرّك أحدهما لتفادي حجب البيانات."
-            : "معاينة مكبّرة فقط؛ اسحب الحقل الظاهر أو استخدم أزرار التحريك.";
+            previewArtwork, presentation, qrBounds, interactive: true);
+        bool qrOverlap = qrBounds is { } qr &&
+            (VoucherFieldPlacement.Overlaps(qr, nameBounds) ||
+             (presentation.PasswordLabel is not null && VoucherFieldPlacement.Overlaps(qr, passwordBounds)));
+        CardDetailStatus.Text = qrOverlap
+            ? "تنبيه: تتداخل مساحة QR مع حقل ظاهر. عدّل الموضع أو الحجم."
+            : presentation.PasswordLabel is not null && VoucherFieldPlacement.Overlaps(nameBounds, passwordBounds)
+                ? "تنبيه: يتداخل حقلا المستخدم والمرور. حرّك أحدهما لتفادي حجب البيانات."
+                : "معاينة مكبّرة فقط؛ اسحب الحقل الظاهر أو استخدم أزرار التحريك.";
         PaperPreviewCanvas.Width = (double)layout.PaperWidth * scale;
         PaperPreviewCanvas.Height = (double)layout.PaperHeight * scale;
         for (int offset = 0; offset < range.Count; offset++)
@@ -1382,7 +1414,7 @@ public partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 Background = style.Card,
                 ClipToBounds = true,
-                Child = offset == 0 ? CreateSyntheticFieldPreview(nameBounds, passwordBounds, scale, style, layout, previewArtwork, presentation) : new TextBlock
+                Child = offset == 0 ? CreateSyntheticFieldPreview(nameBounds, passwordBounds, scale, style, layout, previewArtwork, presentation, qrBounds) : new TextBlock
                 {
                     Text = "نموذج",
                     Foreground = style.Ink,
@@ -1411,13 +1443,15 @@ public partial class MainWindow : Window
     }
 
     private bool TryReadSyntheticFieldBounds(VoucherPaperLayout layout,
-        out VoucherFieldBounds nameBounds, out VoucherFieldBounds passwordBounds)
+        out VoucherFieldBounds nameBounds, out VoucherFieldBounds passwordBounds, out VoucherFieldBounds? qrBounds)
     {
         nameBounds = passwordBounds = default;
+        qrBounds = null;
         if (!TryReadPreviewDesign(out var design) || design is null) return false;
         try
         {
             (nameBounds, passwordBounds) = design.CalculateBounds(layout);
+            qrBounds = design.QrArea?.CalculateBounds(layout);
             return true;
         }
         catch (ArgumentException) { return false; }
@@ -1431,6 +1465,10 @@ public partial class MainWindow : Window
         PreviewPaletteInput.SelectedIndex = 0;
         PreviewFontSizeInput.SelectedIndex = 1;
         PreviewBoldInput.IsChecked = false;
+        PreviewQrEnabledInput.IsChecked = false;
+        PreviewQrRightInput.Text = "1";
+        PreviewQrTopInput.Text = "1";
+        PreviewQrSizeInput.Text = "10";
     }
 
     private PreviewStyle ReadPreviewStyle()
@@ -1451,7 +1489,7 @@ public partial class MainWindow : Window
 
     private Canvas CreateSyntheticFieldPreview(VoucherFieldBounds nameBounds,
         VoucherFieldBounds passwordBounds, double scale, PreviewStyle style, VoucherPaperLayout layout,
-        System.Windows.Media.Imaging.BitmapSource? artwork, VoucherSamplePresentation presentation, bool interactive = false)
+        System.Windows.Media.Imaging.BitmapSource? artwork, VoucherSamplePresentation presentation, VoucherFieldBounds? qrBounds, bool interactive = false)
     {
         // Only the first sample is detailed. Keep the remaining paper preview lightweight.
         var sample = new Canvas { FlowDirection = FlowDirection.LeftToRight, ClipToBounds = true };
@@ -1471,6 +1509,25 @@ public partial class MainWindow : Window
         }
         AddField(presentation.UserLabel, nameBounds, false);
         if (presentation.PasswordLabel is { } passwordLabel) AddField(passwordLabel, passwordBounds, true);
+        if (qrBounds is { } qr)
+        {
+            // Deliberately no simulated matrix or usable QR payload.
+            var marker = new Border
+            {
+                Width = (double)qr.Width * scale, Height = (double)qr.Height * scale,
+                BorderThickness = new Thickness(1), BorderBrush = System.Windows.Media.Brushes.Black,
+                Background = System.Windows.Media.Brushes.White, IsHitTestVisible = false,
+                Child = new TextBlock
+                {
+                    Text = "QR", Foreground = System.Windows.Media.Brushes.Black,
+                    FontSize = interactive ? 12 : 8, HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            Canvas.SetLeft(marker, (double)qr.Left * scale);
+            Canvas.SetTop(marker, (double)qr.Top * scale);
+            sample.Children.Add(marker);
+        }
         return sample;
 
         void AddField(string label, VoucherFieldBounds bounds, bool password)

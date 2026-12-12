@@ -492,6 +492,17 @@
             <CheckBox x:Name="PreviewBoldInput" Content="خط عريض" Margin="3"/>
            </StackPanel>
           </Expander>
+          <Expander Header="مساحة QR في التصميم (معاينة فقط)" Margin="0,4,0,4">
+           <StackPanel>
+            <CheckBox x:Name="PreviewQrEnabledInput" Content="إظهار مساحة QR التجريبية" Margin="3"/>
+            <UniformGrid x:Name="PreviewQrGeometryPanel" Columns="3" IsEnabled="False">
+             <StackPanel Margin="3"><TextBlock Text="من اليمين (mm)"/><TextBox x:Name="PreviewQrRightInput" Text="1" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع QR من اليمين"/></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="من الأعلى (mm)"/><TextBox x:Name="PreviewQrTopInput" Text="1" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="موضع QR من الأعلى"/></StackPanel>
+             <StackPanel Margin="3"><TextBlock Text="الضلع (mm)"/><TextBox x:Name="PreviewQrSizeInput" Text="10" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="حجم مساحة QR"/></StackPanel>
+            </UniformGrid>
+            <TextBlock Text="مربع توضيحي غير قابل للمسح. لا يحتوي رابطاً أو بيانات دخول. يُحفظ الموضع والحجم فقط عند حفظ التصميم." TextWrapping="Wrap"/>
+           </StackPanel>
+          </Expander>
           <Expander Header="صورة خلفية الكرت" Margin="0,4,0,4">
            <StackPanel>
             <TextBlock Text="اختر PNG محلية حتى 4 MiB و2048 × 2048 بكسل. تُعرض دون تمديد، وتُحفظ نسخة من وحدات البكسل عند حفظ التصميم دون مسار الصورة الأصلية." TextWrapping="Wrap"/>
