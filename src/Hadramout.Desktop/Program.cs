@@ -557,6 +557,29 @@ internal static class Program
         if (!window.TryReadDesignTemplate(out var restoredDesign) || restoredDesign != fullPreset ||
             palette.SelectedIndex != 1 || fontSize.SelectedIndex != 2 || bold.IsChecked != true ||
             canvas.Children.Count != 0) return false;
+        if (window.FindName("PreviewNameWidthInput") is not System.Windows.Controls.TextBox nameWidth ||
+            window.FindName("PreviewNameHeightInput") is not System.Windows.Controls.TextBox nameHeight ||
+            window.FindName("PreviewPasswordWidthInput") is not System.Windows.Controls.TextBox passwordWidth ||
+            window.FindName("PreviewPasswordHeightInput") is not System.Windows.Controls.TextBox passwordHeight) return false;
+        nameWidth.Text = "24"; nameHeight.Text = "6";
+        passwordWidth.Text = "20"; passwordHeight.Text = "5";
+        if (!window.TryReadDesignTemplate(out var sizedPreset) || sizedPreset?.Design is not { NameWidth: 24m, NameHeight: 6m, PasswordWidth: 20m, PasswordHeight: 5m } ||
+            !window.NudgePreviewField(false, 1, 0) || nameRight.Text != "8" ||
+            !window.NudgePreviewField(true, 0, -1) || passwordTop.Text != "16" ||
+            !window.TryReadDesignTemplate(out var nudgedPreset) || nudgedPreset is null) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 32 ||
+            canvas.Children[0] is not System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas sizedCanvas } ||
+            sizedCanvas.Children[0] is not System.Windows.Controls.TextBlock { Width: 72, Height: 18 } sizedField ||
+            System.Windows.Controls.Canvas.GetLeft(sizedField) != 48 ||
+            sizedCanvas.Children[1] is not System.Windows.Controls.TextBlock { Width: 60, Height: 15 } sizedPassword ||
+            System.Windows.Controls.Canvas.GetTop(sizedPassword) != 48) return false;
+        nameWidth.Text = "49";
+        if (window.NudgePreviewField(false, 1, 0) || window.TryReadDesignTemplate(out _)) return false;
+        window.ApplyPreviewTemplate(nudgedPreset);
+        if (!window.TryReadDesignTemplate(out var restoredSized) || restoredSized != nudgedPreset) return false;
+        window.ApplyPreviewTemplate(fullPreset!);
+        if (nameWidth.Text != "" || nameHeight.Text != "" || passwordWidth.Text != "" || passwordHeight.Text != "") return false;
         // Synthetic PNG, no file dialog or account data. Disk-read smoke uses an isolated temp directory.
         var source = System.Windows.Media.Imaging.BitmapSource.Create(2, 1, 96, 96,
             System.Windows.Media.PixelFormats.Bgra32, null, new byte[] { 0, 0, 255, 255, 255, 0, 0, 255 }, 8);
