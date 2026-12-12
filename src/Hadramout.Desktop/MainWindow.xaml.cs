@@ -322,6 +322,7 @@ public partial class MainWindow : Window
     private void ReturnToLogin()
     {
         if (IsBusy) return;
+        CancelPreviewDrag();
         ConnectedView.Visibility = Visibility.Collapsed;
         ResetServiceObservations();
         SavedRouterInput.SelectedIndex = -1;
