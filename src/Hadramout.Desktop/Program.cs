@@ -585,7 +585,17 @@ internal static class Program
         if (window.MovePreviewField(false, 0, 0) || window.NudgePreviewField(false, 1, 0) || window.TryReadDesignTemplate(out _)) return false;
         window.ApplyPreviewTemplate(nudgedPreset);
         if (!window.TryReadDesignTemplate(out var restoredSized) || restoredSized != nudgedPreset) return false;
-        if (window.FindName("PreviewLoginModeInput") is not System.Windows.Controls.ComboBox { SelectedIndex: 2 } previewMode) return false;
+        if (window.FindName("PreviewLoginModeInput") is not System.Windows.Controls.ComboBox { SelectedIndex: 2 } previewMode ||
+            window.FindName("CardDetailStatus") is not System.Windows.Controls.TextBlock detailStatus) return false;
+        if (!window.MovePreviewField(true, 16m, 6m)) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (!detailStatus.Text.Contains("يتداخل", StringComparison.Ordinal)) return false;
+        previewMode.SelectedIndex = 0;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (detailStatus.Text.Contains("يتداخل", StringComparison.Ordinal) ||
+            detail.Child is not System.Windows.Controls.Canvas oneFieldDetail ||
+            oneFieldDetail.Children.Count != 1) return false;
+        window.ApplyPreviewTemplate(nudgedPreset);
         previewMode.SelectedIndex = 0;
         preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (canvas.Children.Count != 32 ||
