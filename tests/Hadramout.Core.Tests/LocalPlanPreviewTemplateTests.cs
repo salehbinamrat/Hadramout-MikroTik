@@ -48,6 +48,44 @@ public sealed partial class DatabaseDurabilityTests
         Assert.Empty(LocalWorkspaceCatalog.Read(session, generation, true));
     }
 
+    [Theory]
+    [InlineData(BackendKind.Hotspot)]
+    [InlineData(BackendKind.UserManager6)]
+    [InlineData(BackendKind.UserManager7)]
+    [SupportedOSPlatform("windows")]
+    public void PlanPreviewUnassignClearsOnlyTheExactPlanAndKeepsSharedDesign(BackendKind kind)
+    {
+        using var file = new TestFile();
+        using var session = ManagedDatabase.OpenSession(Path.GetDirectoryName(file.Path)!);
+        var (first, other) = SeedLocalAdminRouters(session);
+        var generation = session.Generation;
+        var id = LocalWorkspaceAdministration.CreatePlan(session, generation, first, kind, "same");
+        var otherId = LocalWorkspaceAdministration.CreatePlan(session, generation, other, kind, "same");
+        var rows = LocalWorkspaceCatalog.Read(session, generation, false);
+        var a = Assert.Single(rows, r => r.PlanId == id);
+        var b = Assert.Single(rows, r => r.PlanId == otherId);
+        string directory = Path.GetDirectoryName(session.DatabasePath)!;
+        var design = new VoucherPreviewTemplate(PreviewPaperKind.A4, false, 48, 30, 3, 3);
+        var store = new LocalVoucherPreviewTemplateStore(directory, 2);
+        store.SaveDesign(design, new(1, 1, [0, 0, 255, 255]));
+        LocalPlanPreviewTemplates.Assign(session, generation, first, a.BackendId, id, 2);
+        LocalPlanPreviewTemplates.Assign(session, generation, other, b.BackendId, otherId, 2);
+        Assert.Throws<InvalidOperationException>(() => LocalPlanPreviewTemplates.Unassign(session, generation, other, a.BackendId, id));
+        Assert.Throws<InvalidOperationException>(() => LocalPlanPreviewTemplates.Unassign(session, Guid.NewGuid(), first, a.BackendId, id));
+        Assert.Equal(2, LocalPlanPreviewTemplates.Read(session, generation, first, a.BackendId, id).Slot);
+
+        // A damaged link can be cleared without loading or editing the saved slot.
+        File.WriteAllBytes(LocalPlanPreviewTemplates.AssignmentPath(directory, first, a.BackendId, id), [0]);
+        LocalPlanPreviewTemplates.Unassign(session, generation, first, a.BackendId, id);
+        LocalPlanPreviewTemplates.Unassign(session, generation, first, a.BackendId, id);
+        Assert.Equal(PlanPreviewTemplateState.Unassigned, LocalPlanPreviewTemplates.Read(session, generation, first, a.BackendId, id).State);
+        Assert.Equal(2, LocalPlanPreviewTemplates.Read(session, generation, other, b.BackendId, otherId).Slot);
+        Assert.Equal(design, store.LoadDesign().Template);
+        Assert.Equal(new byte[] { 0, 0, 255, 255 }, store.LoadDesign().Artwork!.Pixels);
+        Assert.Equal(2, LocalWorkspaceCatalog.Read(session, generation, false).Count(r => r.PlanId == id || r.PlanId == otherId));
+        Assert.Equal(0L, LocalWorkspaceInventory.Read(session, generation).ReservedNames);
+    }
+
     [Fact]
     [SupportedOSPlatform("windows")]
     public void PlanPreviewDoesNotFallbackWhenAssignmentOrSavedTemplateIsInvalid()
@@ -98,6 +136,7 @@ public sealed partial class DatabaseDurabilityTests
         var row = Assert.Single(LocalWorkspaceCatalog.Read(session, generation, false));
         Assert.Throws<InvalidOperationException>(() => LocalPlanPreviewTemplates.Read(session, generation, first, row.BackendId, id));
         Assert.Throws<ArgumentOutOfRangeException>(() => LocalPlanPreviewTemplates.Assign(session, generation, first, row.BackendId, id, 9));
+        Assert.Throws<InvalidOperationException>(() => LocalPlanPreviewTemplates.Unassign(session, generation, first, row.BackendId, id));
         Assert.Throws<ArgumentException>(() => LocalPlanPreviewTemplates.Read(session, generation, first, row.BackendId, Guid.Empty));
         Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(session.DatabasePath)!, "plan-preview-*.slot"));
     }

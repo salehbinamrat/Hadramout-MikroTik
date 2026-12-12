@@ -55,6 +55,21 @@ public static class LocalPlanPreviewTemplates
         }
     }
 
+    public static void Unassign(ManagedDatabaseSession session, Guid expectedGeneration,
+        Guid routerId, Guid backendId, Guid planId)
+    {
+        ValidateScope(routerId, backendId, planId);
+        ArgumentNullException.ThrowIfNull(session);
+        using var gate = session.AcquireQualificationOperation(expectedGeneration);
+        using var connection = DatabaseBackup.OpenRaw(session.DatabasePath, SqliteOpenMode.ReadOnly);
+        DatabaseBackup.RequireIdentity(connection);
+        RequirePlan(connection, routerId, backendId, planId);
+        string directory = Path.GetDirectoryName(session.DatabasePath) ?? throw new InvalidOperationException();
+        // The slot and its design are intentionally not read or modified. File.Delete is
+        // idempotent for an absent assignment and surfaces I/O errors to the caller.
+        File.Delete(AssignmentPath(directory, routerId, backendId, planId));
+    }
+
     public static PlanPreviewTemplateResult Read(ManagedDatabaseSession session, Guid expectedGeneration,
         Guid routerId, Guid backendId, Guid planId)
     {
