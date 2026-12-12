@@ -710,12 +710,15 @@ public partial class MainWindow : Window
 
     private TextBox[] PreviewNumericInputs() =>
         [PreviewCardWidthInput, PreviewCardHeightInput, PreviewMarginInput, PreviewGapInput,
-         PreviewNameRightInput, PreviewNameTopInput, PreviewPasswordRightInput, PreviewPasswordTopInput];
+         PreviewNameRightInput, PreviewNameTopInput, PreviewPasswordRightInput, PreviewPasswordTopInput,
+         PreviewNameWidthInput, PreviewNameHeightInput, PreviewPasswordWidthInput, PreviewPasswordHeightInput];
 
     private void ClearPreviewFieldOverrides()
     {
         PreviewNameRightInput.Text = PreviewNameTopInput.Text = "";
         PreviewPasswordRightInput.Text = PreviewPasswordTopInput.Text = "";
+        PreviewNameWidthInput.Text = PreviewNameHeightInput.Text = "";
+        PreviewPasswordWidthInput.Text = PreviewPasswordHeightInput.Text = "";
     }
 
     private void InvalidatePaperPreview()
@@ -751,6 +754,7 @@ public partial class MainWindow : Window
         ReadPreviewTemplateLabelsButton.IsEnabled = ready;
         PreviewPaperButton.IsEnabled = ResetPaperPreviewButton.IsEnabled = !busy;
         PreviewPaperInput.IsEnabled = !busy;
+        PreviewMoveFieldInput.IsEnabled = PreviewFieldMovePanel.IsEnabled = !busy;
         PreviewPaletteInput.IsEnabled = PreviewFontSizeInput.IsEnabled = PreviewBoldInput.IsEnabled = !busy;
         ChoosePreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible;
         ClearPreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible && previewArtwork is not null;
@@ -799,11 +803,19 @@ public partial class MainWindow : Window
             !ReadOptional(PreviewNameTopInput.Text, out var nameTop) ||
             !ReadOptional(PreviewPasswordRightInput.Text, out var passwordRight) ||
             !ReadOptional(PreviewPasswordTopInput.Text, out var passwordTop) ||
+            !ReadOptional(PreviewNameWidthInput.Text, out var nameWidth) ||
+            !ReadOptional(PreviewNameHeightInput.Text, out var nameHeight) ||
+            !ReadOptional(PreviewPasswordWidthInput.Text, out var passwordWidth) ||
+            !ReadOptional(PreviewPasswordHeightInput.Text, out var passwordHeight) ||
             PreviewPaletteInput.SelectedIndex is < 0 or > 2 ||
             PreviewFontSizeInput.SelectedIndex is < 0 or > 2)
             return false;
         design = new(nameRight, nameTop, passwordRight, passwordTop,
-            PreviewPaletteInput.SelectedIndex, 8 + 2 * PreviewFontSizeInput.SelectedIndex, PreviewBoldInput.IsChecked == true);
+            PreviewPaletteInput.SelectedIndex, 8 + 2 * PreviewFontSizeInput.SelectedIndex, PreviewBoldInput.IsChecked == true)
+        {
+            NameWidth = nameWidth, NameHeight = nameHeight,
+            PasswordWidth = passwordWidth, PasswordHeight = passwordHeight
+        };
         return true;
 
         static bool ReadOptional(string text, out decimal? value)
@@ -836,6 +848,10 @@ public partial class MainWindow : Window
             PreviewNameTopInput.Text = design.NameTop is decimal nt ? Format(nt) : "";
             PreviewPasswordRightInput.Text = design.PasswordRight is decimal pr ? Format(pr) : "";
             PreviewPasswordTopInput.Text = design.PasswordTop is decimal pt ? Format(pt) : "";
+            PreviewNameWidthInput.Text = design.NameWidth is decimal nw ? Format(nw) : "";
+            PreviewNameHeightInput.Text = design.NameHeight is decimal nh ? Format(nh) : "";
+            PreviewPasswordWidthInput.Text = design.PasswordWidth is decimal pw ? Format(pw) : "";
+            PreviewPasswordHeightInput.Text = design.PasswordHeight is decimal ph ? Format(ph) : "";
             PreviewPaletteInput.SelectedIndex = design.Palette;
             PreviewFontSizeInput.SelectedIndex = (design.FontSize - 8) / 2;
             PreviewBoldInput.IsChecked = design.Bold;
@@ -1075,6 +1091,46 @@ public partial class MainWindow : Window
         PreviewPaper_Click(sender, e);
     }
 
+    internal bool NudgePreviewField(bool password, int horizontal, int vertical)
+    {
+        if (!TryReadDesignTemplate(out var template) || template?.Design is not { } design) return false;
+        var layout = template.CalculateLayout();
+        var bounds = design.CalculateBounds(layout);
+        VoucherFieldBounds moved;
+        try { moved = VoucherFieldPlacement.Nudge(layout.CardWidth, layout.CardHeight,
+            password ? bounds.Password : bounds.Name, horizontal, vertical); }
+        catch (ArgumentException) { return false; }
+        static string Format(decimal value) => value.ToString("0.############################", CultureInfo.InvariantCulture);
+        var right = password ? PreviewPasswordRightInput : PreviewNameRightInput;
+        var top = password ? PreviewPasswordTopInput : PreviewNameTopInput;
+        right.Text = Format(layout.CardWidth - moved.Left - moved.Width);
+        top.Text = Format(moved.Top);
+        return true;
+    }
+
+    private void NudgePreviewField_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            sender is not Button { Tag: string direction }) return;
+        var delta = direction switch
+        {
+            "Right" => (1, 0), "Left" => (-1, 0), "Up" => (0, -1), "Down" => (0, 1), _ => (0, 0)
+        };
+        if (!NudgePreviewField(PreviewMoveFieldInput.SelectedIndex == 1, delta.Item1, delta.Item2))
+        {
+            PaperPreviewStatus.Text = "صحح مواضع وأبعاد الحقول قبل التحريك.";
+            return;
+        }
+        PreviewPaper_Click(sender, e);
+    }
+
+    private void ResetPreviewFields_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
+        ClearPreviewFieldOverrides();
+        PreviewPaper_Click(sender, e);
+    }
+
     private void PreviewPaper_Click(object sender, RoutedEventArgs e)
     {
         if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
@@ -1087,7 +1143,7 @@ public partial class MainWindow : Window
         VoucherPaperLayout layout = template.CalculateLayout();
         if (!TryReadSyntheticFieldBounds(layout, out var nameBounds, out var passwordBounds))
         {
-            PaperPreviewStatus.Text = "مواضع الحقول غير صالحة أو تتجاوز حدود الكرت. استخدم الأرقام الإنجليزية والنقطة العشرية.";
+            PaperPreviewStatus.Text = "مواضع أو أبعاد الحقول غير صالحة أو تتجاوز حدود الكرت. استخدم الأرقام الإنجليزية والنقطة العشرية.";
             return;
         }
 
