@@ -431,8 +431,13 @@
            <ComboBoxItem Content="A5 — 148 × 210" Tag="A5"/>
            <ComboBoxItem Content="حراري 58 — مقطع تجريبي 120 mm" Tag="Thermal58"/>
            <ComboBoxItem Content="حراري 80 — مقطع تجريبي 120 mm" Tag="Thermal80"/>
+           <ComboBoxItem Content="مقاس مخصص" Tag="Custom"/>
           </ComboBox>
-          <CheckBox x:Name="PreviewLandscapeInput" Content="اتجاه أفقي (A4 / A5)" Margin="0,4,0,4"/>
+          <UniformGrid x:Name="PreviewCustomPaperPanel" Columns="2" Visibility="Collapsed">
+           <StackPanel Margin="3"><TextBlock Text="عرض الورق (mm)"/><TextBox x:Name="PreviewCustomPaperWidthInput" Text="210" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="عرض الورق المخصص"/></StackPanel>
+           <StackPanel Margin="3"><TextBlock Text="ارتفاع الورق (mm)"/><TextBox x:Name="PreviewCustomPaperHeightInput" Text="297" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="ارتفاع الورق المخصص"/></StackPanel>
+          </UniformGrid>
+          <CheckBox x:Name="PreviewLandscapeInput" Content="اتجاه أفقي (ورق عادي أو مخصص)" Margin="0,4,0,4"/>
           <UniformGrid Columns="2">
            <StackPanel Margin="3"><TextBlock Text="عرض الكرت (mm)"/><TextBox x:Name="PreviewCardWidthInput" Text="48" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="عرض الكرت"/></StackPanel>
            <StackPanel Margin="3"><TextBlock Text="ارتفاع الكرت (mm)"/><TextBox x:Name="PreviewCardHeightInput" Text="30" MaxLength="7" FlowDirection="LeftToRight" AutomationProperties.Name="ارتفاع الكرت"/></StackPanel>
