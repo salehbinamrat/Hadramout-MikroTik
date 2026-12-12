@@ -26,6 +26,25 @@ public static class VoucherFieldPlacement
         };
     }
 
+    // Absolute visual position from the left/top in nominal millimetres.
+    // Clamp before rounding, and again after rounding to preserve fractional card edges.
+    public static VoucherFieldBounds MoveTo(decimal cardWidth, decimal cardHeight,
+        VoucherFieldBounds bounds, decimal left, decimal top)
+    {
+        if (cardWidth is < 10m or > 297m || cardHeight is < 10m or > 297m ||
+            bounds.Left < 0m || bounds.Left > cardWidth ||
+            bounds.Width <= 0m || bounds.Width > cardWidth - bounds.Left)
+            throw new ArgumentOutOfRangeException(nameof(bounds));
+        _ = Calculate(cardWidth, cardHeight, cardWidth - bounds.Left - bounds.Width,
+            bounds.Top, bounds.Width, bounds.Height);
+        decimal maxLeft = cardWidth - bounds.Width, maxTop = cardHeight - bounds.Height;
+        return bounds with
+        {
+            Left = Math.Min(maxLeft, Math.Round(Math.Clamp(left, 0m, maxLeft), 2, MidpointRounding.AwayFromZero)),
+            Top = Math.Min(maxTop, Math.Round(Math.Clamp(top, 0m, maxTop), 2, MidpointRounding.AwayFromZero))
+        };
+    }
+
     // Right-relative coordinates suit RTL placement. Convert only after validating
     // the entire rectangle, without adding untrusted decimal values together.
     public static VoucherFieldBounds Calculate(decimal cardWidth, decimal cardHeight,
