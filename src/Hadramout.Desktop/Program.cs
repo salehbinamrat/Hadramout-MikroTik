@@ -702,6 +702,8 @@ internal static class Program
             window.FindName("PreviewPasswordFontInput") is not System.Windows.Controls.ComboBox passwordFont ||
             window.FindName("PreviewPasswordWeightInput") is not System.Windows.Controls.ComboBox passwordWeight ||
             window.FindName("PreviewPasswordAlignInput") is not System.Windows.Controls.ComboBox passwordAlign ||
+            window.FindName("ResetNameAppearanceButton") is not System.Windows.Controls.Button resetNameAppearance ||
+            window.FindName("ResetPasswordAppearanceButton") is not System.Windows.Controls.Button resetPasswordAppearance ||
             window.FindName("ResetFieldAppearanceButton") is not System.Windows.Controls.Button resetAppearance) return false;
         nameFont.SelectedIndex = 5; nameWeight.SelectedIndex = 1; nameAlign.SelectedIndex = 2;
         passwordFont.SelectedIndex = 1; passwordWeight.SelectedIndex = 2; passwordAlign.SelectedIndex = 3;
@@ -722,6 +724,17 @@ internal static class Program
         window.ApplyPreviewTemplate(fieldAppearancePreset!);
         if (nameFont.SelectedIndex != 5 || nameAlign.SelectedIndex != 2 || passwordFont.SelectedIndex != 1 ||
             !window.TryReadDesignTemplate(out var restoredAppearance) || restoredAppearance != fieldAppearancePreset) return false;
+        resetNameAppearance.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (!window.TryReadDesignTemplate(out var nameReset) ||
+            nameReset?.Design is not { NameAppearance: null, PasswordAppearance: not null } ||
+            nameReset.Design.PasswordAppearance != fieldAppearance.PasswordAppearance ||
+            canvas.Children.Count != 0) return false;
+        window.ApplyPreviewTemplate(fieldAppearancePreset!);
+        resetPasswordAppearance.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (!window.TryReadDesignTemplate(out var passwordReset) ||
+            passwordReset?.Design is not { NameAppearance: not null, PasswordAppearance: null } ||
+            passwordReset.Design.NameAppearance != fieldAppearance.NameAppearance) return false;
+        window.ApplyPreviewTemplate(fieldAppearancePreset!);
         resetAppearance.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if (canvas.Children.Count != 0 || !window.TryReadDesignTemplate(out var inheritedAppearance) ||
             inheritedAppearance != fullPreset) return false;

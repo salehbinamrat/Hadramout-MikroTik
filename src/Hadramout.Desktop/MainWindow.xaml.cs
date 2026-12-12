@@ -822,7 +822,7 @@ public partial class MainWindow : Window
         PreviewPaperInput.IsEnabled = !busy;
         PreviewMoveFieldInput.IsEnabled = PreviewFieldMovePanel.IsEnabled = PreviewLoginModeInput.IsEnabled = !busy;
         PreviewPaletteInput.IsEnabled = PreviewFontSizeInput.IsEnabled = PreviewBoldInput.IsEnabled = !busy;
-        ResetFieldAppearanceButton.IsEnabled = !busy;
+        ResetNameAppearanceButton.IsEnabled = ResetPasswordAppearanceButton.IsEnabled = ResetFieldAppearanceButton.IsEnabled = !busy;
         foreach (var input in FieldAppearanceInputs()) input.IsEnabled = !busy;
         PreviewQrEnabledInput.IsEnabled = !busy;
         PreviewQrGeometryPanel.IsEnabled = !busy && PreviewQrEnabledInput.IsChecked == true;
@@ -1493,8 +1493,12 @@ public partial class MainWindow : Window
 
     private void ResetFieldAppearance_Click(object sender, RoutedEventArgs e)
     {
-        if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
-        foreach (var input in FieldAppearanceInputs()) input.SelectedIndex = 0;
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            sender is not Button { Tag: string scope } || scope is not ("Name" or "Password" or "All")) return;
+        if (scope is "Name" or "All")
+            ApplyFieldAppearance(PreviewNameFontInput, PreviewNameWeightInput, PreviewNameAlignInput, null);
+        if (scope is "Password" or "All")
+            ApplyFieldAppearance(PreviewPasswordFontInput, PreviewPasswordWeightInput, PreviewPasswordAlignInput, null);
         InvalidatePaperPreview();
     }
 
