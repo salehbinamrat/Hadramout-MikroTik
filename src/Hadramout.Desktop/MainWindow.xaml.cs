@@ -41,6 +41,7 @@ public partial class MainWindow : Window
         PreviewLandscapeInput.Unchecked += (_, _) => InvalidatePaperPreview();
         foreach (var input in PreviewNumericInputs())
             input.TextChanged += (_, _) => InvalidatePaperPreview();
+        PreviewLoginModeInput.SelectionChanged += (_, _) => InvalidatePaperPreview();
         PreviewPaletteInput.SelectionChanged += (_, _) => InvalidatePaperPreview();
         PreviewFontSizeInput.SelectionChanged += (_, _) => InvalidatePaperPreview();
         PreviewBoldInput.Checked += (_, _) => InvalidatePaperPreview();
@@ -733,6 +734,7 @@ public partial class MainWindow : Window
     {
         PreviewPaperInput.SelectedIndex = 0;
         PreviewLandscapeInput.IsChecked = false;
+        PreviewLoginModeInput.SelectedIndex = 2;
         PreviewCardWidthInput.Text = "48";
         PreviewCardHeightInput.Text = "30";
         PreviewMarginInput.Text = PreviewGapInput.Text = "3";
@@ -754,7 +756,7 @@ public partial class MainWindow : Window
         ReadPreviewTemplateLabelsButton.IsEnabled = ready;
         PreviewPaperButton.IsEnabled = ResetPaperPreviewButton.IsEnabled = !busy;
         PreviewPaperInput.IsEnabled = !busy;
-        PreviewMoveFieldInput.IsEnabled = PreviewFieldMovePanel.IsEnabled = !busy;
+        PreviewMoveFieldInput.IsEnabled = PreviewFieldMovePanel.IsEnabled = PreviewLoginModeInput.IsEnabled = !busy;
         PreviewPaletteInput.IsEnabled = PreviewFontSizeInput.IsEnabled = PreviewBoldInput.IsEnabled = !busy;
         ChoosePreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible;
         ClearPreviewArtworkButton.IsEnabled = !busy && ConnectedView.Visibility == Visibility.Visible && previewArtwork is not null;
@@ -1124,6 +1126,28 @@ public partial class MainWindow : Window
         PreviewPaper_Click(sender, e);
     }
 
+    internal void ResetSelectedPreviewField(bool password)
+    {
+        if (password)
+        {
+            PreviewPasswordRightInput.Text = PreviewPasswordTopInput.Text = "";
+            PreviewPasswordWidthInput.Text = PreviewPasswordHeightInput.Text = "";
+        }
+        else
+        {
+            PreviewNameRightInput.Text = PreviewNameTopInput.Text = "";
+            PreviewNameWidthInput.Text = PreviewNameHeightInput.Text = "";
+        }
+        InvalidatePaperPreview();
+    }
+
+    private void ResetSelectedPreviewField_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
+        ResetSelectedPreviewField(PreviewMoveFieldInput.SelectedIndex == 1);
+        PreviewPaper_Click(sender, e);
+    }
+
     private void ResetPreviewFields_Click(object sender, RoutedEventArgs e)
     {
         if (IsBusy || ConnectedView.Visibility != Visibility.Visible) return;
@@ -1147,6 +1171,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (PreviewLoginModeInput.SelectedItem is not ComboBoxItem { Tag: string modeTag } ||
+            !Enum.TryParse<VoucherLoginMode>(modeTag, out var mode) || !Enum.IsDefined(mode))
+        {
+            PaperPreviewStatus.Text = "اختر نمط الكرت للمعاينة.";
+            return;
+        }
+        var presentation = VoucherSamplePresentation.ForMode(mode);
         var style = ReadPreviewStyle();
         // Draw the entire nominal page at a fixed mm-to-DIP ratio. No printer,
         // voucher records, credentials or filesystem writes are involved.
@@ -1164,7 +1195,7 @@ public partial class MainWindow : Window
                 BorderThickness = new Thickness(1),
                 Background = style.Card,
                 ClipToBounds = true,
-                Child = row == 0 && col == 0 ? CreateSyntheticFieldPreview(nameBounds, passwordBounds, scale, style, layout, previewArtwork) : new TextBlock
+                Child = row == 0 && col == 0 ? CreateSyntheticFieldPreview(nameBounds, passwordBounds, scale, style, layout, previewArtwork, presentation) : new TextBlock
                 {
                     Text = "نموذج",
                     Foreground = style.Ink,
@@ -1223,7 +1254,7 @@ public partial class MainWindow : Window
 
     private static Canvas CreateSyntheticFieldPreview(VoucherFieldBounds nameBounds,
         VoucherFieldBounds passwordBounds, double scale, PreviewStyle style, VoucherPaperLayout layout,
-        System.Windows.Media.Imaging.BitmapSource? artwork)
+        System.Windows.Media.Imaging.BitmapSource? artwork, VoucherSamplePresentation presentation)
     {
         // Only the first sample is detailed. Keep the remaining paper preview lightweight.
         var sample = new Canvas { FlowDirection = FlowDirection.LeftToRight, ClipToBounds = true };
@@ -1241,8 +1272,8 @@ public partial class MainWindow : Window
             Canvas.SetTop(image, (double)fit.Top * scale);
             sample.Children.Add(image);
         }
-        AddField("مستخدم", nameBounds);
-        AddField("مرور", passwordBounds);
+        AddField(presentation.UserLabel, nameBounds);
+        if (presentation.PasswordLabel is { } passwordLabel) AddField(passwordLabel, passwordBounds);
         return sample;
 
         void AddField(string label, VoucherFieldBounds bounds)
