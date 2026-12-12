@@ -720,6 +720,27 @@ internal static class Program
             canvas.Children[1] is not System.Windows.Controls.Border
             { Child: System.Windows.Controls.TextBlock { Text: "نموذج" } }) return false;
 
+        if (window.FindName("PreviewCustomPaperPanel") is not System.Windows.Controls.Primitives.UniformGrid customPanel ||
+            window.FindName("PreviewCustomPaperWidthInput") is not System.Windows.Controls.TextBox customWidth ||
+            window.FindName("PreviewCustomPaperHeightInput") is not System.Windows.Controls.TextBox customHeight ||
+            customPanel.Visibility != Visibility.Collapsed) return false;
+        paper.SelectedIndex = 4;
+        customWidth.Text = "110"; customHeight.Text = "100";
+        cardWidth.Text = "40";
+        if (customPanel.Visibility != Visibility.Visible || !orientation.IsEnabled ||
+            !window.TryReadDesignTemplate(out var customPreset) ||
+            customPreset is not { Paper: PreviewPaperKind.Custom, CustomPaperWidth: 110m, CustomPaperHeight: 100m }) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (columnsMetric.Text != "2" || rowsMetric.Text != "2" || capacityMetric.Text != "4" ||
+            sizeMetric.Text != "110 × 100 mm" || canvas.Children.Count != 4) return false;
+        customWidth.Text = "298";
+        if (window.TryReadDesignTemplate(out _) || capacityMetric.Text != "—" || canvas.Children.Count != 0) return false;
+        window.ApplyPreviewTemplate(customPreset);
+        if (customWidth.Text != "110" || customHeight.Text != "100" ||
+            !window.TryReadDesignTemplate(out var customRestored) || customRestored != customPreset) return false;
+        window.ApplyPreviewTemplate(fullPreset!);
+        if (customPanel.Visibility != Visibility.Collapsed || customWidth.Text != "210" || customHeight.Text != "297") return false;
+
         static bool MatchesArtworkCard(UIElement cell, System.Windows.Media.Imaging.BitmapSource expected,
             double width, double height, double top) =>
             cell is System.Windows.Controls.Border { Child: System.Windows.Controls.Canvas { ClipToBounds: true } card } &&
