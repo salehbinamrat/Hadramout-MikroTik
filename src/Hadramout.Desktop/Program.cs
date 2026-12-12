@@ -490,7 +490,8 @@ internal static class Program
             planSlots.Items.Count != 9 ||
             planSlots.Items[2] is not System.Windows.Controls.ComboBoxItem { Content: "قالب 2 — يومي" } ||
             window.FindName("AssignPlanPreviewButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
-            window.FindName("OpenPlanPreviewButton") is not System.Windows.Controls.Button { IsEnabled: false }) return false;
+            window.FindName("OpenPlanPreviewButton") is not System.Windows.Controls.Button { IsEnabled: false } ||
+            window.FindName("UnassignPlanPreviewButton") is not System.Windows.Controls.Button { IsEnabled: false }) return false;
         var syntheticPreset = new VoucherPreviewTemplate(PreviewPaperKind.A5, true, 48m, 30m, 3m, 3m);
         if (window.ApplyPlanPreview(new(PlanPreviewTemplateState.Unassigned, null, null)) ||
             slots.SelectedIndex != 0 ||

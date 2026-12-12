@@ -336,7 +336,8 @@
    <ComboBoxItem Content="قالب 6"/><ComboBoxItem Content="قالب 7"/><ComboBoxItem Content="قالب 8"/>
   </ComboBox>
   <WrapPanel><Button x:Name="AssignPlanPreviewButton" Content="حفظ قالب الباقة" IsEnabled="False" Click="AssignPlanPreview_Click"/>
-   <Button x:Name="OpenPlanPreviewButton" Content="فتح قالب الباقة المحفوظ" IsEnabled="False" Click="OpenPlanPreview_Click"/></WrapPanel>
+   <Button x:Name="OpenPlanPreviewButton" Content="فتح قالب الباقة المحفوظ" IsEnabled="False" Click="OpenPlanPreview_Click"/>
+   <Button x:Name="UnassignPlanPreviewButton" Content="فك ربط القالب" IsEnabled="False" Click="UnassignPlanPreview_Click"/></WrapPanel>
   <TextBlock x:Name="PlanPreviewStatus" Text="لم يُقرأ الربط بعد." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
   <TextBlock Text="اختيار محلي للمعاينة فقط. التعديل اللاحق للقالب ينعكس على الباقات المرتبطة به. لا يغيّر الباقات على الراوتر أو الدفعات السابقة، ولا ينفذ الطباعة." TextWrapping="Wrap"/>
  </StackPanel>

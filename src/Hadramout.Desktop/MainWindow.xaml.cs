@@ -415,10 +415,11 @@ public partial class MainWindow : Window
             !string.IsNullOrWhiteSpace(PlanNameInput.Text);
         CreateLocalBatchButton.IsEnabled = ready &&
             PlansCatalogGrid.SelectedItem is LocalWorkspaceCatalogRow row && row.Backend != nameof(BackendKind.Pppoe);
-        if (PlanPreviewSlotInput is not null && AssignPlanPreviewButton is not null && OpenPlanPreviewButton is not null)
+        if (PlanPreviewSlotInput is not null && AssignPlanPreviewButton is not null && OpenPlanPreviewButton is not null &&
+            UnassignPlanPreviewButton is not null)
         {
             bool planReady = ready && IsVoucherPlan(PlansCatalogGrid.SelectedItem as LocalWorkspaceCatalogRow);
-            PlanPreviewSlotInput.IsEnabled = OpenPlanPreviewButton.IsEnabled = planReady;
+            PlanPreviewSlotInput.IsEnabled = OpenPlanPreviewButton.IsEnabled = UnassignPlanPreviewButton.IsEnabled = planReady;
             AssignPlanPreviewButton.IsEnabled = planReady &&
                 PlanPreviewSlotInput.SelectedIndex is >= 0 and <= LocalVoucherPreviewTemplateStore.MaxAdditionalSlots;
         }
@@ -485,6 +486,38 @@ public partial class MainWindow : Window
             PlanPreviewStatus.Text = "تم حفظ الربط المحلي: " + DescribePreviewSlot(slot) + ".";
         }
         catch (Exception) { PlanPreviewStatus.Text = "تعذر تأكيد الربط؛ تحقق من حفظ القالب وصلاحيته وأعد قراءة الربط."; }
+        finally
+        {
+            localOperation = false;
+            PlansCatalogGrid.IsEnabled = true;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+    }
+
+    private async void UnassignPlanPreview_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            database is not ManagedDatabaseSession session ||
+            PlansCatalogGrid.SelectedItem is not LocalWorkspaceCatalogRow row || !IsVoucherPlan(row)) return;
+        if (MessageBox.Show("فك ربط القالب بالباقة " + row.Plan + " على " + row.Router +
+            "؟ سيبقى القالب محفوظًا ولن تتغير المعاينة الحالية.",
+            "فك ربط القالب", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        Guid generation = session.Generation;
+        localOperation = true;
+        PlansCatalogGrid.IsEnabled = false;
+        SetBusy(true);
+        try
+        {
+            await Task.Run(() => LocalPlanPreviewTemplates.Unassign(session, generation,
+                row.RouterId, row.BackendId, row.PlanId));
+            if (ReferenceEquals(PlansCatalogGrid.SelectedItem, row))
+            {
+                PlanPreviewSlotInput.SelectedIndex = -1;
+                PlanPreviewStatus.Text = "لا يوجد قالب مرتبط بهذه الباقة؛ لم تتغير المعاينة.";
+            }
+        }
+        catch (Exception) { PlanPreviewStatus.Text = "تعذر فك الربط؛ أعد قراءة الربط للتأكد من حالته."; }
         finally
         {
             localOperation = false;
