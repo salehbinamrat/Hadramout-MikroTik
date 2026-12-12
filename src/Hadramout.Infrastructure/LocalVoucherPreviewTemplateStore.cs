@@ -37,11 +37,15 @@ public sealed class LocalVoucherPreviewTemplateStore
     private readonly string directory;
     private readonly string destination;
 
-    public LocalVoucherPreviewTemplateStore(string trustedDataDirectory)
+    public const int MaxAdditionalSlots = 8;
+
+    public LocalVoucherPreviewTemplateStore(string trustedDataDirectory, int slot = 0)
     {
+        if (slot is < 0 or > MaxAdditionalSlots) throw new ArgumentOutOfRangeException(nameof(slot));
         ArgumentException.ThrowIfNullOrWhiteSpace(trustedDataDirectory);
         directory = Path.GetFullPath(trustedDataDirectory);
-        destination = Path.Combine(directory, FileName);
+        destination = Path.Combine(directory, slot == 0 ? FileName :
+            "voucher-preview-template-" + slot.ToString("D2", System.Globalization.CultureInfo.InvariantCulture) + ".json");
     }
 
     public VoucherPreviewTemplateLoadResult Load()
