@@ -415,6 +415,13 @@ public partial class MainWindow : Window
             !string.IsNullOrWhiteSpace(PlanNameInput.Text);
         CreateLocalBatchButton.IsEnabled = ready &&
             PlansCatalogGrid.SelectedItem is LocalWorkspaceCatalogRow row && row.Backend != nameof(BackendKind.Pppoe);
+        if (PlanPreviewSlotInput is not null && AssignPlanPreviewButton is not null && OpenPlanPreviewButton is not null)
+        {
+            bool planReady = ready && IsVoucherPlan(PlansCatalogGrid.SelectedItem as LocalWorkspaceCatalogRow);
+            PlanPreviewSlotInput.IsEnabled = OpenPlanPreviewButton.IsEnabled = planReady;
+            AssignPlanPreviewButton.IsEnabled = planReady &&
+                PlanPreviewSlotInput.SelectedIndex is >= 0 and <= LocalVoucherPreviewTemplateStore.MaxAdditionalSlots;
+        }
         if (OpenPlanBatchesButton is not null)
             OpenPlanBatchesButton.IsEnabled = ready && PlansCatalogGrid.SelectedItem is LocalWorkspaceCatalogRow selected && selected.Backend != nameof(BackendKind.Pppoe);
         if (ClearBatchesScopeButton is not null)
@@ -438,7 +445,103 @@ public partial class MainWindow : Window
         }
     }
 
-    private void PlanSelection_Changed(object sender, SelectionChangedEventArgs e) => UpdateLocalAdminActions();
+    private void PlanSelection_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (PlanPreviewSlotInput is not null && PlanPreviewScopeText is not null && PlanPreviewStatus is not null)
+        {
+            PlanPreviewSlotInput.SelectedIndex = -1;
+            PlanPreviewScopeText.Text = PlansCatalogGrid?.SelectedItem is LocalWorkspaceCatalogRow row
+                ? row.Site + " / " + row.Router + " / " + row.Backend + " / " + row.Plan
+                : "اختر باقة محلية للكروت.";
+            PlanPreviewStatus.Text = "لم يُقرأ الربط للباقة الحالية.";
+        }
+        UpdateLocalAdminActions();
+    }
+
+    private void PlanPreviewSlot_Changed(object sender, SelectionChangedEventArgs e) => UpdateLocalAdminActions();
+
+    private static bool IsVoucherPlan(LocalWorkspaceCatalogRow? row) =>
+        row is not null && row.RouterId != Guid.Empty && row.BackendId != Guid.Empty && row.PlanId != Guid.Empty &&
+        row.Backend is nameof(BackendKind.Hotspot) or nameof(BackendKind.UserManager6) or nameof(BackendKind.UserManager7);
+
+    private async void AssignPlanPreview_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            database is not ManagedDatabaseSession session ||
+            PlansCatalogGrid.SelectedItem is not LocalWorkspaceCatalogRow row || !IsVoucherPlan(row)) return;
+        int slot = PlanPreviewSlotInput.SelectedIndex;
+        if (slot is < 0 or > LocalVoucherPreviewTemplateStore.MaxAdditionalSlots) return;
+        if (MessageBox.Show("ربط " + DescribePreviewSlot(slot) + " بالباقة " + row.Plan +
+            "؟ سيُستبدل الربط السابق فقط دون تغيير تصميم القالب أو بيانات الباقة.",
+            "حفظ قالب الباقة", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        localOperation = true;
+        SetBusy(true);
+        try
+        {
+            await Task.Run(() => LocalPlanPreviewTemplates.Assign(session, session.Generation,
+                row.RouterId, row.BackendId, row.PlanId, slot));
+            PlanPreviewStatus.Text = "تم حفظ الربط المحلي: " + DescribePreviewSlot(slot) + ".";
+        }
+        catch (Exception) { PlanPreviewStatus.Text = "تعذر تأكيد الربط؛ تحقق من حفظ القالب وصلاحيته وأعد قراءة الربط."; }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+    }
+
+    private async void OpenPlanPreview_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || ConnectedView.Visibility != Visibility.Visible ||
+            database is not ManagedDatabaseSession session ||
+            PlansCatalogGrid.SelectedItem is not LocalWorkspaceCatalogRow row || !IsVoucherPlan(row)) return;
+        if (MessageBox.Show("فتح القالب المحفوظ للباقة " + row.Plan +
+            "؟ سيستبدل المعاينة الحالية غير المحفوظة فقط.",
+            "فتح قالب الباقة", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        localOperation = true;
+        SetBusy(true);
+        bool applied = false;
+        try
+        {
+            var result = await Task.Run(() => LocalPlanPreviewTemplates.Read(session, session.Generation,
+                row.RouterId, row.BackendId, row.PlanId));
+            applied = ApplyPlanPreview(result);
+            PlanPreviewStatus.Text = result.State switch
+            {
+                PlanPreviewTemplateState.Loaded when applied => "تم فتح قالب الباقة المحلي.",
+                PlanPreviewTemplateState.Unassigned => "لا يوجد قالب مرتبط؛ لم تتغير المعاينة.",
+                PlanPreviewTemplateState.InvalidAssignment => "الربط غير صالح؛ لم تتغير المعاينة.",
+                PlanPreviewTemplateState.MissingTemplate => "القالب المرتبط غير محفوظ؛ لم تتغير المعاينة.",
+                _ => "القالب المرتبط غير صالح؛ لم تتغير المعاينة."
+            };
+        }
+        catch (Exception) { PlanPreviewStatus.Text = "تعذر قراءة قالب الباقة."; }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+        if (applied && !closeRequested) PreviewPaper_Click(sender, e);
+    }
+
+    internal bool ApplyPlanPreview(PlanPreviewTemplateResult result)
+    {
+        if (result.State != PlanPreviewTemplateState.Loaded ||
+            result.Slot is not int slot || slot < 0 || slot > LocalVoucherPreviewTemplateStore.MaxAdditionalSlots ||
+            result.Design is not { State: VoucherPreviewTemplateLoadState.Loaded, Template: { } template } design)
+            return false;
+        _ = template.CalculateLayout();
+        var artwork = design.Artwork is null ? null : RestoreArtworkPixels(design.Artwork);
+        ApplyPreviewTemplate(template);
+        if (artwork is not null) ApplyPreviewArtwork(artwork);
+        PreviewTemplateSlotInput.SelectedIndex = slot;
+        PlanPreviewSlotInput.SelectedIndex = slot;
+        PreviewPresetStatus.Text = "تم فتح قالب الباقة: " + DescribePreviewSlot(slot) + ".";
+        WorkspaceTabs.SelectedItem = ModulePrint;
+        return true;
+    }
     private void BatchSelection_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (VoucherProfileInput is not null && VoucherOwnerInput is not null)
@@ -743,8 +846,11 @@ public partial class MainWindow : Window
     private void SetTemplateLabel(int slot, string? name)
     {
         previewTemplateLabels[slot] = name;
+        string display = name is null ? DescribePreviewSlot(slot) : DescribePreviewSlot(slot) + " — " + name;
         if (PreviewTemplateSlotInput.Items[slot] is ComboBoxItem item)
-            item.Content = name is null ? DescribePreviewSlot(slot) : DescribePreviewSlot(slot) + " — " + name;
+            item.Content = display;
+        if (PlanPreviewSlotInput.Items[slot] is ComboBoxItem planItem)
+            planItem.Content = display;
     }
 
     internal void ApplyPreviewTemplateLabels(IReadOnlyList<VoucherTemplateLabelResult> labels)
