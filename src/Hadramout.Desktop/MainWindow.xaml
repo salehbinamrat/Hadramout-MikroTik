@@ -521,6 +521,17 @@
            <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="6" Margin="2"><StackPanel><TextBlock Text="لكل صفحة" TextAlignment="Center" TextWrapping="Wrap"/><TextBlock x:Name="PreviewCapacityMetric" Text="—" FontSize="20" FontWeight="Bold" TextAlignment="Center" FlowDirection="LeftToRight"/></StackPanel></Border>
           </UniformGrid>
           <TextBlock x:Name="PreviewPaperSizeMetric" Text="—" HorizontalAlignment="Center" FlowDirection="LeftToRight" TextWrapping="Wrap"/>
+          <TextBlock Text="توزيع دفعة افتراضية (1–10000 كرت). اترك العدد فارغاً لمعاينة صفحة ممتلئة. لا تُقرأ كروت فعلية." TextWrapping="Wrap" Margin="0,6,0,4"/>
+          <UniformGrid Columns="2">
+           <StackPanel Margin="3"><TextBlock Text="عدد الكروت التجريبي"/><TextBox x:Name="PreviewSampleCountInput" MaxLength="5" FlowDirection="LeftToRight" AutomationProperties.Name="عدد الكروت التجريبي"/></StackPanel>
+           <StackPanel Margin="3"><TextBlock Text="رقم الصفحة"/><TextBox x:Name="PreviewPageNumberInput" Text="1" MaxLength="5" FlowDirection="LeftToRight" AutomationProperties.Name="رقم الصفحة التجريبية"/></StackPanel>
+          </UniformGrid>
+          <WrapPanel>
+           <Button x:Name="PreviewRequestedPageButton" Content="عرض الصفحة" Click="PreviewPaper_Click"/>
+           <Button x:Name="PreviewPreviousPageButton" Content="السابقة" Click="PreviewAdjacentPage_Click" Tag="Previous" IsEnabled="False"/>
+           <Button x:Name="PreviewNextPageButton" Content="التالية" Click="PreviewAdjacentPage_Click" Tag="Next" IsEnabled="False"/>
+          </WrapPanel>
+          <TextBlock x:Name="PreviewPageRangeStatus" Text="—" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
           <Viewbox Stretch="Uniform" MaxHeight="420" MaxWidth="600" HorizontalAlignment="Center" Margin="0,8,0,4">
            <Canvas x:Name="PaperPreviewCanvas" Background="White" FlowDirection="LeftToRight" Width="210" Height="297" ClipToBounds="True"/>
           </Viewbox>

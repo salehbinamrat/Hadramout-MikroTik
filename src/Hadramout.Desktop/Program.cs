@@ -539,6 +539,32 @@ internal static class Program
             System.Windows.Controls.Canvas.GetTop(passwordField) != 45 ||
             canvas.Children[1] is not System.Windows.Controls.Border
             { Child: System.Windows.Controls.TextBlock { Text: "نموذج" } }) return false;
+        if (window.FindName("PreviewSampleCountInput") is not System.Windows.Controls.TextBox sampleCountInput ||
+            window.FindName("PreviewPageNumberInput") is not System.Windows.Controls.TextBox pageNumberInput ||
+            window.FindName("PreviewPreviousPageButton") is not System.Windows.Controls.Button previousPage ||
+            window.FindName("PreviewNextPageButton") is not System.Windows.Controls.Button nextPage ||
+            window.FindName("PreviewPageRangeStatus") is not System.Windows.Controls.TextBlock rangeStatus ||
+            previousPage.IsEnabled || nextPage.IsEnabled) return false;
+        sampleCountInput.Text = "33";
+        if (canvas.Children.Count != 0 || rangeStatus.Text != "—" || nextPage.IsEnabled) return false;
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 32 || previousPage.IsEnabled || !nextPage.IsEnabled ||
+            !rangeStatus.Text.Contains("صفحة 1 من 2", StringComparison.Ordinal)) return false;
+        nextPage.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (pageNumberInput.Text != "2" || canvas.Children.Count != 1 || !previousPage.IsEnabled || nextPage.IsEnabled ||
+            !rangeStatus.Text.Contains("33–33", StringComparison.Ordinal) ||
+            System.Windows.Controls.Canvas.GetLeft((UIElement)canvas.Children[0]) != 477) return false;
+        previousPage.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (pageNumberInput.Text != "1" || canvas.Children.Count != 32) return false;
+        pageNumberInput.Text = "3";
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 0 || previousPage.IsEnabled || nextPage.IsEnabled || rangeStatus.Text != "—") return false;
+        pageNumberInput.Text = "1"; sampleCountInput.Text = "10001";
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 0 || rangeStatus.Text != "—") return false;
+        sampleCountInput.Text = "";
+        preview.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if (canvas.Children.Count != 32 || nextPage.IsEnabled) return false;
         if (window.FindName("PreviewPaletteInput") is not System.Windows.Controls.ComboBox palette ||
             window.FindName("PreviewFontSizeInput") is not System.Windows.Controls.ComboBox fontSize ||
             window.FindName("PreviewBoldInput") is not System.Windows.Controls.CheckBox bold) return false;
