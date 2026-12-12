@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private (double Width, double Height)? loginSize;
     private readonly ManagedDatabaseSession? database;
     private System.Windows.Media.Imaging.BitmapSource? previewArtwork;
+    private readonly string?[] previewTemplateLabels = new string?[LocalVoucherTemplateLabelStore.MaxSlot + 1];
 
     public MainWindow()
     {
@@ -47,6 +48,7 @@ public partial class MainWindow : Window
         PreviewTemplateSlotInput.SelectionChanged += (_, _) =>
         {
             PreviewPresetStatus.Text = "تغير القالب المحدد؛ لم تتغير المعاينة الحالية. اختر الحفظ أو الاستعادة.";
+            ShowSelectedTemplateLabel();
             UpdatePreviewPresetActions(IsBusy);
         };
         UpdatePaperOrientation();
@@ -600,8 +602,10 @@ public partial class MainWindow : Window
     {
         bool ready = !busy && database is not null && ConnectedView.Visibility == Visibility.Visible;
         PreviewTemplateSlotInput.IsEnabled = ready;
-        SavePreviewPresetButton.IsEnabled = LoadPreviewPresetButton.IsEnabled = ready &&
-            PreviewTemplateSlotInput.SelectedIndex is >= 0 and <= LocalVoucherPreviewTemplateStore.MaxAdditionalSlots;
+        bool selected = ready && PreviewTemplateSlotInput.SelectedIndex is >= 0 and <= LocalVoucherPreviewTemplateStore.MaxAdditionalSlots;
+        SavePreviewPresetButton.IsEnabled = LoadPreviewPresetButton.IsEnabled = selected;
+        PreviewTemplateLabelInput.IsEnabled = SavePreviewTemplateLabelButton.IsEnabled = selected;
+        ReadPreviewTemplateLabelsButton.IsEnabled = ready;
         PreviewPaperButton.IsEnabled = ResetPaperPreviewButton.IsEnabled = !busy;
         PreviewPaperInput.IsEnabled = !busy;
         PreviewPaletteInput.IsEnabled = PreviewFontSizeInput.IsEnabled = PreviewBoldInput.IsEnabled = !busy;
@@ -728,6 +732,91 @@ public partial class MainWindow : Window
 
     private static string DescribePreviewSlot(int slot) => slot == 0 ? "القالب الافتراضي" :
         "قالب " + slot.ToString(CultureInfo.InvariantCulture);
+
+    private void ShowSelectedTemplateLabel()
+    {
+        int slot = PreviewTemplateSlotInput.SelectedIndex;
+        PreviewTemplateLabelInput.Text = slot >= 0 && slot < previewTemplateLabels.Length
+            ? previewTemplateLabels[slot] ?? "" : "";
+    }
+
+    private void SetTemplateLabel(int slot, string? name)
+    {
+        previewTemplateLabels[slot] = name;
+        if (PreviewTemplateSlotInput.Items[slot] is ComboBoxItem item)
+            item.Content = name is null ? DescribePreviewSlot(slot) : DescribePreviewSlot(slot) + " — " + name;
+    }
+
+    internal void ApplyPreviewTemplateLabels(IReadOnlyList<VoucherTemplateLabelResult> labels)
+    {
+        if (labels.Count != previewTemplateLabels.Length ||
+            PreviewTemplateSlotInput.Items.Count != previewTemplateLabels.Length)
+            throw new ArgumentException("Unexpected label slot count.", nameof(labels));
+        for (int slot = 0; slot < labels.Count; slot++)
+        {
+            var result = labels[slot];
+            SetTemplateLabel(slot, result.State == VoucherTemplateLabelState.Loaded ? result.Name : null);
+        }
+        ShowSelectedTemplateLabel();
+    }
+
+    private async void ReadPreviewTemplateLabels_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || database is not ManagedDatabaseSession session || ConnectedView.Visibility != Visibility.Visible) return;
+        localOperation = true;
+        SetBusy(true);
+        try
+        {
+            var directory = Path.GetDirectoryName(session.DatabasePath) ?? throw new InvalidOperationException();
+            var labels = await Task.Run(() =>
+            {
+                var store = new LocalVoucherTemplateLabelStore(directory);
+                return Enumerable.Range(0, LocalVoucherTemplateLabelStore.MaxSlot + 1).Select(store.Load).ToArray();
+            });
+            ApplyPreviewTemplateLabels(labels);
+            int invalid = labels.Count(label => label.State == VoucherTemplateLabelState.Invalid);
+            PreviewTemplateLabelStatus.Text = invalid == 0
+                ? "تم تحميل الأسماء المحفوظة؛ لم يتغير التصميم."
+                : "تم تحميل الأسماء الصالحة؛ توجد أسماء غير صالحة: " + invalid.ToString(CultureInfo.InvariantCulture) +
+                    ". لم تُعد كتابة الملفات.";
+        }
+        catch (Exception) { PreviewTemplateLabelStatus.Text = "تعذر قراءة الأسماء؛ بقيت القائمة السابقة."; }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+    }
+
+    private async void SavePreviewTemplateLabel_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || database is not ManagedDatabaseSession session || ConnectedView.Visibility != Visibility.Visible) return;
+        int slot = PreviewTemplateSlotInput.SelectedIndex;
+        if (slot is < 0 or > LocalVoucherTemplateLabelStore.MaxSlot) return;
+        if (!LocalVoucherTemplateLabelStore.TryNormalize(PreviewTemplateLabelInput.Text, out var name) || name is null)
+        {
+            PreviewTemplateLabelStatus.Text = "أدخل اسماً صالحاً من 1 إلى 64 حرفاً؛ لم يتغير الاسم المحفوظ.";
+            return;
+        }
+        localOperation = true;
+        SetBusy(true);
+        try
+        {
+            var directory = Path.GetDirectoryName(session.DatabasePath) ?? throw new InvalidOperationException();
+            await Task.Run(() => new LocalVoucherTemplateLabelStore(directory).Save(slot, name));
+            SetTemplateLabel(slot, name);
+            ShowSelectedTemplateLabel();
+            PreviewTemplateLabelStatus.Text = "تم حفظ اسم " + DescribePreviewSlot(slot) + " دون تعديل تصميمه.";
+        }
+        catch (Exception) { PreviewTemplateLabelStatus.Text = "تعذر تأكيد حفظ الاسم؛ لم تتغير القائمة."; }
+        finally
+        {
+            localOperation = false;
+            SetBusy(false);
+            if (closeRequested) Close();
+        }
+    }
 
     private async void LoadPreviewPreset_Click(object sender, RoutedEventArgs e)
     {
